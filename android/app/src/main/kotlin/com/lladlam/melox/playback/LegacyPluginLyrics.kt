@@ -17,7 +17,10 @@ internal object LegacyPluginLyrics {
         ),
         LegacyPluginPlayback.Binding(
             MusicSource.Netease, "org.melox.netease", Regex("[1-9][0-9]{0,19}"),
-            setOf("03013fca4fef1cff9ed734ee315551d1ade9b2c51a03039c53765594343425df"),
+            setOf(
+                "03013fca4fef1cff9ed734ee315551d1ade9b2c51a03039c53765594343425df",
+                "5bb60d623f6fb0d709a0b49fa32eddca5092a178162bbf86358ee2f4d16b8d78",
+            ),
             preferenceSuffix = "legacy_lyrics",
         ),
         LegacyPluginPlayback.Binding(
