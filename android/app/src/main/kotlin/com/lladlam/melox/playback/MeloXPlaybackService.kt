@@ -3335,12 +3335,15 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             }
             identity.sourceId.builtIn == MusicSource.Netease -> {
                 val id = identity.value.toLongOrNull() ?: return SessionResult.RESULT_ERROR_NOT_SUPPORTED
-                val cookie = { NeteaseSessionStore.readCookie(this) }
-                if (!NeteaseSessionStore.containsMusicU(cookie())) return SessionResult.RESULT_ERROR_NOT_SUPPORTED
+                val session = NeteaseSessionStore.readCookie(this)
+                if (!NeteaseSessionStore.containsMusicU(session)) return SessionResult.RESULT_ERROR_NOT_SUPPORTED
+                val cookie = { session }
                 withContext(Dispatchers.IO) {
                     val userId = NeteaseSearchClient(cookieProvider = cookie).accountProfile().userId
                     val liked = id in NeteaseLibraryClient(cookieProvider = cookie).likedSongIdsBlocking(userId)
+                    check(NeteaseSessionStore.readCookie(this@MeloXPlaybackService) == session) { "NetEase session changed" }
                     NeteaseMusicOperationsClient(cookieProvider = cookie).setSongLiked(id, !liked)
+                    check(NeteaseSessionStore.readCookie(this@MeloXPlaybackService) == session) { "NetEase session changed" }
                     !liked
                 }
             }
