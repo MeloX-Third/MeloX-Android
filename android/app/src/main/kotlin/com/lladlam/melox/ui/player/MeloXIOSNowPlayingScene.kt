@@ -2176,6 +2176,7 @@ private fun rememberTrackFavorite(state: MeloXPlaybackUiState): MeloXTrackFavori
             //   这是「点多几次按钮没反应」彻底消失的根本——点击一定有可见反馈。
             val desired = likedState.value != true
             likedState.value = desired
+            seqState.value++
             // 写入统一交给应用级写库：350ms 合并同歌连点、失败重试并落补写队列，
             // 不再依赖这个 Composable 的 scope（关掉播放页就取消 = 服务端没写入）。
             NeteaseFavoriteSync.submit(app, id, desired) { result ->

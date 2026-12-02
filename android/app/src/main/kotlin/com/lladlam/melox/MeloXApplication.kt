@@ -38,7 +38,6 @@ class MeloXApplication : Application() {
         //   ② 失败落盘待补写队列，下次启动/回前台驱动一次补写；
         //   ③ like 成功后同步写「我喜欢的音乐」的 trackIds，官方 App 立刻可见。
         com.lladlam.melox.core.network.NeteaseFavoriteOutbox.install(this)
-        com.lladlam.melox.core.network.NeteaseFavoriteSync.install(this)
         com.lladlam.melox.core.network.NeteaseFavoriteOutboxDriver.start(this)
         coil3.SingletonImageLoader.setSafe { context -> coil3.ImageLoader.Builder(context).components {
             add(com.lladlam.melox.core.plugin.PluginArtworkFetcher.Guard(context))

@@ -23,6 +23,7 @@ internal object NeteaseFavoriteOutboxDriver {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var started = false
+    private val drain = kotlinx.coroutines.sync.Mutex()
 
     fun start(context: Context) {
         if (started) return
@@ -39,12 +40,21 @@ internal object NeteaseFavoriteOutboxDriver {
     }
 
     private suspend fun runQueue(app: Context) {
+        if (!drain.tryLock()) return
+        try {
+            replayPending(app)
+        } finally {
+            drain.unlock()
+        }
+    }
+
+    private suspend fun replayPending(app: Context) {
         var tries = 0
         while (tries < MAX_TRIES_PER_WAKE) {
-            val item = NeteaseFavoriteOutbox.peek() ?: return
-            if (!NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie(app))) return
+            val session = NeteaseFavoriteSync.sessionKey(NeteaseSessionStore.readCookie(app)) ?: return
+            val intent = NeteaseFavoriteOutbox.peek(session) ?: return
             tries++
-            val ok = NeteaseFavoriteSync.replay(app, item.first, item.second)
+            val ok = NeteaseFavoriteSync.replay(app, intent).isSuccess
             if (ok) {
                 delay(MIN_GAP_MS)
             } else {
