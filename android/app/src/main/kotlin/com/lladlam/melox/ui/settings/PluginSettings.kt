@@ -476,9 +476,8 @@ private fun PluginDetailDialog(
 ) {
     val context = LocalContext.current
     val manifest = plugin.manifest
-    val compatibility = com.lladlam.melox.playback.KuwoPluginCompatibility
-    compatibility.initialize(context)
-    val useForLegacy by compatibility.enabled.collectAsState()
+    val compatibility = com.lladlam.melox.playback.LegacyPluginPlayback.forPlugin(manifest.sourceId)
+    compatibility?.initialize(context)
     val statusText = when (plugin.status) {
         PluginManager.Status.Enabled -> "已启用"
         PluginManager.Status.Disabled -> "已禁用"
@@ -543,10 +542,11 @@ private fun PluginDetailDialog(
                     showTopSeparator = true,
                 )
             }
-            if (manifest.sourceId == compatibility.source &&
+            if (compatibility != null &&
                 compatibility.isTrusted(plugin.archiveSha256) && plugin.status == PluginManager.Status.Enabled) {
+                val useForLegacy by compatibility.enabled.collectAsState()
                 MeloXIosListRow(
-                    title = "用插件播放旧酷我记录",
+                    title = "用插件播放旧${compatibility.legacy.displayName}记录",
                     subtitle = "已有下载优先，开关可随时关闭",
                     trailing = {
                         MeloXGlassToggle(checked = useForLegacy, enabled = !busy,

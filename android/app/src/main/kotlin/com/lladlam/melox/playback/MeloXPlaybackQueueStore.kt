@@ -98,7 +98,15 @@ internal object MeloXPlaybackQueueStore {
                 add(
                     MediaItem.Builder()
                         .setMediaId(id)
-                        .apply { value.optString("uri").takeIf(String::isNotBlank)?.let { setUri(Uri.parse(it)) } }
+                        .apply {
+                            value.optString("uri").takeIf(String::isNotBlank)?.let { stored ->
+                                val identity = PlaybackTrackIdentity.decodeWithExtras(
+                                    id, extras.getString(PlaybackTrackIdentity.SourceExtra),
+                                    extras.getString(PlaybackTrackIdentity.ResourceIdExtra),
+                                )
+                                setUri(ProviderPlaybackResolver.routeSavedLocalUri(Uri.parse(stored), identity))
+                            }
+                        }
                         .setMediaMetadata(
                             MediaMetadata.Builder()
                                 .setTitle(value.optString("title"))

@@ -227,14 +227,10 @@ object ProviderPlaybackCommands {
 
         val neteaseId = id.value.toLongOrNull()
             ?.takeIf { id.sourceId.builtIn == MusicSource.Netease && it > 0L }
-        val localUri = (providerMetadata as? ProviderTrackMetadata.Local)
-            ?.contentUri?.takeIf(String::isNotBlank)
         return MediaItem.Builder()
             .setMediaId(neteaseId?.toString() ?: PlaybackTrackIdentity.encode(id))
             .setUri(
-                if (localUri != null) {
-                    Uri.parse(localUri)
-                } else if (neteaseId != null) {
+                if (neteaseId != null) {
                     NeteasePlaybackResolver.uriForSong(
                         songId = neteaseId,
                         quality = neteaseQuality,

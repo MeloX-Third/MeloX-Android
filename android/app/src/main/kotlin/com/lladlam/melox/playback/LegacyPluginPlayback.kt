@@ -1,0 +1,64 @@
+package com.lladlam.melox.playback
+
+import android.content.Context
+import com.lladlam.melox.core.music.model.SourceId
+import com.lladlam.melox.core.music.model.MusicSource
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Legacy records can be sent only to the specific release reviewed for this migration. */
+internal object LegacyPluginPlayback {
+    class Binding(
+        val legacy: MusicSource,
+        pluginId: String,
+        private val resourcePattern: Regex,
+        private val trustedDigests: Set<String>,
+    ) {
+        val source = requireNotNull(SourceId.parse("plugin:$pluginId"))
+        private val key = "${legacy.storageValue}_legacy_playback"
+        private val state = MutableStateFlow(false)
+        val enabled = state.asStateFlow()
+        private var initialized = false
+
+        @Synchronized
+        fun initialize(context: Context) {
+            if (initialized) return
+            state.value = preferences(context).getBoolean(key, false)
+            initialized = true
+        }
+
+        @Synchronized
+        fun setEnabled(context: Context, enabled: Boolean) {
+            preferences(context).edit().putBoolean(key, enabled).apply()
+            state.value = enabled
+            initialized = true
+        }
+
+        fun isTrusted(digest: String) = digest in trustedDigests
+        fun approved(digest: String) = state.value && isTrusted(digest)
+        fun accepts(resource: String) = resourcePattern.matches(resource)
+
+        private fun preferences(context: Context) =
+            context.applicationContext.getSharedPreferences("melox_source_migration", Context.MODE_PRIVATE)
+    }
+
+    private val bindings = listOf(
+        Binding(MusicSource.Kuwo, "org.melox.kuwo", Regex("[1-9][0-9]{0,19}"), setOf(
+            "b2dc08b120c0462bd6f3f93e3a66a2ce21d52b64fba0e73e7f3d1d167b9cdd1a",
+            "e30fcdf8749575769c65ac121b7fc9b863c9045e0d489682c5898ac986e43a1b",
+        )),
+        Binding(MusicSource.Kugou, "org.melox.kugou", Regex("[0-9A-Fa-f]{32}"), setOf(
+            "86bda078868b070c536369c39d98e7431a46b0a26eee16979ea7964b3b4371da",
+        )),
+        Binding(MusicSource.KugouLite, "org.melox.kugou-lite", Regex("[0-9A-Fa-f]{32}"), setOf(
+            "fac796fa5170442d4371904c7f7310328420a3cb4afe0346c5da9ddcaa2d0a08",
+        )),
+        Binding(MusicSource.Local, "org.melox.local", Regex("[0-9a-f]{64}"), setOf(
+            "1eff3e494d02f81d21a064581a3ebe0dbdd9aa86eb557a3f384ad17960bfcbac",
+        )),
+    )
+
+    fun initialize(context: Context) = bindings.forEach { it.initialize(context) }
+    fun forLegacy(source: MusicSource?) = bindings.firstOrNull { it.legacy == source }
+    fun forPlugin(source: SourceId) = bindings.firstOrNull { it.source == source }
+}

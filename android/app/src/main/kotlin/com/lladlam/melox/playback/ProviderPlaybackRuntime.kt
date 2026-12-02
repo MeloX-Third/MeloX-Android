@@ -11,7 +11,7 @@ object ProviderPlaybackRuntime {
     @Volatile private var currentRegistry: MusicProviderRegistry? = null
 
     fun initialize(context: Context) {
-        KuwoPluginCompatibility.initialize(context)
+        LegacyPluginPlayback.initialize(context)
         if (currentRegistry != null) return
         synchronized(this) {
             if (currentRegistry == null) currentRegistry = MeloXMusicProviders.createPlayback(context.applicationContext)
@@ -19,10 +19,10 @@ object ProviderPlaybackRuntime {
     }
 
     internal fun legacyPlugin(source: SourceId): SourceId? {
-        if (source.builtIn != MusicSource.Kuwo) return null
-        val plugin = currentRegistry?.let { it[KuwoPluginCompatibility.source] }
+        val binding = LegacyPluginPlayback.forLegacy(source.builtIn) ?: return null
+        val plugin = currentRegistry?.let { it[binding.source] }
             as? com.lladlam.melox.core.plugin.PluginMusicProvider ?: return null
-        return plugin.sourceId.takeIf { KuwoPluginCompatibility.approved(plugin.archiveDigest) }
+        return plugin.sourceId.takeIf { binding.approved(plugin.archiveDigest) }
     }
 
     fun registryOrNull(): MusicProviderRegistry? = currentRegistry

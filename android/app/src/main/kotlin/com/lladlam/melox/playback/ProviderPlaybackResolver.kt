@@ -77,7 +77,7 @@ class ProviderPlaybackResolver(
         val replacement = legacy?.let { ProviderPlaybackRuntime.legacyPlugin(SourceId.fromBuiltIn(it)) }
         if (legacy != null && replacement != null && providerPlaybackEnabled(legacy)) {
             val resource = uri.pathSegments.getOrNull(1)?.let(Uri::decode)
-                ?.takeIf { it.matches(Regex("[1-9][0-9]{0,19}")) }
+                ?.takeIf { LegacyPluginPlayback.forLegacy(legacy)?.accepts(it) == true }
             if (resource != null) return resolveDynamicRequest(dataSpec, replacement,
                 legacyDownload = MusicResourceId(legacy, resource))
         }
@@ -394,6 +394,14 @@ class ProviderPlaybackResolver(
 
         fun isProviderTrackUri(uri: Uri): Boolean =
             uri.scheme == MeloXScheme && uri.host == ProviderTrackHost
+
+        internal fun routeSavedLocalUri(uri: Uri, id: MusicResourceId?): Uri {
+            if (uri.scheme != "content" || id?.sourceId?.builtIn != MusicSource.Local ||
+                LegacyPluginPlayback.forLegacy(MusicSource.Local)?.accepts(id.value) != true) return uri
+            return Uri.Builder().scheme(MeloXScheme).authority(ProviderTrackHost)
+                .appendPath(id.sourceId.value).appendPath(id.value)
+                .appendQueryParameter("localContentUri", uri.toString()).build()
+        }
 
         fun uriForTrack(
             track: MusicTrack,
