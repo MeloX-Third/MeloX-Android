@@ -18,6 +18,7 @@ import org.json.JSONArray
 class PluginRcDeviceRunner : Instrumentation() {
     private var online = false
     private var catalog = false
+    private var local = false
     private var faults = false
     private var crashStage: String? = null
     private var recoverStage: String? = null
@@ -30,6 +31,7 @@ class PluginRcDeviceRunner : Instrumentation() {
         super.onCreate(arguments)
         online = arguments?.getString("online") == "true"
         catalog = arguments?.getString("catalog") == "true"
+        local = arguments?.getString("local") == "true"
         faults = arguments?.getString("faults") == "true"
         crashStage = arguments?.getString("storageCrashStage")
         recoverStage = arguments?.getString("storageCrashRecover")
@@ -67,6 +69,7 @@ class PluginRcDeviceRunner : Instrumentation() {
             if (appService) PluginRcAppServiceChecks.run(this, evidence)
             if (previousCommand) PluginRcPlaybackControlChecks.run(this, evidence)
             if (wireFields) PluginRcWireChecks.run(this, evidence)
+            if (local) PluginRcLocalChecks.run(this, evidence)
             if (catalog) PluginRcCatalogChecks.run(this, evidence) else evidence += "NOT_RUN SDK catalog fixture (set MELOX_RC_CATALOG)"
             if (online) PluginRcOnlineChecks.run(this, evidence) else evidence += "NOT_RUN online Coil/Media3 fixtures (use -e online true)"
             finish(Activity.RESULT_OK, Bundle().apply { putString("result", evidence.joinToString("\n")); putString("rcStatus", "PASS") })
