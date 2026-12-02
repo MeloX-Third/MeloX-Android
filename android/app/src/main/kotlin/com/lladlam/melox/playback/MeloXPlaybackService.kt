@@ -68,7 +68,7 @@ import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.download.MeloXDownloadStore
 import com.lladlam.melox.core.download.MeloXProviderDownloadStore
 import com.lladlam.melox.core.library.NeteaseLibraryClient
-import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
+import com.lladlam.melox.core.network.NeteaseFavoriteSync
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.network.MeloXNetworkAvailability
 import com.lladlam.melox.core.network.NeteaseSearchClient
@@ -3349,7 +3349,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     val userId = NeteaseSearchClient(cookieProvider = cookie).accountProfile().userId
                     val liked = id in NeteaseLibraryClient(cookieProvider = cookie).likedSongIdsBlocking(userId)
                     check(NeteaseSessionStore.readCookie(this@MeloXPlaybackService) == session) { "NetEase session changed" }
-                    NeteaseMusicOperationsClient(cookieProvider = cookie).setSongLiked(id, !liked)
+                    NeteaseFavoriteSync.submitAndWait(applicationContext, id, !liked, session).getOrThrow()
                     check(NeteaseSessionStore.readCookie(this@MeloXPlaybackService) == session) { "NetEase session changed" }
                     !liked
                 }
