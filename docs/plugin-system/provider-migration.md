@@ -62,6 +62,7 @@
 - [汽水音乐试用插件](https://github.com/MeloX-Third/melox-qishui/releases/tag/v0.1.0.0) 提供访客搜索、推荐歌单、歌词和公开明文音频解析。
 - [Bilibili 试用插件](https://github.com/MeloX-Third/melox-bilibili/releases/tag/v0.1.1.0) 提供视频搜索、音轨解析、分 P 页面及通过账号凭据读取收藏夹。扫码登录、歌词关联、定向流量和旧数据迁移仍待完成。
 - [酷狗概念版试用插件](https://github.com/MeloX-Third/melox-kugou-lite/releases/tag/v0.1.0.0) 提供访客歌曲搜索。
+- [旧酷狗音乐试用插件](https://github.com/MeloX-Third/melox-kugou/releases/tag/v0.1.0.0) 提供访客歌曲搜索和行同步歌词，并沿用 FileHash 作为歌曲标识。播放、登录、逐字歌词和旧记录迁移待接入。
 - [YouTube Music 试用插件](https://github.com/MeloX-Third/melox-youtube-music/releases/tag/v0.1.0.0) 提供访客歌曲搜索、封面和续页。
 - [飞牛音乐试用插件](https://github.com/MeloX-Third/melox-feiniu/releases/tag/v0.1.0.0) 提供 NAS 直连、登录、搜索、曲库、歌单、播放和歌词。需要支持 `lanCookie` 的宿主，真实 NAS 待验收。
 - [Jellyfin 试用插件](https://github.com/MeloX-Third/melox-jellyfin/releases/tag/v0.1.0.0) 提供私网 IPv4 直连、账号、曲库、播放和歌单编辑。公网部署、反代子路径、旧数据迁移和真实服务器验证仍待完成。
