@@ -1,9 +1,12 @@
 package com.lladlam.melox.core.provider.jellyfin
 
+import com.lladlam.melox.core.music.model.MusicAlbumSummary
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
+import com.lladlam.melox.core.music.provider.loadAllAlbumTracks
+import com.lladlam.melox.core.music.provider.loadAllPlaylistTracks
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import java.net.InetAddress
@@ -91,6 +94,27 @@ class JellyfinHttpTest {
         assertFalse(provider.isFavorite(track))
         body = "{}"
         assertTrue(runCatching { provider.isFavorite(track) }.exceptionOrNull() is IllegalStateException)
+    }
+
+    @Test
+    fun legacyCollectionsContinueWithoutServerTotals() = runBlocking {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val start = requireNotNull(request.url.queryParameter("StartIndex")).toInt()
+            val limit = requireNotNull(request.url.queryParameter("Limit")).toInt()
+            val items = (start until minOf(start + limit, 101)).joinToString(",") { index ->
+                """{"Id":"song-$index","PlaylistItemId":"member-$index"}"""
+            }
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").body("""{"Items":[$items]}""".toResponseBody()).build()
+        }.build()
+        val provider = JellyfinProvider({ JellyfinSession("https://jellyfin.test", "fixture", "user") }, client)
+        val playlist = MusicPlaylistSummary(MusicResourceId(MusicSource.Jellyfin, "playlist"), "Playlist")
+        val detail = provider.loadAllPlaylistTracks(playlist, pageSize = 100)
+        assertEquals(101, detail.tracks.size)
+        assertEquals("member-100", detail.memberIds?.last())
+        val album = MusicAlbumSummary(MusicResourceId(MusicSource.Jellyfin, "album"), "Album")
+        assertEquals(101, provider.loadAllAlbumTracks(album).tracks.size)
     }
 
 }

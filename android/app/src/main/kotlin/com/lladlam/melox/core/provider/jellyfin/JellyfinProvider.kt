@@ -186,8 +186,11 @@ class JellyfinProvider(
             }.orEmpty()
             val tracks = items.map(::toTrack)
             val members = items.map { it.optString("PlaylistItemId") }
+            val total = json.optLong("TotalRecordCount", -1L).takeIf { it >= 0L }
+            val hasMore = total?.let { page.coerceAtLeast(1).toLong() * pageSize < it }
+                ?: (items.size >= pageSize)
             MusicPlaylistDetail(
-                playlist, tracks, json.optLong("TotalRecordCount").takeIf { it > 0 },
+                playlist, tracks, total, hasMore,
                 memberIds = members.takeIf {
                     it.all(LegacyJellyfinSearch.playlistWrites::accepts) && it.toSet().size == it.size
                 },
@@ -419,7 +422,7 @@ class JellyfinProvider(
         val items = if (array == null) emptyList() else buildList {
             for (index in 0 until array.length()) array.optJSONObject(index)?.let { add(toTrack(it)) }
         }
-        return TrackQueryResult(items, json.optLong("TotalRecordCount").takeIf { it >= 0L })
+        return TrackQueryResult(items, json.optLong("TotalRecordCount", -1L).takeIf { it >= 0L })
     }
 
     private fun toTrack(item: JSONObject): MusicTrack {
