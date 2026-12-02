@@ -53,6 +53,12 @@ class BilibiliProvider(
     override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
         val session = sessionProvider()
         if (!session.isLoggedIn) return MusicPage(emptyList(), page, pageSize, 0)
+        if (context != null) {
+            val revision = sessionRevisionProvider()
+            LegacyBilibiliSearch.folders(context, session.userId, page, pageSize) {
+                sessionRevisionProvider() == revision && sessionProvider() == session
+            }?.let { return it }
+        }
         val created = cachedGet(
             "folders", "/x/v3/fav/folder/created/list-all",
             mapOf("up_mid" to session.userId, "type" to "2"), BilibiliApiCache.Folders,

@@ -26,4 +26,15 @@ class LegacyBilibiliSearchTest {
         assertNull(LegacyBilibiliSearch.loadPage(1, 49) { _, _ -> error("Unexpected plugin call") })
         assertNull(LegacyBilibiliSearch.loadPage(2, 10) { page, size -> MusicPage(emptyList(), page, size, hasMore = true) })
     }
+
+    @Test fun mapsFolderAndSeasonIdsWithoutChangingPaginationOrEnablingEdits() {
+        val source = LegacyBilibiliSearch.library.source
+        val folders = listOf("7", "season:9:8").map { MusicPlaylistSummary(MusicResourceId(source, it), "Folder") }
+        val page = MusicPage(folders, 2, 2, hasMore = true)
+        val result = LegacyBilibiliSearch.legacyFolders(page)
+        assertEquals(folders.map { MusicResourceId(MusicSource.Bilibili, it.id.value) }, result.items.map { it.id })
+        assertTrue(result.items.all { it.isEditable == false })
+        assertEquals(page.copy(items = result.items), result)
+    }
+
 }

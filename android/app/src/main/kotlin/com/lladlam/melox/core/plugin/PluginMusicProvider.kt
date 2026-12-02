@@ -77,9 +77,14 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         require(result.toByteArray(Charsets.UTF_8).size <= PluginIsolatedService.MAX_BYTES) { "plugin result too large" }
         return result
     }
-    private suspend fun catalogPage(capability: PluginCapability, method: String, query: String?, page: Int, size: Int): JSONObject {
+    private suspend fun catalogPage(
+        capability: PluginCapability, method: String, query: String?, page: Int, size: Int,
+        stillCurrent: (() -> Boolean)? = null,
+    ): JSONObject {
         require(page > 0 && size in 1..100 && (query == null || query.length <= 1024))
-        return JSONObject(if (query == null) call(capability, method, page, size) else call(capability, method, query, page, size))
+        val raw = if (query == null) call(capability, method, page, size, stillCurrent = stillCurrent)
+        else call(capability, method, query, page, size, stillCurrent = stillCurrent)
+        return JSONObject(raw)
     }
 
     override suspend fun playlists(page: Int, pageSize: Int) = codec.page(
@@ -200,8 +205,11 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         val json = call(PluginCapability.UserLibrary, "accountSummary")
         return if (json == "null") null else codec.account(JSONObject(json))
     }
-    override suspend fun userPlaylists(page: Int, pageSize: Int) = codec.page(
-        catalogPage(PluginCapability.UserLibrary, "userPlaylists", null, page, pageSize), page, pageSize, codec::playlist)
+    override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
+        userPlaylists(page, pageSize, null)
+
+    internal suspend fun userPlaylists(page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
+        catalogPage(PluginCapability.UserLibrary, "userPlaylists", null, page, pageSize, stillCurrent), page, pageSize, codec::playlist)
     override suspend fun savedAlbums(page: Int, pageSize: Int) = codec.page(
         catalogPage(PluginCapability.UserLibrary, "savedAlbums", null, page, pageSize), page, pageSize, codec::album)
     override suspend fun followedArtists(page: Int, pageSize: Int) = codec.page(

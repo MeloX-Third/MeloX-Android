@@ -3,6 +3,7 @@ package com.lladlam.melox.core.provider.bilibili
 import android.content.Context
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicPage
+import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
@@ -18,7 +19,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal object LegacyBilibiliSearch {
-    private val trustedDigests = setOf("7eee5ca254a2cac8901b61640a9cb000a0d1a09b8fee71efb16db53bf0c66c05")
+    private const val FOLDER_RELEASE = "2a0e1728c83d06254949294ec42acaee1b7b5b9ef694ed5b053b10401cd74ad2"
+    private val trustedDigests = setOf(
+        "7eee5ca254a2cac8901b61640a9cb000a0d1a09b8fee71efb16db53bf0c66c05",
+        "281274c59561fae18794844e90b5b7e22fb8c4decefa7490a6abdc1fd353b1b1",
+        FOLDER_RELEASE,
+    )
     private val resourcePattern = Regex("BV[A-Za-z0-9]{10}:[1-9][0-9]{0,15}")
     val binding = LegacyPluginPlayback.Binding(
         MusicSource.Bilibili, "org.melox.bilibili", resourcePattern, trustedDigests,
@@ -27,6 +33,44 @@ internal object LegacyBilibiliSearch {
     val playback = LegacyPluginPlayback.Binding(
         MusicSource.Bilibili, "org.melox.bilibili", resourcePattern, trustedDigests,
     )
+
+    val library = LegacyPluginPlayback.Binding(
+        MusicSource.Bilibili, "org.melox.bilibili", Regex("(?:season:[1-9][0-9]{0,15}:)?[1-9][0-9]{0,15}"),
+        setOf(FOLDER_RELEASE), preferenceSuffix = "legacy_library",
+    )
+
+    suspend fun folders(
+        context: Context,
+        userId: String,
+        page: Int,
+        pageSize: Int,
+        legacyIsCurrent: () -> Boolean,
+    ): MusicPage<MusicPlaylistSummary>? = withContext(Dispatchers.IO) {
+        library.initialize(context)
+        if (!library.enabled.value || !legacyIsCurrent() || page <= 0 || pageSize !in 1..100) return@withContext null
+        val registry = MeloXMusicProviders.create(context)
+        val plugin = registry[library.source] as? PluginMusicProvider ?: return@withContext null
+        if (!library.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Library)) return@withContext null
+        val vault = PluginAccountVault(context, plugin.sourceId)
+        try {
+            val stamp = vault.sessionStamp()
+            if (stamp?.substringBefore('\n').isNullOrEmpty()) return@withContext null
+            fun stillCurrent() = legacyIsCurrent() && vault.sessionStamp() == stamp &&
+                registry[library.source] === plugin && library.approved(plugin.archiveDigest)
+            if (plugin.accountSummary()?.id != userId || !stillCurrent()) return@withContext null
+            legacyFolders(plugin.userPlaylists(page, pageSize, ::stillCurrent)).takeIf { stillCurrent() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun legacyFolders(page: MusicPage<MusicPlaylistSummary>): MusicPage<MusicPlaylistSummary> =
+        page.copy(items = page.items.map { folder ->
+            require(folder.id.sourceId == library.source && library.accepts(folder.id.value))
+            folder.copy(id = MusicResourceId(library.legacy, folder.id.value), isEditable = false)
+        })
 
     suspend fun search(
         context: Context,
