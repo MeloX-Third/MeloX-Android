@@ -20,6 +20,7 @@ internal object LegacyPluginLyrics {
             setOf(
                 "03013fca4fef1cff9ed734ee315551d1ade9b2c51a03039c53765594343425df",
                 "5bb60d623f6fb0d709a0b49fa32eddca5092a178162bbf86358ee2f4d16b8d78",
+                "ad43502e424a0c1218f22afb7a15fccef7d8ef8aad425cb3078d662a36210e19",
             ),
             preferenceSuffix = "legacy_lyrics",
         ),
