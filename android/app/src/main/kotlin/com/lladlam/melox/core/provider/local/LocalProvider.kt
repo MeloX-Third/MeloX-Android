@@ -123,7 +123,20 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
 
     override suspend fun lyrics(track: MusicTrack): LyricsDocument {
         val local = repository.track(track.id.value) ?: return LyricsDocument(emptyList())
-        local.cachedLyrics?.let { return it }
+        local.cachedLyrics?.let { cached ->
+            val binding = LegacyLocalPlugin.lyrics
+            if (track.id.sourceId.builtIn == source && binding.accepts(track.id.value)) {
+                val plugin = LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Lyrics)
+                if (plugin != null) {
+                    LegacyLocalPlugin.readOrFallback {
+                        val wire = plugin.lyrics(track.copy(id = MusicResourceId(plugin.sourceId, track.id.value)))
+                        check(LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Lyrics) === plugin)
+                        LegacyLocalPlugin.restoreLyricMetadata(wire, cached)
+                    }?.let { return it }
+                }
+            }
+            return cached
+        }
         val id = local.recognizedNeteaseId
             ?: return LyricsDocument(emptyList())
         return AmlldbLyricsClient().lyrics(id).also { document ->

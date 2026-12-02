@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.provider.local
 
 import android.content.Context
+import com.lladlam.melox.core.lyrics.LyricsDocument
 import com.lladlam.melox.core.music.model.MusicPage
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
@@ -16,6 +17,7 @@ internal object LegacyLocalPlugin {
     val search = binding("legacy_search")
     val favorites = binding("legacy_favorites")
     val playlists = binding("legacy_playlists")
+    val lyrics = binding("legacy_lyrics")
 
     private fun binding(suffix: String) = LegacyPluginPlayback.Binding(
         MusicSource.Local, "org.melox.local", Regex("[0-9a-f]{64}"), setOf(archive),
@@ -35,6 +37,27 @@ internal object LegacyLocalPlugin {
         throw cancelled
     } catch (_: Exception) {
         null
+    }
+
+    /** Restore fields outside the V1 lyric contract only when the whole wire document matches. */
+    fun restoreLyricMetadata(wire: LyricsDocument, original: LyricsDocument): LyricsDocument? {
+        if (wire.isUnsynchronized != original.isUnsynchronized || wire.lines.size != original.lines.size) return null
+        val lines = wire.lines.zip(original.lines) { decoded, cached ->
+            if (decoded.timeMs != cached.timeMs || decoded.durationMs != cached.durationMs ||
+                decoded.text != cached.text || decoded.syllables != cached.syllables ||
+                decoded.translation.orEmpty() != cached.translation.orEmpty() ||
+                decoded.romanization.orEmpty() != cached.romanization.orEmpty()) return null
+            decoded.copy(
+                translation = cached.translation,
+                romanization = cached.romanization,
+                romanizationSyllables = cached.romanizationSyllables,
+                adaptTranslation = cached.adaptTranslation,
+                agent = cached.agent,
+                timingKind = cached.timingKind,
+                accompaniment = cached.accompaniment,
+            )
+        }
+        return original.copy(lines = lines)
     }
 
     /** Translate the old absolute window into bounded plugin requests, including unaligned pages. */

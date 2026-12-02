@@ -3,6 +3,8 @@ package com.lladlam.melox.core.provider.local
 import com.lladlam.melox.core.music.model.MusicPage
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicTrack
+import com.lladlam.melox.core.lyrics.LyricLine
+import com.lladlam.melox.core.lyrics.LyricsDocument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -40,6 +42,15 @@ class LegacyLocalPluginTest {
         assertTrue(after.items.isEmpty())
         assertEquals(240L, after.total)
         assertFalse(after.hasMore)
+    }
+
+    @Test fun cachedLyricsPreserveMetadataAndRejectTruncatedPluginResults() {
+        val line = LyricLine(timeMs = 100, text = "example", translation = "translated", adaptTranslation = true)
+        val cached = LyricsDocument(listOf(line), pseudoTimingAllowed = true)
+        val wire = LyricsDocument(listOf(line.copy(adaptTranslation = false)), pseudoTimingAllowed = false)
+        assertEquals(cached, LegacyLocalPlugin.restoreLyricMetadata(wire, cached))
+        assertNull(LegacyLocalPlugin.restoreLyricMetadata(wire.copy(lines = emptyList()), cached))
+        assertNull(LegacyLocalPlugin.restoreLyricMetadata(wire.copy(lines = listOf(line.copy(translation = null))), cached))
     }
 
     @Test fun failedReadsFallBackButCancellationPropagates() = runBlocking {

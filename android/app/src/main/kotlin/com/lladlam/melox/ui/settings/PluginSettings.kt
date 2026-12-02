@@ -559,6 +559,7 @@ private fun PluginDetailDialog(
                 com.lladlam.melox.core.provider.local.LegacyLocalPlugin.search to "用插件搜索和浏览本地歌曲",
                 com.lladlam.melox.core.provider.local.LegacyLocalPlugin.favorites to "用插件读写本地歌曲收藏",
                 com.lladlam.melox.core.provider.local.LegacyLocalPlugin.playlists to "用插件浏览和编辑本地歌单",
+                com.lladlam.melox.core.provider.local.LegacyLocalPlugin.lyrics to "用插件读取本地缓存歌词",
             )
             for ((binding, title) in localBindings) {
                 if (manifest.sourceId != binding.source || !binding.isTrusted(plugin.archiveSha256) ||

@@ -33,6 +33,7 @@ import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.PlaybackResolution
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.provider.LyricsCapability
+import com.lladlam.melox.core.music.provider.MusicCapability
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.PlaybackCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
@@ -43,6 +44,7 @@ import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociation
 import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociationStore
 import com.lladlam.melox.core.provider.bilibili.BilibiliProvider
 import com.lladlam.melox.core.provider.local.LocalMusicRepository
+import com.lladlam.melox.core.provider.local.LegacyLocalPlugin
 import com.lladlam.melox.core.recognition.SongRecognitionClient
 import com.lladlam.melox.playback.LxUserPlaybackResolver
 import com.lladlam.melox.core.network.NeteaseSearchClient
@@ -1559,7 +1561,9 @@ internal object MeloXProviderLyricsLoader {
     }
 
     private fun legacyLyricsCacheSuffix(context: Context, resource: MusicResourceId, binding: LyricBinding?): String {
-        val current = LegacyPluginLyrics.provider(context, resource)?.archiveDigest.orEmpty()
+        val current = if (resource.sourceId.builtIn == MusicSource.Local && LegacyLocalPlugin.lyrics.accepts(resource.value)) {
+            LegacyLocalPlugin.provider(context, LegacyLocalPlugin.lyrics, MusicCapability.Lyrics)?.archiveDigest.orEmpty()
+        } else LegacyPluginLyrics.provider(context, resource)?.archiveDigest.orEmpty()
         val bound = binding?.providerSourceId?.let { source ->
             LegacyPluginLyrics.provider(context, MusicResourceId(source, binding.resourceValue))?.archiveDigest
         }.orEmpty()
