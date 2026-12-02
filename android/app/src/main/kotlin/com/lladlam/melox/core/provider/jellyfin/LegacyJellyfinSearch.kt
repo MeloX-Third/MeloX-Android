@@ -25,6 +25,11 @@ internal object LegacyJellyfinSearch {
         trustedDigests = setOf(JELLYFIN_012_SHA), preferenceSuffix = "legacy_favorite_write",
     )
 
+    val playlistWrites = LegacyPluginPlayback.Binding(
+        binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
+        setOf(JELLYFIN_012_SHA), preferenceSuffix = "legacy_playlist_write",
+    )
+
     internal fun sameLibrary(legacy: JellyfinSession, pluginUser: String, pluginBase: String?): Boolean {
         if (!legacy.isLoggedIn || legacy.userId != pluginUser) return false
         val old = legacy.baseUrl.toHttpUrlOrNull() ?: return false

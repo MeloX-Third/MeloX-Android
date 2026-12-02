@@ -122,12 +122,19 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         call(PluginCapability.PlaylistRename, "renamePlaylist", playlist.id.value, name)
     }
 
-    override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) {
+    override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) =
+        addTrackToPlaylist(track, playlist, null)
+
+    internal suspend fun addTrackToPlaylist(
+        track: MusicTrack,
+        playlist: MusicPlaylistSummary,
+        stillCurrent: (() -> Boolean)?,
+    ) {
         checkTrack(track)
         require(playlist.id.sourceId == sourceId && playlist.isEditable == true) { "playlist is not writable for this source" }
         require(playlist.id.value.toByteArray(Charsets.UTF_8).size <= 4096 &&
             track.id.value.toByteArray(Charsets.UTF_8).size <= 4096) { "resource id too large" }
-        call(PluginCapability.PlaylistWrite, "addTrackToPlaylist", trackJson(track), playlist.id.value)
+        call(PluginCapability.PlaylistWrite, "addTrackToPlaylist", trackJson(track), playlist.id.value, stillCurrent = stillCurrent)
     }
 
     override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int) = codec.page(

@@ -558,6 +558,7 @@ private fun PluginDetailDialog(
             val catalogBindings = listOf(
                 com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.binding to "用插件读取旧 Jellyfin 曲库和歌单",
                 com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.favorites to "用插件写入旧 Jellyfin 收藏",
+                com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.playlistWrites to "用插件编辑旧 Jellyfin 歌单",
                 com.lladlam.melox.core.provider.qqmusic.LegacyQQMusicCatalog.binding to "用插件搜索 QQ 音乐歌单、专辑和歌手",
                 com.lladlam.melox.core.provider.kuwo.KuwoProvider.legacySearch to "用插件搜索酷我歌曲",
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseSearch.binding to "用插件搜索网易云歌曲",

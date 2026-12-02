@@ -223,14 +223,28 @@ class JellyfinProvider(
             result.copy(items = result.items.filter { it.isEditable == true }.map { row ->
                 row.copy(id = LegacyJellyfinSearch.legacyId(row.id))
             })
-        } ?: withContext(Dispatchers.IO) { itemPage("Playlist", "", page, pageSize) { toPlaylist(it) } }
+        } ?: withContext(Dispatchers.IO) {
+            val result = itemPage("Playlist", "", page, pageSize) { toPlaylist(it) }
+            result.copy(items = result.items.filter { it.isEditable != false })
+        }
 
     override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) {
         withContext(Dispatchers.IO) {
             require(track.id.source == source && playlist.id.source == source) {
                 "只能将 Jellyfin 曲目添加到 Jellyfin 歌单"
             }
-            api.post(requireSession(), "/Playlists/${playlist.id.value}/Items?Ids=${track.id.value}")
+            val session = requireSession()
+            val route = LegacyJellyfinSearch.playlistWrites
+            if (playlist.isEditable == true && route.accepts(track.id.value) && route.accepts(playlist.id.value)) {
+                val target = playlist.copy(id = LegacyJellyfinSearch.pluginId(playlist.id))
+                val pluginTrack = track.copy(id = LegacyJellyfinSearch.pluginId(track.id))
+                if (LegacyJellyfinSearch.write(context, route, session, sessionProvider, MusicCapability.PlaylistWrite) { plugin, stillCurrent ->
+                        plugin.addTrackToPlaylist(pluginTrack, target, stillCurrent)
+                    }
+                ) return@withContext
+            }
+            check(sessionProvider() == session) { "Jellyfin 会话已切换" }
+            api.post(session, "/Playlists/${playlist.id.value}/Items?Ids=${track.id.value}")
         }
     }
 
@@ -329,6 +343,7 @@ class JellyfinProvider(
     private fun toPlaylist(item: JSONObject) = MusicPlaylistSummary(
         MusicResourceId(source, item.optString("Id")), item.optString("Name"), imageUrl(item),
         trackCount = item.optInt("ChildCount").takeIf { it > 0 },
+        isEditable = item.opt("CanEdit") as? Boolean,
     )
 
     private fun imageUrl(item: JSONObject): String? = sessionProvider().takeIf { it.isLoggedIn }?.let {
