@@ -28,8 +28,26 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
     }
 
     fun replaceTracks(value: List<LocalTrackRecord>) = transaction {
-        val oldFavorites = tracks().associate { it.fileKey to it.isFavorite }
-        writeTracks(value.map { it.copy(isFavorite = oldFavorites[it.fileKey] ?: it.isFavorite) })
+        val previous = tracks().associateBy(LocalTrackRecord::fileKey)
+        val merged = value.map { scanned ->
+            val old = previous[scanned.fileKey] ?: return@map scanned
+            val unchanged = old.contentUri == scanned.contentUri &&
+                (old.sizeBytes <= 0 || scanned.sizeBytes <= 0 || old.sizeBytes == scanned.sizeBytes) &&
+                (old.lastModifiedMs <= 0 || scanned.lastModifiedMs <= 0 || old.lastModifiedMs == scanned.lastModifiedMs) &&
+                old.durationMs == scanned.durationMs
+            val retained = if (unchanged) scanned.copy(
+                artworkUri = scanned.artworkUri ?: old.artworkUri,
+                recognizedNeteaseId = old.recognizedNeteaseId,
+                recognizedTitle = old.recognizedTitle,
+                recognizedArtist = old.recognizedArtist,
+                recognizedAlbum = old.recognizedAlbum,
+                recognizedArtworkUrl = old.recognizedArtworkUrl,
+                cachedLyrics = scanned.cachedLyrics ?: old.cachedLyrics,
+            ) else scanned
+            retained.copy(isFavorite = old.isFavorite)
+        }
+        writeTracks(merged)
+        merged
     }
 
     private fun writeTracks(value: List<LocalTrackRecord>) {
@@ -48,7 +66,7 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
 
     fun updateRecognition(fileKey: String, song: com.lladlam.melox.core.model.SearchSong): Boolean = transaction {
         val current = tracks().firstOrNull { it.fileKey == fileKey } ?: return@transaction false
-        replaceTracks(tracks().map {
+        writeTracks(tracks().map {
             if (it.fileKey != fileKey) it else it.copy(
                 recognizedNeteaseId = song.id,
                 recognizedTitle = song.name,
@@ -63,14 +81,14 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
     // 上游 0.6.1（0cc0d0f）：扫描器抽出内嵌封面后批量写回（配合 LocalMediaScanner 使用）。
     fun updateArtwork(artworkByKey: Map<String, String>) = transaction {
         if (artworkByKey.isEmpty()) return@transaction
-        replaceTracks(tracks().map { track ->
+        writeTracks(tracks().map { track ->
             artworkByKey[track.fileKey]?.let { track.copy(artworkUri = it) } ?: track
         })
     }
 
     fun updateLyrics(fileKey: String, lyrics: LyricsDocument): Boolean = transaction {
         if (tracks().none { it.fileKey == fileKey }) return@transaction false
-        replaceTracks(tracks().map { if (it.fileKey == fileKey) it.copy(cachedLyrics = lyrics) else it })
+        writeTracks(tracks().map { if (it.fileKey == fileKey) it.copy(cachedLyrics = lyrics) else it })
         true
     }
 

@@ -26,6 +26,31 @@ class LocalMusicRepositoryTest {
         assertFalse(plugin.tracks().single().isFavorite)
     }
 
+    @Test fun rescanRetainsEnrichmentUntilKnownFileMetadataChanges() {
+        val repository = LocalMusicRepository(InMemorySharedPreferences())
+        val track = LocalTrackRecord("song", "content://local/song", "song", "Song", "Artist", "Album",
+            1000, null, 0, 0, artworkUri = "file:///cached.jpg", isFavorite = true,
+            recognizedNeteaseId = 42, recognizedTitle = "Matched Song")
+        val lyrics = com.lladlam.melox.core.lyrics.LyricsDocument(
+            listOf(com.lladlam.melox.core.lyrics.LyricLine(timeMs = 100, text = "Line")),
+        )
+        repository.replaceTracks(listOf(track))
+        repository.updateLyrics(track.fileKey, lyrics)
+        val scanned = track.copy(sizeBytes = 1024, lastModifiedMs = 1000, artworkUri = null,
+            isFavorite = false, recognizedNeteaseId = null, recognizedTitle = null)
+        val retained = repository.replaceTracks(listOf(scanned)).single()
+        assertEquals(track.artworkUri, retained.artworkUri)
+        assertEquals(track.recognizedNeteaseId, retained.recognizedNeteaseId)
+        assertEquals(lyrics.lines, retained.cachedLyrics?.lines)
+        assertTrue(retained.isFavorite)
+
+        val replaced = repository.replaceTracks(listOf(scanned.copy(lastModifiedMs = 2000))).single()
+        assertEquals(null, replaced.artworkUri)
+        assertEquals(null, replaced.recognizedNeteaseId)
+        assertEquals(null, replaced.cachedLyrics)
+        assertTrue(replaced.isFavorite)
+    }
+
     @Test fun bothPlaylistWritersKeepTheirChanges() {
         val preferences = InMemorySharedPreferences()
         val first = LocalMusicRepository(preferences)

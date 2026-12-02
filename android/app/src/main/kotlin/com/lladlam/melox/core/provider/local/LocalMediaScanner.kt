@@ -38,9 +38,9 @@ class LocalMediaScanner(
             }
             (listOf(mediaStore.await()) + trees.awaitAll()).flatten().distinctBy(LocalTrackRecord::fileKey)
         }
-        repository.replaceTracks(records)
-        artworkScope.launch { extractMissingArtwork(records) }
-        records
+        val indexed = repository.replaceTracks(records)
+        artworkScope.launch { extractMissingArtwork(indexed) }
+        indexed
     }
 
     private fun scanMediaStore(): List<LocalTrackRecord> {
@@ -76,7 +76,7 @@ class LocalMediaScanner(
             DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
         val directories = mutableListOf<Uri>()
-        val files = mutableListOf<Triple<Uri, String, String>>()
+        val files = mutableListOf<DocumentAudio>()
         val lyricFiles = mutableListOf<Pair<Uri, String>>()
         runCatching {
             context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
@@ -88,7 +88,11 @@ class LocalMediaScanner(
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         directories += childUri
                     } else if (isAudio(name, mime)) {
-                        files += Triple(childUri, name, mime)
+                        files += DocumentAudio(
+                            childUri, name, mime,
+                            cursor.long(projection, DocumentsContract.Document.COLUMN_SIZE),
+                            cursor.long(projection, DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+                        )
                     } else if (name.substringAfterLast('.', "").lowercase() in setOf("lrc", "krc", "qrc", "ttml", "lys", "lyl", "txt")) {
                         lyricFiles += childUri to name
                     }
@@ -99,10 +103,10 @@ class LocalMediaScanner(
         val nested = directories.map { child ->
             async(Dispatchers.IO) { scanTree(treeUri, child, depth + 1) }
         }
-        val current = files.map { (uri, name, mime) ->
+        val current = files.map { (uri, name, mime, size, modified) ->
             async(Dispatchers.IO) {
                 fileSlots.withPermit {
-                    val record = readMetadata(uri, name, mime, treeUri.toString()) ?: return@withPermit null
+                    val record = readMetadata(uri, name, mime, treeUri.toString(), size, modified) ?: return@withPermit null
                     val documents = lyricFiles.filter { (_, lyricName) ->
                         lyricName.substringBeforeLast('.').equals(name.substringBeforeLast('.'), ignoreCase = true)
                     }.mapNotNull { (lyricUri, _) ->
@@ -155,7 +159,10 @@ class LocalMediaScanner(
         return result
     }
 
-    private fun readMetadata(uri: Uri, displayName: String, mimeType: String, rootUri: String): LocalTrackRecord? {
+    private data class DocumentAudio(val uri: Uri, val name: String, val mime: String, val size: Long, val modified: Long)
+
+    private fun readMetadata(uri: Uri, displayName: String, mimeType: String, rootUri: String,
+        sizeBytes: Long, lastModifiedMs: Long): LocalTrackRecord? {
         val retriever = MediaMetadataRetriever()
         return runCatching {
             retriever.setDataSource(context, uri)
@@ -170,8 +177,8 @@ class LocalMediaScanner(
                 album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty(),
                 durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
                 mimeType = mimeType,
-                sizeBytes = 0L,
-                lastModifiedMs = 0L,
+                sizeBytes = sizeBytes,
+                lastModifiedMs = lastModifiedMs,
                 sourceRootUri = rootUri,
                 artworkUri = null,
             )
