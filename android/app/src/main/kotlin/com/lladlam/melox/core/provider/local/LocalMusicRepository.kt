@@ -28,10 +28,12 @@ class LocalMusicRepository(context: Context) {
     @Synchronized
     fun replaceTracks(value: List<LocalTrackRecord>) {
         val oldFavorites = tracks().associate { it.fileKey to it.isFavorite }
+        writeTracks(value.map { it.copy(isFavorite = oldFavorites[it.fileKey] ?: it.isFavorite) })
+    }
+
+    private fun writeTracks(value: List<LocalTrackRecord>) {
         val array = JSONArray()
-        value.distinctBy(LocalTrackRecord::fileKey).forEach { track ->
-            array.put(encodeTrack(track.copy(isFavorite = oldFavorites[track.fileKey] ?: track.isFavorite)))
-        }
+        value.distinctBy(LocalTrackRecord::fileKey).forEach { array.put(encodeTrack(it)) }
         preferences.edit().putString("tracks", array.toString()).apply()
     }
 
@@ -40,7 +42,9 @@ class LocalMusicRepository(context: Context) {
 
     @Synchronized
     fun setFavorite(fileKey: String, favorite: Boolean) {
-        replaceTracks(tracks().map { if (it.fileKey == fileKey) it.copy(isFavorite = favorite) else it })
+        val tracks = tracks()
+        check(tracks.any { it.fileKey == fileKey }) { "Local track is no longer in the library" }
+        writeTracks(tracks.map { if (it.fileKey == fileKey) it.copy(isFavorite = favorite) else it })
     }
 
     @Synchronized
