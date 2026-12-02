@@ -91,7 +91,7 @@ class PluginHttpBroker internal constructor(
             val call = client.newCall(builder.build())
             calls.add(call)
             try {
-                check(!closed) { "plugin request cancelled" }
+                check(!closed && accountCurrent()) { "plugin request cancelled" }
                 call.execute().use { response ->
                     if (response.code in setOf(301, 302, 303, 307, 308)) {
                         require(lanOrigin == null && !accountWrite && redirect < 3 &&

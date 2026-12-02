@@ -1,9 +1,12 @@
 package com.lladlam.melox.core.provider.jellyfin
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class LegacyJellyfinSearchTest {
@@ -23,4 +26,24 @@ class LegacyJellyfinSearchTest {
         assertThrows(IllegalArgumentException::class.java) { LegacyJellyfinSearch.detailWindow(2, 107) }
     }
 
+    @Test fun fallsBackOnlyBeforeDispatch() = runBlocking {
+        var attempts = 0
+        val send: suspend () -> Unit = { attempts++ }
+        assertFalse(LegacyJellyfinSearch.dispatchWrite({ false }, send))
+        assertFalse(LegacyJellyfinSearch.dispatchWrite({ error("account unavailable") }, send))
+        assertEquals(0, attempts)
+        assertTrue(LegacyJellyfinSearch.dispatchWrite({ true }, send))
+        assertEquals(1, attempts)
+    }
+
+    @Test fun propagatesUncertainWriteAndCancellation() {
+        val failure = java.io.IOException("response lost")
+        val cancellation = CancellationException()
+        assertSame(failure, assertThrows(java.io.IOException::class.java) {
+            runBlocking { LegacyJellyfinSearch.dispatchWrite({ true }) { throw failure } }
+        })
+        assertSame(cancellation, assertThrows(CancellationException::class.java) {
+            runBlocking { LegacyJellyfinSearch.dispatchWrite({ throw cancellation }) { error("dispatched") } }
+        })
+    }
 }

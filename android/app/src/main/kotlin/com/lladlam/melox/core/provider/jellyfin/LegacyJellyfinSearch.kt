@@ -13,10 +13,16 @@ import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal object LegacyJellyfinSearch {
+    private const val JELLYFIN_012_SHA = "f8425a680f1070c7817eb471eb823cfc2b8cd9997c841b73fed02c14ddcf5b96"
     val binding = LegacyPluginPlayback.Binding(
         MusicSource.Jellyfin, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
-        setOf("f8425a680f1070c7817eb471eb823cfc2b8cd9997c841b73fed02c14ddcf5b96"),
+        setOf(JELLYFIN_012_SHA),
         preferenceSuffix = "legacy_catalog_search",
+    )
+
+    val favorites = LegacyPluginPlayback.Binding(
+        binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
+        trustedDigests = setOf(JELLYFIN_012_SHA), preferenceSuffix = "legacy_favorite_write",
     )
 
     internal fun sameLibrary(legacy: JellyfinSession, pluginUser: String, pluginBase: String?): Boolean {
@@ -51,6 +57,49 @@ internal object LegacyJellyfinSearch {
         require(chunk * chunks == size && page.toLong() * chunks <= Int.MAX_VALUE)
         val last = page * chunks
         return ((last - chunks + 1)..last).toList() to chunk
+    }
+
+    suspend fun write(
+        context: Context?,
+        route: LegacyPluginPlayback.Binding,
+        legacy: JellyfinSession,
+        session: () -> JellyfinSession,
+        capability: MusicCapability,
+        send: suspend (PluginMusicProvider, () -> Boolean) -> Unit,
+    ): Boolean {
+        if (context == null) return false
+        route.initialize(context)
+        if (!route.enabled.value) return false
+        val registry = MeloXMusicProviders.create(context)
+        val plugin = registry[route.source] as? PluginMusicProvider ?: return false
+        if (!route.approved(plugin.archiveDigest) || !plugin.supports(capability)) return false
+        val lan = PluginLan(context, plugin.manifest)
+        val stamp = preflight { lan.stamp() } ?: return false
+        if (stamp.first == null || stamp.second == null) return false
+        fun isCurrent() = registry[route.source] === plugin && route.approved(plugin.archiveDigest) &&
+            lan.stamp() == stamp && session() == legacy
+        return dispatchWrite(
+            prepare = {
+                val account = plugin.accountSummary()
+                account != null && sameLibrary(legacy, account.id, account.subtitle) && isCurrent()
+            },
+            send = { send(plugin, ::isCurrent) },
+        )
+    }
+
+    private suspend fun <T> preflight(action: suspend () -> T): T? = try {
+        action()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    // After dispatch, a timeout or a session change may leave the server write committed.
+    internal suspend fun dispatchWrite(prepare: suspend () -> Boolean, send: suspend () -> Unit): Boolean {
+        if (preflight(prepare) != true) return false
+        send()
+        return true
     }
 
     suspend fun <T> read(

@@ -204,6 +204,13 @@ class JellyfinProvider(
         withContext(Dispatchers.IO) {
             require(track.id.source == source) { "只能收藏 Jellyfin 曲目" }
             val session = requireSession()
+            val pluginTrack = track.takeIf { LegacyJellyfinSearch.favorites.accepts(it.id.value) }
+                ?.let { it.copy(id = LegacyJellyfinSearch.pluginId(it.id)) }
+            if (pluginTrack != null && LegacyJellyfinSearch.write(
+                    context, LegacyJellyfinSearch.favorites, session, sessionProvider, MusicCapability.Favorites,
+                ) { plugin, stillCurrent -> plugin.setFavorite(pluginTrack, favorite, stillCurrent) }
+            ) return@withContext
+            check(sessionProvider() == session) { "Jellyfin 会话已切换" }
             if (favorite) api.post(session, "/Users/${session.userId}/FavoriteItems/${track.id.value}")
             else api.delete(session, "/Users/${session.userId}/FavoriteItems/${track.id.value}")
         }

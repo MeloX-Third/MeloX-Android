@@ -72,13 +72,17 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
     }
 
     suspend fun invoke(method: String): String = invoke(method, JSONArray())
-    override suspend fun invoke(method: String, args: JSONArray): String = runInterruptible(Dispatchers.IO) {
+    override suspend fun invoke(method: String, args: JSONArray): String = invokeGuarded(method, args)
+
+    // The gate also serializes plugin UI actions that can change the LAN profile.
+    internal suspend fun invokeGuarded(method: String, args: JSONArray, stillCurrent: (() -> Boolean)? = null): String = runInterruptible(Dispatchers.IO) {
         gate.lockInterruptibly()
         val started = android.os.SystemClock.elapsedRealtime()
         var outcome = "OK"
         try {
             check(!closed.get()) { "plugin runtime is closed" }
-            invokeBlocking(method, args)
+            check(stillCurrent?.invoke() != false) { "CANCELLED" }
+            invokeBlocking(method, args, stillCurrent)
         } catch (failure: Throwable) {
             outcome = PluginErrors.code(failure)
             throw failure
@@ -89,7 +93,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun invokeBlocking(method: String, args: JSONArray): String {
+    private fun invokeBlocking(method: String, args: JSONArray, stillCurrent: (() -> Boolean)?): String {
         require(PluginIpcPolicy.methodAllowed(plugin.manifest, method)) { "UNSUPPORTED_OPERATION" }
         require(plugin.script.toByteArray(Charsets.UTF_8).size <= PluginIsolatedService.MAX_BYTES) { "script too large" }
         require(args.toString().toByteArray(Charsets.UTF_8).size <= PluginIsolatedService.MAX_BYTES) { "arguments too large" }
@@ -122,12 +126,15 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
                 (it.expiresAt == null || it.expiresAt > System.currentTimeMillis()) } == true
             if (!usable) return JSONObject().put("type", "expired").put("accountId", selectedAccount).toString()
         }
-        val handlerThread = HandlerThread("melox-plugin-ipc").apply { start() }
-        val http = Executors.newSingleThreadExecutor()
         val lanStamp = if (plugin.manifest.usesLan) lan.stamp() else null
         val origin = lanStamp?.first
-        val broker = PluginHttpBroker(plugin.manifest, lease, origin, origin?.let { runCatching { lan.credentialValue(it) }.getOrNull() }) {
-            !closed.get() && accounts?.sessionStamp() == selectedSession && (lanStamp == null || lan.stamp() == lanStamp)
+        val lanCredential = origin?.let { runCatching { lan.credentialValue(it) }.getOrNull() }
+        check(stillCurrent?.invoke() != false) { "CANCELLED" }
+        val handlerThread = HandlerThread("melox-plugin-ipc").apply { start() }
+        val http = Executors.newSingleThreadExecutor()
+        val broker = PluginHttpBroker(plugin.manifest, lease, origin, lanCredential) {
+            !closed.get() && accounts?.sessionStamp() == selectedSession &&
+                (lanStamp == null || lan.stamp() == lanStamp) && stillCurrent?.invoke() != false
         }
         active.set(broker)
         val done = CountDownLatch(1)
@@ -308,6 +315,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
             check(done.await(12, TimeUnit.SECONDS)) { "plugin call timed out" }
             check(!closed.get()) { "plugin runtime is closed" }
             check(accounts?.sessionStamp() == selectedSession) { "plugin account changed" }
+            check(stillCurrent?.invoke() != false) { "CANCELLED" }
             failure.get()?.let { throw it }
             return (result.get() ?: error("plugin returned no result")).also { PluginJson.check(it) }
         } finally {

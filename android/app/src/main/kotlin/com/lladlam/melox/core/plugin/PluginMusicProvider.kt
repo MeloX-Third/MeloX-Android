@@ -62,9 +62,16 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         }
     }
 
-    private suspend fun call(capability: PluginCapability, method: String, vararg args: Any): String {
+    private suspend fun call(
+        capability: PluginCapability,
+        method: String,
+        vararg args: Any,
+        stillCurrent: (() -> Boolean)? = null,
+    ): String {
         require(capability in manifest.capabilities && method in capability.methods) { "UNSUPPORTED_OPERATION" }
-        val result = runtime.invoke(method, JSONArray(args.toList()))
+        val arguments = JSONArray(args.toList())
+        val result = if (stillCurrent == null) runtime.invoke(method, arguments)
+        else (runtime as PluginRuntime).invokeGuarded(method, arguments, stillCurrent)
         PluginWireContract.check(method, result)
         require(result.toByteArray(Charsets.UTF_8).size <= PluginIsolatedService.MAX_BYTES) { "plugin result too large" }
         return result
@@ -181,9 +188,12 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
             "true" -> true; "false" -> false; else -> error("favorite state must be a boolean")
         }
     }
-    override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
+    override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) = setFavorite(track, favorite, null)
+
+    internal suspend fun setFavorite(track: MusicTrack, favorite: Boolean, stillCurrent: (() -> Boolean)?) {
         checkTrack(track)
-        require(call(PluginCapability.Favorites, "setFavorite", trackJson(track), favorite) == "null") { "write must resolve without a value" }
+        val result = call(PluginCapability.Favorites, "setFavorite", trackJson(track), favorite, stillCurrent = stillCurrent)
+        require(result == "null") { "write must resolve without a value" }
     }
 
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> {
