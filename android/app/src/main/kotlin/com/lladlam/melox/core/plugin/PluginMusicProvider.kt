@@ -46,8 +46,9 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     internal fun localPlayback(id: String) = (runtime as? PluginRuntime)?.localPlayback(id)
     internal fun lanOrigin() = (runtime as? PluginRuntime)?.lanOrigin()
     private val codec = PluginCatalogCodec(manifest, ::lanOrigin)
-    internal fun mediaBroker(expectedAccountScope: String? = null): PluginHttpBroker =
-        (runtime as? PluginRuntime)?.mediaBroker(expectedAccountScope) ?: PluginHttpBroker(manifest)
+    internal fun mediaBroker(expectedAccountScope: String? = null, stillCurrent: () -> Boolean = { true }): PluginHttpBroker =
+        (runtime as? PluginRuntime)?.mediaBroker(expectedAccountScope, stillCurrent)
+            ?: PluginHttpBroker(manifest, accountCurrent = stillCurrent)
     internal fun downloadResumeScope(): String? = (runtime as? PluginRuntime)?.downloadResumeScope()
     internal fun requestAuthorizationRefresh() { (runtime as? PluginRuntime)?.requestAuthorizationRefresh() }
 
@@ -226,7 +227,10 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     }
 
     override suspend fun resolvePlayback(track: MusicTrack, quality: AudioQualityTier): PlaybackResolution =
-        resolveAudio(PluginCapability.Playback, "resolvePlayback", track, quality)
+        resolvePlayback(track, quality, null)
+
+    internal suspend fun resolvePlayback(track: MusicTrack, quality: AudioQualityTier, stillCurrent: (() -> Boolean)?): PlaybackResolution =
+        resolveAudio(PluginCapability.Playback, "resolvePlayback", track, quality, stillCurrent = stillCurrent)
 
     override suspend fun resolveDownload(track: MusicTrack, quality: AudioQualityTier): PlaybackResolution =
         resolveAudio(PluginCapability.Download, "resolveDownload", track, quality)
@@ -248,9 +252,10 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         quality: AudioQualityTier,
         allowForeignTrack: Boolean = false,
         allowExternalMedia: Boolean = false,
+        stillCurrent: (() -> Boolean)? = null,
     ): PlaybackResolution {
         if (!allowForeignTrack) checkTrack(track)
-        val result = JSONObject(call(capability, method, trackJson(track), wire(quality.name)))
+        val result = JSONObject(call(capability, method, trackJson(track), wire(quality.name), stillCurrent = stillCurrent))
         require(result.opt("type") is String) { "resolution type must be a string" }
         return when (result.getString("type")) {
             "localTrack" -> {

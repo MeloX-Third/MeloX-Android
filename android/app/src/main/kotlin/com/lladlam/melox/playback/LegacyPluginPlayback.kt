@@ -43,7 +43,8 @@ internal object LegacyPluginPlayback {
             context.applicationContext.getSharedPreferences("melox_source_migration", Context.MODE_PRIVATE)
     }
 
-    private val bindings = listOf(
+    private val bindings by lazy { listOf(
+        com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.playback,
         Binding(MusicSource.Kuwo, "org.melox.kuwo", Regex("[1-9][0-9]{0,19}"), setOf(
             "b2dc08b120c0462bd6f3f93e3a66a2ce21d52b64fba0e73e7f3d1d167b9cdd1a",
             "e30fcdf8749575769c65ac121b7fc9b863c9045e0d489682c5898ac986e43a1b",
@@ -60,7 +61,7 @@ internal object LegacyPluginPlayback {
             "b587db27bc0393fda0116ce59943aa549a1bd5db14cf69a8b56417841825e05f",
             "9c202f6067cbae34766baece64bf4d91950c28fda4e5139280780a990d0b63e3",
         )),
-    )
+    ) }
 
     fun initialize(context: Context) = bindings.forEach { it.initialize(context) }
     fun forLegacy(source: MusicSource?) = bindings.firstOrNull { it.legacy == source }

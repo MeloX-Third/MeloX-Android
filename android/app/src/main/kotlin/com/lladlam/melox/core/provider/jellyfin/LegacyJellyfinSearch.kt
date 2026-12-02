@@ -30,6 +30,11 @@ internal object LegacyJellyfinSearch {
         setOf(JELLYFIN_012_SHA), preferenceSuffix = "legacy_playlist_write",
     )
 
+    val playback = LegacyPluginPlayback.Binding(
+        binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
+        setOf(JELLYFIN_012_SHA),
+    )
+
     internal fun sameLibrary(legacy: JellyfinSession, pluginUser: String, pluginBase: String?): Boolean {
         if (!legacy.isLoggedIn || legacy.userId != pluginUser) return false
         val old = legacy.baseUrl.toHttpUrlOrNull() ?: return false
@@ -112,23 +117,32 @@ internal object LegacyJellyfinSearch {
         session: () -> JellyfinSession,
         capability: MusicCapability,
         fetch: suspend (PluginMusicProvider) -> T,
+    ): T? = readScoped(context, binding, session, capability) { plugin, _ -> fetch(plugin) }
+
+    suspend fun <T> readScoped(
+        context: Context?,
+        route: LegacyPluginPlayback.Binding,
+        session: () -> JellyfinSession,
+        capability: MusicCapability,
+        sessionCurrent: ((JellyfinSession) -> Boolean)? = null,
+        fetch: suspend (PluginMusicProvider, () -> Boolean) -> T,
     ): T? {
         if (context == null) return null
-        binding.initialize(context)
-        if (!binding.enabled.value) return null
+        route.initialize(context)
+        if (!route.enabled.value) return null
         val legacy = session().takeIf { it.isLoggedIn } ?: return null
         val registry = MeloXMusicProviders.create(context)
-        val plugin = registry[binding.source] as? PluginMusicProvider ?: return null
-        if (!binding.approved(plugin.archiveDigest) || !plugin.supports(capability)) return null
+        val plugin = registry[route.source] as? PluginMusicProvider ?: return null
+        if (!route.approved(plugin.archiveDigest) || !plugin.supports(capability)) return null
         val lan = PluginLan(context, plugin.manifest)
         return try {
             val stamp = lan.stamp()
             if (stamp.second == null) return null
             val account = plugin.accountSummary() ?: return null
-            fun isCurrent() = registry[binding.source] === plugin && binding.approved(plugin.archiveDigest) &&
-                lan.stamp() == stamp && session() == legacy
+            fun isCurrent() = registry[route.source] === plugin && route.approved(plugin.archiveDigest) &&
+                lan.stamp() == stamp && (sessionCurrent?.invoke(legacy) ?: (session() == legacy))
             if (!sameLibrary(legacy, account.id, account.subtitle) || !isCurrent()) return null
-            fetch(plugin).takeIf { isCurrent() }
+            fetch(plugin, ::isCurrent).takeIf { isCurrent() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

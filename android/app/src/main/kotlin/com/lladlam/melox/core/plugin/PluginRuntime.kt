@@ -49,7 +49,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
         return PluginPackageTrust.sha256((plugin.manifest.sourceId.value + "\n" + plugin.archiveSha256 + "\n" +
             accounts?.sessionStamp().orEmpty() + (if (plugin.manifest.usesLan) lan.stamp().toString() else "")).toByteArray(Charsets.UTF_8))
     }
-    internal fun mediaBroker(expectedAccountScope: String? = null): PluginHttpBroker {
+    internal fun mediaBroker(expectedAccountScope: String? = null, stillCurrent: () -> Boolean = { true }): PluginHttpBroker {
         check(!closed.get()) { "plugin runtime is closed" }
         val scopeVault = if (expectedAccountScope != null) accounts ?: PluginAccountVault(app, plugin.manifest.sourceId) else accounts
         val selected = scopeVault?.sessionStamp()
@@ -61,8 +61,10 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
         check(scopeVault?.sessionStamp() == selected) { "DOWNLOAD_ACCOUNT_CHANGED" }
         val lanStamp = if (plugin.manifest.usesLan) lan.stamp() else null
         val origin = lanStamp?.first
-        val broker = PluginHttpBroker(plugin.manifest, lease, origin, origin?.let { runCatching { lan.credentialValue(it) }.getOrNull() }) {
-            !closed.get() && scopeVault?.sessionStamp() == selected && (lanStamp == null || lan.stamp() == lanStamp)
+        val lanCredential = origin?.let { runCatching { lan.credentialValue(it) }.getOrNull() }
+        check(stillCurrent()) { "CANCELLED" }
+        val broker = PluginHttpBroker(plugin.manifest, lease, origin, lanCredential) {
+            !closed.get() && scopeVault?.sessionStamp() == selected && (lanStamp == null || lan.stamp() == lanStamp) && stillCurrent()
         }
         synchronized(media) {
             if (closed.get()) { broker.close(); error("CANCELLED") }

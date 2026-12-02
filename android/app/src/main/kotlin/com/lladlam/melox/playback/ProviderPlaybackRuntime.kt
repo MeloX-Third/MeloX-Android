@@ -9,8 +9,11 @@ import com.lladlam.melox.core.music.provider.MusicProviderRegistry
 /** Process-local bridge used by Media3's synchronous resolver callback. */
 object ProviderPlaybackRuntime {
     @Volatile private var currentRegistry: MusicProviderRegistry? = null
+    @Volatile internal var appContext: Context? = null
+        private set
 
     fun initialize(context: Context) {
+        appContext = context.applicationContext
         LegacyPluginPlayback.initialize(context)
         if (currentRegistry != null) return
         synchronized(this) {

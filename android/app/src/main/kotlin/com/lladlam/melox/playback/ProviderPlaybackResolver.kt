@@ -17,6 +17,9 @@ import com.lladlam.melox.core.music.model.PlaybackResolution
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.plugin.PluginMusicProvider
+import com.lladlam.melox.core.music.provider.MusicCapability
+import com.lladlam.melox.core.provider.jellyfin.JellyfinSessionStore
+import com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch
 import com.lladlam.melox.core.music.provider.MusicProviderRegistry
 import com.lladlam.melox.core.music.provider.PlaybackCapability
 import java.io.IOException
@@ -78,8 +81,14 @@ class ProviderPlaybackResolver(
         if (legacy != null && replacement != null && providerPlaybackEnabled(legacy)) {
             val resource = uri.pathSegments.getOrNull(1)?.let(Uri::decode)
                 ?.takeIf { LegacyPluginPlayback.forLegacy(legacy)?.accepts(it) == true }
-            if (resource != null) return resolveDynamicRequest(dataSpec, replacement,
-                legacyDownload = MusicResourceId(legacy, resource))
+            if (resource != null) {
+                val id = MusicResourceId(legacy, resource)
+                if (legacy == MusicSource.Jellyfin) {
+                    resolveJellyfinRequest(dataSpec, id)?.let { return it }
+                } else {
+                    return resolveDynamicRequest(dataSpec, replacement, legacyDownload = id)
+                }
+            }
         }
         val resolved = resolveProviderRequest(uri)
         return dataSpec.buildUpon()
@@ -88,6 +97,39 @@ class ProviderPlaybackResolver(
             // Provider CDN URLs are short-lived. Do not reuse bytes cached for an earlier resolution.
             .setKey(resolved.uri.toString())
             .build()
+    }
+
+    private fun resolveJellyfinRequest(dataSpec: DataSpec, id: MusicResourceId): DataSpec? {
+        localSourceProvider(id)?.let { return dataSpec.buildUpon().setUri(it).setKey(it.toString()).build() }
+        val context = ProviderPlaybackRuntime.appContext ?: return null
+        val snapshot = JellyfinSessionStore.snapshot(context)
+        val legacy = JellyfinSessionStore.decode(snapshot)
+        val uri = dataSpec.uri
+        val track = MusicTrack(
+            id = LegacyJellyfinSearch.pluginId(id),
+            title = uri.getQueryParameter(TrackTitleQuery).orEmpty(),
+            artists = emptyList(),
+            durationMs = uri.getQueryParameter(TrackDurationQuery)?.toLongOrNull(),
+        )
+        return runBlocking(Dispatchers.IO) {
+            kotlinx.coroutines.withTimeoutOrNull(PROVIDER_RESOLVE_TIMEOUT_MS) {
+                LegacyJellyfinSearch.readScoped(
+                    context, LegacyJellyfinSearch.playback, { legacy }, MusicCapability.Playback,
+                    sessionCurrent = { JellyfinSessionStore.snapshot(context) == snapshot },
+                ) { plugin, stillCurrent ->
+                    val generation = providers.generation
+                    if (providers[plugin.sourceId] !== plugin) return@readScoped null
+                    val result = plugin.resolvePlayback(track, currentQuality(uri), stillCurrent)
+                        as? PlaybackResolution.Playable ?: return@readScoped null
+                    if (result.credentialReference != "active") return@readScoped null
+                    dataSpec.buildUpon().setUri(result.url).setHttpRequestHeaders(result.requestHeaders)
+                        .setCustomData(PluginMediaRequest(
+                            plugin, providers, generation, credentialRequested = true, remainsApproved = stillCurrent,
+                        ))
+                        .setKey("plugin:${plugin.sourceId.value}:$generation:${result.url}").build()
+                }
+            }
+        }
     }
 
     private fun resolveDynamicRequest(dataSpec: DataSpec, source: SourceId, expected: PluginMusicProvider? = null,
