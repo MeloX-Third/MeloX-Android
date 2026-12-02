@@ -42,7 +42,9 @@ class LocalMusicRepository(context: Context) {
 
     @Synchronized
     fun setFavorite(fileKey: String, favorite: Boolean) {
-        writeTracks(tracks().map { if (it.fileKey == fileKey) it.copy(isFavorite = favorite) else it })
+        val tracks = tracks()
+        check(tracks.any { it.fileKey == fileKey }) { "Local track is no longer in the library" }
+        writeTracks(tracks.map { if (it.fileKey == fileKey) it.copy(isFavorite = favorite) else it })
     }
 
     @Synchronized
