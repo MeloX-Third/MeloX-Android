@@ -158,7 +158,10 @@ class PluginIsolatedService : Service() {
                 apiVersion: 1, platform: 'android',
                 get account() { return account; },
                 http: Object.freeze({request: request => callHost({operation:'http', request})}),
-                localMedia: Object.freeze({search: (query, page, pageSize) => callHost({operation:'localMedia.search', query, page, pageSize})}),
+                localMedia: Object.freeze({
+                  search: (query, page, pageSize) => callHost({operation:'localMedia.search', query, page, pageSize}),
+                  lyrics: id => callHost({operation:'localMedia.lyrics', id})
+                }),
                 media: Object.freeze({durationMs: url => callHost({operation:'media.durationMs', url})}),
                 lan: Object.freeze({
                   origin: () => callHost({operation:'lan.origin'}),

@@ -176,6 +176,11 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
                                  else if (operation == "localMedia.search") {
                                      require(method == "search" && PluginCapability.LocalMedia in plugin.manifest.capabilities) { "PERMISSION_DENIED" }
                                      localMedia.search(input)
+                                 } else if (operation == "localMedia.lyrics") {
+                                     require(method == "lyrics" && PluginCapability.LocalMedia in plugin.manifest.capabilities) { "PERMISSION_DENIED" }
+                                     val requestedTrack = args.getJSONObject(0).getString("id")
+                                     require(input.opt("id") == requestedTrack) { "PERMISSION_DENIED" }
+                                     localMedia.lyrics(requestedTrack)
                                  } else if (operation == "media.durationMs") {
                                      require(method == "resolvePlayback" && ++durationProbes <= 2) { "PERMISSION_DENIED" }
                                      val url = input.opt("url") as? String ?: error("INVALID_ARGUMENT")
