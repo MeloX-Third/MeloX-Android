@@ -52,7 +52,10 @@ class PluginHttpBroker internal constructor(
         } else false
         var url = input.getString("url").toHttpUrl()
         var method = input.optString("method", "GET")
-        require(method == "GET" || method == "POST" || (method == "DELETE" && manifest.usesLan && wantsCredential)) { "unsupported HTTP method" }
+        val accountWrite = method in setOf("PUT", "DELETE") && !manifest.usesLan && wantsCredential &&
+            manifest.authentication?.type in setOf("apiToken", "oauth2Pkce")
+        require(method == "GET" || method == "POST" || accountWrite ||
+            (method == "DELETE" && manifest.usesLan && wantsCredential)) { "unsupported HTTP method" }
         val body = input.optString("body", "")
         require(body.toByteArray(Charsets.UTF_8).size <= 32 * 1024) { "request body too large" }
         var headers = input.optJSONObject("headers") ?: JSONObject()
@@ -77,6 +80,7 @@ class PluginHttpBroker internal constructor(
             }
             when (method) {
                 "POST" -> builder.post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                "PUT" -> builder.put(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 "DELETE" -> {
                     require(body.isEmpty())
                     builder.method("DELETE", null)
@@ -88,7 +92,7 @@ class PluginHttpBroker internal constructor(
                 check(!closed) { "plugin request cancelled" }
                 call.execute().use { response ->
                     if (response.code in setOf(301, 302, 303, 307, 308)) {
-                        require(lanOrigin == null && redirect < 3 &&
+                        require(lanOrigin == null && !accountWrite && redirect < 3 &&
                             !(wantsCredential && manifest.authentication?.header.equals("Cookie", ignoreCase = true))) { "too many redirects" }
                         val next = url.resolve(response.header("Location") ?: error("redirect missing location"))
                             ?: error("invalid redirect")

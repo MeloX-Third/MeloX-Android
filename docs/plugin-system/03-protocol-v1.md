@@ -98,6 +98,8 @@ regionRestricted、copyrightRestricted、unavailable。playable 的 `headers` �
 歌单方法可调用一次 `host.localMedia.playlist()`。宿主使用本次调用的参数操作已有本地歌单。
 `resolvePlayback` 可返回 `{ type: "localTrack", id }`。该 ID 必须与本次请求相同，宿主按当前索引打开媒体。此能力与网络域名、局域网、外部回退及账号权限互斥。
 
+公网 API 的 `PUT` 和 `DELETE` 需要 `credential: "active"`，且目标必须在凭据授权的 HTTPS 域名内。宿主拒绝这两种请求的重定向。`DELETE` 只接受空请求体。
+
 ## 错误
 
 SDK 的 `PluginError` 提供稳定 code。JS 拒绝会返回错误码；未知异常转换为 PLUGIN_ERROR，

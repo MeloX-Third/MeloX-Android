@@ -73,4 +73,22 @@ class PluginCredentialPolicyTest {
         val lease = PluginAccountVault.Lease(first.sourceId, PluginAccountVault.Account("opaque", "Test"), "synthetic", first.authentication)
         assertThrows(IllegalArgumentException::class.java) { PluginHttpBroker(second, lease) }
     }
+
+    @Test fun publicWritesRequireAnActiveCredentialOnItsAuthorizedDomain() {
+        val manifest = PluginManifestParser.parse(base)
+        PluginHttpBroker(manifest).use { broker ->
+            for (method in listOf("PUT", "DELETE")) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    broker.request("""{"url":"https://api.example.com/","method":"$method"}""")
+                }
+                assertThrows(IllegalArgumentException::class.java) {
+                    broker.request("""{"url":"https://public.example.com/","method":"$method","credential":"active"}""")
+                }
+                assertThrows(IllegalStateException::class.java) {
+                    broker.request("""{"url":"https://api.example.com/","method":"$method","credential":"active"}""")
+                }
+            }
+        }
+    }
+
 }
