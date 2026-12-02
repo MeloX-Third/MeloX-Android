@@ -1854,7 +1854,7 @@ private fun MeloXAppDialog(
         //   （「登录网易云音乐」17sp ≈ 102dp）会被挤成两行。改为按各自文字自适应宽度、
         //   整组居中，widthIn 只保底 —— 「取消/确定」「稍后/下载 APK」这类短标签仍是等宽。
         // ⚠ 2026-09-26 追加跨设备防护：Text 强制单行 + Ellipsis。不同 CJK 字体
-        //   （Noto Sans CJK vs MiSans vs 厂商字）对同一字符串的 em 宽度可能差 5~8%，
+        //   （Noto Sans CJK vs PingFang SC vs 厂商字）对同一字符串的 em 宽度可能差 5~8%，
         //   保底宽度再紧就会换行。单行 + 溢出省略号是**跨字体一致**的降级 ——
         //   比「悄悄换两行、把 Row 撑高、破坏面板高度」的默认行为可预测得多。
         Row(

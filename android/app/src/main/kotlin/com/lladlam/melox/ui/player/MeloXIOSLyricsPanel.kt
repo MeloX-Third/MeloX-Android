@@ -130,7 +130,7 @@ import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
 import com.lladlam.melox.ui.meloXEdgeOverscrollHaptic
 import com.lladlam.melox.MeloXAppVisibility
 import com.lladlam.melox.ui.settings.MeloXLyricsStyle
-import com.lladlam.melox.ui.theme.MeloXOnDemandFont
+import com.lladlam.melox.ui.theme.MeloXPingFangFont
 import com.lladlam.melox.R
 import com.lladlam.melox.ui.settings.MeloXLyricsRenderingQuality
 import com.lladlam.melox.ui.settings.MeloXLyricAnnotationDisplayMode
@@ -2146,14 +2146,15 @@ private fun MeloXRubyLyricText(
     val context = LocalContext.current
     val density = LocalDensity.current
     val useSystemFont = MeloXSettingsRuntime.lyricSystemFontEnabled
-    val fontTypeface = remember(useSystemFont, MeloXOnDemandFont.revision) {
+    val lyricWeight = MeloXSettingsRuntime.lyricFontWeight.composeWeight
+    val fontTypeface = remember(useSystemFont, lyricWeight, MeloXPingFangFont.revision) {
         if (useSystemFont) Typeface.DEFAULT
-        else MeloXOnDemandFont.typeface(context) ?: Typeface.DEFAULT
+        else MeloXPingFangFont.typeface(context, lyricWeight) ?: Typeface.DEFAULT
     }
     val measureStyle = TextStyle(
-        fontFamily = if (useSystemFont) FontFamily.Default else MeloXOnDemandFont.fontFamily(context) ?: FontFamily.Default,
+        fontFamily = if (useSystemFont) FontFamily.Default else MeloXPingFangFont.fontFamily(context) ?: FontFamily.Default,
         fontSize = (UpstreamLyrics.FONT_SIZE_SP * fontScale).sp,
-        fontWeight = MeloXSettingsRuntime.lyricFontWeight.composeWeight,
+        fontWeight = lyricWeight,
         textAlign = if (line.agent?.alignment == com.lladlam.melox.core.lyrics.LyricAgentAlignment.Flipped) {
             TextAlign.End
         } else {
@@ -2233,13 +2234,13 @@ private fun MeloXRomanizationRow(
     val context = LocalContext.current
     val density = LocalDensity.current
     val useSystemFont = MeloXSettingsRuntime.lyricSystemFontEnabled
-    val typeface = remember(useSystemFont, MeloXOnDemandFont.revision) {
-        if (useSystemFont) Typeface.DEFAULT
-        else MeloXOnDemandFont.typeface(context) ?: Typeface.DEFAULT
-    }
     val weight = MeloXSettingsRuntime.lyricFontWeight.composeWeight
+    val typeface = remember(useSystemFont, weight, MeloXPingFangFont.revision) {
+        if (useSystemFont) Typeface.DEFAULT
+        else MeloXPingFangFont.typeface(context, weight) ?: Typeface.DEFAULT
+    }
     val measureStyle = TextStyle(
-        fontFamily = if (useSystemFont) FontFamily.Default else MeloXOnDemandFont.fontFamily(context) ?: FontFamily.Default,
+        fontFamily = if (useSystemFont) FontFamily.Default else MeloXPingFangFont.fontFamily(context) ?: FontFamily.Default,
         fontSize = (UpstreamLyrics.FONT_SIZE_SP * fontScale).sp,
         fontWeight = weight,
         textAlign = if (flipped) TextAlign.End else TextAlign.Start,
@@ -2270,11 +2271,7 @@ private fun MeloXRomanizationRow(
                 color = android.graphics.Color.WHITE
                 textSize = with(density) { romanSize.sp.toPx() }
                 alpha = (MeloXSettingsRuntime.lyricRomanizationOpacity.coerceIn(0f, 1f) * 255f).roundToInt()
-                this.typeface = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    Typeface.create(typeface, weight.weight, false)
-                } else {
-                    Typeface.create(typeface, if (weight.weight >= 600) Typeface.BOLD else Typeface.NORMAL)
-                }
+                this.typeface = typeface
             }
             val metrics = paint.fontMetrics
             val baseline = spacingPx + (romanHeightPx - (metrics.descent - metrics.ascent)) * .5f - metrics.ascent
@@ -2597,16 +2594,16 @@ private fun MeloXGlyphLyricText(
     val density = LocalDensity.current
     val lyricWeight = MeloXSettingsRuntime.lyricFontWeight.composeWeight
     val useSystemFont = MeloXSettingsRuntime.lyricSystemFontEnabled
-    val fontTypeface = remember(useSystemFont, MeloXOnDemandFont.revision) {
+    val fontTypeface = remember(useSystemFont, lyricWeight, MeloXPingFangFont.revision) {
         if (useSystemFont) Typeface.DEFAULT
-        else MeloXOnDemandFont.typeface(context) ?: Typeface.DEFAULT
+        else MeloXPingFangFont.typeface(context, lyricWeight) ?: Typeface.DEFAULT
     }
     val textMeasurer = rememberTextMeasurer(cacheSize = 64)
     BoxWithConstraints(modifier = modifier) {
         val widthPx = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
         val style = TextStyle(
             color = Color.White,
-            fontFamily = if (useSystemFont) FontFamily.Default else MeloXOnDemandFont.fontFamily(context) ?: FontFamily.Default,
+            fontFamily = if (useSystemFont) FontFamily.Default else MeloXPingFangFont.fontFamily(context) ?: FontFamily.Default,
             fontSize = (UpstreamLyrics.FONT_SIZE_SP * fontScale).sp,
             lineHeight = (UpstreamLyrics.LINE_HEIGHT_SP * fontScale).sp,
             fontWeight = lyricWeight,

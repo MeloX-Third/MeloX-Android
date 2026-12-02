@@ -196,7 +196,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
-import com.lladlam.melox.ui.theme.MeloXOnDemandFont
+import com.lladlam.melox.ui.theme.MeloXPingFangFont
 import com.lladlam.melox.ui.theme.MeloXFontPolicy
 
 // ⚠ 必须 public：`MeloXSettingsDetailActivity.launch(context, route, source)` 是 public 的
@@ -3393,25 +3393,25 @@ private fun GeneralSettings(context: android.content.Context) {
     var swipeFullAction by remember { mutableStateOf(MeloXSettingsRuntime.swipeFullAction) }
     var fontScope by remember { mutableStateOf(MeloXSettingsRuntime.systemFontScope) }
     var lyricLanguage by remember { mutableStateOf(MeloXSettingsRuntime.lyricLanguage) }
-    var miSansInstalled by remember { mutableStateOf(MeloXOnDemandFont.fontFile(context) != null) }
-    var miSansDownloading by remember { mutableStateOf(false) }
-    var miSansError by remember { mutableStateOf<String?>(null) }
-    val miSansProgress = remember { MutableStateFlow(0L) }
-    val miSansProgressBytes by miSansProgress.collectAsState()
+    var pingFangInstalled by remember { mutableStateOf(MeloXPingFangFont.fontFile(context) != null) }
+    var pingFangDownloading by remember { mutableStateOf(false) }
+    var pingFangError by remember { mutableStateOf<String?>(null) }
+    val pingFangProgress = remember { MutableStateFlow(0L) }
+    val pingFangProgressBytes by pingFangProgress.collectAsState()
     val settingsScope = rememberCoroutineScope()
 
-    fun startMiSansDownload() {
-        if (miSansDownloading) return
-        miSansDownloading = true
-        miSansError = null
-        miSansProgress.value = 0L
+    fun startPingFangDownload() {
+        if (pingFangDownloading) return
+        pingFangDownloading = true
+        pingFangError = null
+        pingFangProgress.value = 0L
         settingsScope.launch {
-            val result = MeloXOnDemandFont.ensureDownloaded(context) { done, _ ->
-                miSansProgress.value = done
+            val result = MeloXPingFangFont.ensureDownloaded(context) { done, _ ->
+                pingFangProgress.value = done
             }
-            result.onSuccess { miSansInstalled = true }
-                .onFailure { error -> miSansError = error.message ?: error.toString() }
-            miSansDownloading = false
+            result.onSuccess { pingFangInstalled = true }
+                .onFailure { error -> pingFangError = error.message ?: error.toString() }
+            pingFangDownloading = false
         }
     }
     SettingsGlassGroup {
@@ -3541,25 +3541,25 @@ private fun GeneralSettings(context: android.content.Context) {
             title = stringResource(R.string.settings_general_system_font),
             selected = fontScope,
             items = listOf(
-                MeloXFontPolicy.SCOPE_MI_SANS to stringResource(R.string.settings_general_system_font_off),
+                MeloXFontPolicy.SCOPE_PINGFANG_SC to stringResource(R.string.settings_general_system_font_off),
                 MeloXFontPolicy.SCOPE_SYSTEM_EXCEPT_LYRICS to stringResource(R.string.settings_general_system_font_non_lyrics),
                 MeloXFontPolicy.SCOPE_SYSTEM to stringResource(R.string.settings_general_system_font_all),
             ),
             onSelected = {
                 fontScope = it
                 MeloXSettingsPreferences.setString(context, "system_font_scope", it)
-                if (MeloXFontPolicy.requiresMiSans(it) && !miSansInstalled) startMiSansDownload()
+                if (MeloXFontPolicy.requiresPingFangSC(it) && !pingFangInstalled) startPingFangDownload()
             },
             grouped = true,
         )
-        if (MeloXFontPolicy.requiresMiSans(fontScope)) {
+        if (MeloXFontPolicy.requiresPingFangSC(fontScope)) {
             Text(
                 stringResource(R.string.settings_general_system_font_note),
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .46f),
             )
-            if (miSansInstalled) {
+            if (pingFangInstalled) {
                 Text(
                     stringResource(R.string.settings_general_system_font_installed),
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
@@ -3567,20 +3567,20 @@ private fun GeneralSettings(context: android.content.Context) {
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .46f),
                 )
                 SettingsActionButton(stringResource(R.string.settings_general_system_font_remove)) {
-                    MeloXOnDemandFont.delete(context)
-                    miSansInstalled = false
+                    MeloXPingFangFont.delete(context)
+                    pingFangInstalled = false
                 }
             } else {
                 SettingsActionButton(
-                    if (miSansDownloading) {
+                    if (pingFangDownloading) {
                         stringResource(R.string.settings_general_system_font_downloading)
                     } else {
                         stringResource(R.string.settings_general_system_font_download)
                     },
-                ) { startMiSansDownload() }
+                ) { startPingFangDownload() }
             }
-            if (miSansDownloading) {
-                val percent = ((miSansProgressBytes * 100L) / MeloXOnDemandFont.DownloadBytes).coerceIn(0L, 100L)
+            if (pingFangDownloading) {
+                val percent = ((pingFangProgressBytes * 100L) / MeloXPingFangFont.DownloadBytes).coerceIn(0L, 100L)
                 Text(
                     "$percent%",
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
@@ -3588,7 +3588,7 @@ private fun GeneralSettings(context: android.content.Context) {
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .46f),
                 )
             }
-            miSansError?.let { error ->
+            pingFangError?.let { error ->
                 Text(
                     error,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),

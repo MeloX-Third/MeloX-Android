@@ -12,7 +12,7 @@ class MeloXFontPolicyTest {
         assertEquals(MeloXFontPolicy.SCOPE_SYSTEM, MeloXFontPolicy.DEFAULT_SCOPE)
         assertTrue(MeloXFontPolicy.usesSystemUiFont(MeloXFontPolicy.DEFAULT_SCOPE))
         assertTrue(MeloXFontPolicy.usesSystemLyricFont(MeloXFontPolicy.DEFAULT_SCOPE))
-        assertFalse(MeloXFontPolicy.requiresMiSans(MeloXFontPolicy.DEFAULT_SCOPE))
+        assertFalse(MeloXFontPolicy.requiresPingFangSC(MeloXFontPolicy.DEFAULT_SCOPE))
     }
 
     @Test
@@ -23,17 +23,20 @@ class MeloXFontPolicyTest {
     }
 
     @Test
-    fun miSansScopeUsesTheCustomFamilyForUiAndLyrics() {
-        assertFalse(MeloXFontPolicy.usesSystemUiFont(MeloXFontPolicy.SCOPE_MI_SANS))
-        assertFalse(MeloXFontPolicy.usesSystemLyricFont(MeloXFontPolicy.SCOPE_MI_SANS))
-        assertTrue(MeloXFontPolicy.requiresMiSans(MeloXFontPolicy.SCOPE_MI_SANS))
+    fun persistedCustomScopeRemainsPingFangSCForUiAndLyrics() {
+        // "off" was the persisted MiSans value; retaining it avoids changing existing installs.
+        assertEquals("off", MeloXFontPolicy.SCOPE_PINGFANG_SC)
+        assertEquals(MeloXFontPolicy.SCOPE_PINGFANG_SC, MeloXFontPolicy.normalize("off"))
+        assertFalse(MeloXFontPolicy.usesSystemUiFont(MeloXFontPolicy.SCOPE_PINGFANG_SC))
+        assertFalse(MeloXFontPolicy.usesSystemLyricFont(MeloXFontPolicy.SCOPE_PINGFANG_SC))
+        assertTrue(MeloXFontPolicy.requiresPingFangSC(MeloXFontPolicy.SCOPE_PINGFANG_SC))
     }
 
     @Test
-    fun nonLyricsScopeKeepsMiSansForLyricsOnly() {
+    fun systemExceptLyricsScopeNeedsPingFangSCForLyricsOnly() {
         assertTrue(MeloXFontPolicy.usesSystemUiFont(MeloXFontPolicy.SCOPE_SYSTEM_EXCEPT_LYRICS))
         assertFalse(MeloXFontPolicy.usesSystemLyricFont(MeloXFontPolicy.SCOPE_SYSTEM_EXCEPT_LYRICS))
-        assertTrue(MeloXFontPolicy.requiresMiSans(MeloXFontPolicy.SCOPE_SYSTEM_EXCEPT_LYRICS))
+        assertTrue(MeloXFontPolicy.requiresPingFangSC(MeloXFontPolicy.SCOPE_SYSTEM_EXCEPT_LYRICS))
     }
 
     @Test
@@ -43,7 +46,7 @@ class MeloXFontPolicyTest {
             file.writeBytes("abc".toByteArray())
             assertEquals(
                 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-                MeloXOnDemandFont.sha256(file),
+                MeloXPingFangFont.sha256(file),
             )
         } finally {
             file.delete()
@@ -51,8 +54,11 @@ class MeloXFontPolicyTest {
     }
 
     @Test
-    fun onDemandFontSourceIsPinnedToAGitHubRelease() {
-        assertTrue(MeloXOnDemandFont.DownloadUrl.startsWith("https://github.com/"))
-        assertTrue(MeloXOnDemandFont.DownloadUrl.contains("/releases/download/"))
+    fun sourceAndDownloadSizeArePinnedToTheSelectedRepositoryCommit() {
+        assertEquals(
+            "https://raw.githubusercontent.com/refinec/PingFangSC/ec0d24064c7573bea6416b00d719d4ba5342a452/ttf/",
+            MeloXPingFangFont.SourceUrl,
+        )
+        assertEquals(32_789_332L, MeloXPingFangFont.DownloadBytes)
     }
 }

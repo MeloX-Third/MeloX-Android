@@ -76,7 +76,7 @@ internal val DarkColors = darkColorScheme(
 // system sans family as one app-wide typeface, including its CJK fallbacks,
 // while retaining MeloX's iOS-derived sizes, weights, and line heights.
 private val MeloXTypography = Typography().let { base ->
-    // System family is the global default; the optional MiSans family is applied
+    // System family is the global default; the optional PingFangSC family is applied
     // through [LocalMeloXFontFamily] once the user provisions it.
     val family = androidx.compose.ui.text.font.FontFamily.Default
     Typography(

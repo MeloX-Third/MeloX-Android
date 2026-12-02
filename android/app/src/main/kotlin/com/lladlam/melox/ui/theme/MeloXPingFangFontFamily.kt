@@ -7,17 +7,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.text.font.FontFamily
 
 /**
- * The app-wide family. The system family is the default everywhere; MiSans is
+ * The app-wide family. The system family is the default everywhere; PingFangSC is
  * only used when the user explicitly opts in and the font was provisioned by
- * [MeloXOnDemandFont].
+ * [MeloXPingFangFont].
  */
 val LocalMeloXFontFamily = compositionLocalOf<FontFamily> { FontFamily.Default }
 
 @Composable
 fun rememberMeloXFontFamily(context: Context): FontFamily {
     val useSystemFont = com.lladlam.melox.ui.settings.MeloXSettingsRuntime.systemFontEnabled
-    val revision = MeloXOnDemandFont.revision
+    val revision = MeloXPingFangFont.revision
     return remember(context, useSystemFont, revision) {
-        if (useSystemFont) FontFamily.Default else MeloXOnDemandFont.fontFamily(context) ?: FontFamily.Default
+        if (useSystemFont) FontFamily.Default else MeloXPingFangFont.fontFamily(context) ?: FontFamily.Default
     }
 }
