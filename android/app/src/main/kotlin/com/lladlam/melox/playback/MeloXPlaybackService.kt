@@ -178,6 +178,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     /** 同一首曲目的自动断点续播恢复次数（防止死循环，最多 2 次）。 */
     private var stalledRecoveryMediaId: String? = null
     private var stalledRecoveryCount = 0
+    private var recoveryProgressMs = 0L
     private var bufferingStartedAtRealtimeMs = 0L
     private var lastObservedPlayingMediaId: String? = null
     private var lastObservedPlayingPosMs = C.TIME_UNSET
@@ -216,12 +217,17 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                         val pos = active.currentPosition
                         val mediaId = item.mediaId
                         if (mediaId != lastObservedPlayingMediaId || pos != lastObservedPlayingPosMs) {
+                            val sameObservation = mediaId == lastObservedPlayingMediaId && lastObservedPlayingPosMs != C.TIME_UNSET
+                            val previousPos = lastObservedPlayingPosMs
                             lastObservedPlayingMediaId = mediaId
                             lastObservedPlayingPosMs = pos
                             lastObservedPlayingAdvanceAtMs = now
                             // 稳定前进超过 8 秒后清零该曲目的恢复计数。
-                            if (mediaId == stalledRecoveryMediaId && stalledRecoveryCount > 0 && pos > 8_000L) {
-                                stalledRecoveryCount = 0
+                            if (mediaId == stalledRecoveryMediaId && stalledRecoveryCount > 0) {
+                                val delta = pos - previousPos
+                                if (sameObservation && delta in 1..4_000L) recoveryProgressMs += delta
+                                else recoveryProgressMs = 0L
+                                if (recoveryProgressMs >= 8_000L) stalledRecoveryCount = 0
                             }
                         } else if (
                             lastObservedPlayingAdvanceAtMs > 0L &&
@@ -1589,6 +1595,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             Log.w(TAG, "Recovery exhausted for mediaId=$mediaId (reason=$reason)")
             return false
         }
+        if (!active.playWhenReady) return false
+        recoveryProgressMs = 0L
         stalledRecoveryCount++
         val attempt = stalledRecoveryCount
         val resumeIndex = active.currentMediaItemIndex
@@ -1612,22 +1620,21 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             }
             reportedUri?.toString()?.takeIf { it.startsWith("http") }?.let(::add)
         }
-        if (cacheFragments.isNotEmpty()) {
-            serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { MeloXMediaCache.removeMatching(this@MeloXPlaybackService, cacheFragments) }
+        val cacheKey = item.localConfiguration?.let { it.customCacheKey ?: it.uri.toString() }
+        val queueEntry = item.mediaMetadata.extras?.getString(PlaybackCommands.QUEUE_ENTRY_ID_KEY)
+        serviceScope.launch {
+            withContext(Dispatchers.IO) {
+                if (cacheKey != null) MeloXMediaCache.removeKey(this@MeloXPlaybackService, cacheKey)
+                MeloXMediaCache.removeMatching(this@MeloXPlaybackService, cacheFragments)
             }
-        }
-
-        handler.post {
-            val target = player ?: return@post
-            if (target.currentMediaItem?.mediaId != mediaId) return@post
+            val current = active.currentMediaItem
+            if (player !== active || !active.playWhenReady || active.currentMediaItemIndex != resumeIndex ||
+                current?.mediaId != mediaId || current.localConfiguration?.uri != uri ||
+                current.mediaMetadata.extras?.getString(PlaybackCommands.QUEUE_ENTRY_ID_KEY) != queueEntry) return@launch
             runCatching {
-                target.seekTo(resumeIndex, resumePosMs)
-                target.prepare()
-                target.play()
-            }.onFailure {
-                Log.e(TAG, "Playback recovery seek/prepare failed", it)
-            }
+                active.seekTo(resumeIndex, resumePosMs)
+                active.prepare()
+            }.onFailure { Log.e(TAG, "Playback recovery seek/prepare failed", it) }
         }
         return true
     }

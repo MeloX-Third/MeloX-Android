@@ -39,6 +39,10 @@ object MeloXMediaCache {
         }
     }
 
+    fun removeKey(context: Context, key: String) {
+        runCatching { get(context).removeResource(key) }
+    }
+
     fun limitBytes(context: Context): Long {
         val stored = context.applicationContext
             .getSharedPreferences("melox_app_settings", Context.MODE_PRIVATE)
