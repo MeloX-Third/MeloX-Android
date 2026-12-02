@@ -108,11 +108,13 @@ internal class PluginLocalMedia(context: Context) {
                 JSONObject.NULL
             }
             "movePlaylistMember" -> lookup().let {
-                val keys = it.trackKeys.distinct().toMutableList()
+                val keys = it.trackKeys.toMutableList()
                 val member = args.getString(1)
-                require(keys.remove(member)) { "NOT_FOUND" }
-                val anchor = keys.indexOf(args.getString(2))
-                require(anchor >= 0) { "NOT_FOUND" }
+                val anchorId = args.getString(2)
+                require(member != anchorId && keys.count { key -> key == member } == 1 &&
+                    keys.count { key -> key == anchorId } == 1) { "INVALID_ARGUMENT" }
+                keys.remove(member)
+                val anchor = keys.indexOf(anchorId)
                 keys.add(anchor + if (args.getBoolean(3)) 0 else 1, member)
                 repository.savePlaylist(it.copy(trackKeys = keys))
                 JSONObject.NULL
