@@ -289,6 +289,19 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
             MeloXUnifiedFavorites.reorder(appContext, track, newIndex)
             return
         }
+        val plugin = playlistPlugin(playlist, MusicCapability.PlaylistReorder)
+        if (plugin != null && track.id.sourceId.builtIn == source) {
+            val keys = repository.playlists().firstOrNull { it.id == playlist.id.value }?.trackKeys
+            if (keys != null && track.id.value in keys && keys.size == keys.toSet().size) {
+                val remaining = keys.filterNot { it == track.id.value }
+                val index = newIndex.coerceIn(0, remaining.size)
+                if (index == keys.indexOf(track.id.value)) return
+                val successor = remaining.getOrNull(index)
+                val anchor = successor ?: remaining.last()
+                plugin.movePlaylistMember(playlist.forPlugin(plugin), track.id.value, anchor, before = successor != null)
+                return
+            }
+        }
         repository.transaction {
             repository.playlists().firstOrNull { it.id == playlist.id.value }?.let {
                 val keys = it.trackKeys.filterNot { key -> key == track.id.value }.toMutableList()
