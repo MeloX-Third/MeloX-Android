@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.provider.bilibili
 
+import android.content.Context
 import com.lladlam.melox.core.music.model.*
 import com.lladlam.melox.core.music.provider.*
 import com.lladlam.melox.core.network.readBoundedBytes
@@ -27,6 +28,7 @@ class BilibiliProvider(
      * 不会改写 WBI 请求的平台身份，也不会动 Cookie / Referer / User-Agent。
      */
     private val directedTrafficProvider: () -> Boolean = { false },
+    private val context: Context? = null,
 ) : MusicProvider, SearchCapability, PlaybackCapability, UserLibraryCapability, PlaylistCapability {
     override val source = MusicSource.Bilibili
     override val displayName = source.displayName
@@ -190,8 +192,15 @@ class BilibiliProvider(
 
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> {
         if (query.isBlank()) return MusicPage(emptyList(), page, pageSize, 0)
+        val keyword = BilibiliApiCache.normalizeSearchQuery(query)
+        if (context != null) {
+            val revision = sessionRevisionProvider()
+            LegacyBilibiliSearch.search(context, keyword, page, pageSize) {
+                sessionRevisionProvider() == revision && sessionProvider().sessData.isBlank()
+            }?.let { return it }
+        }
         val params = mapOf(
-            "keyword" to BilibiliApiCache.normalizeSearchQuery(query), "search_type" to "video",
+            "keyword" to keyword, "search_type" to "video",
             "page" to page.toString(), "page_size" to pageSize.toString(),
         )
         val data = cachedWbiGet("search", "/x/web-interface/wbi/search/type", params, BilibiliApiCache.Search).data()

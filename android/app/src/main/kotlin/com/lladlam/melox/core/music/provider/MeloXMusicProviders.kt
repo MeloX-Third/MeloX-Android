@@ -137,6 +137,7 @@ object MeloXMusicProviders {
                 apiCache = BilibiliApiCache.shared(context),
                 sessionRevisionProvider = { BilibiliSessionStore.revision(context) },
                 directedTrafficProvider = { BilibiliDirectedTrafficPolicy.isActive(context) },
+                context = context,
             ))
             add(JellyfinProvider({ JellyfinSessionStore.read(context) }, httpClient, context))
             add(LocalProvider(context))

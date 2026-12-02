@@ -222,10 +222,13 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         require(result == "null") { "write must resolve without a value" }
     }
 
-    override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> {
+    override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> =
+        searchSongs(query, page, pageSize, null)
+
+    internal suspend fun searchSongs(query: String, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?): MusicPage<MusicTrack> {
         require(PluginCapability.Search in manifest.capabilities) { "UNSUPPORTED_OPERATION" }
         require(query.length <= 1024 && page > 0 && pageSize in 1..100)
-        return codec.tracks(JSONObject(call(PluginCapability.Search, "search", query, page, pageSize)), page, pageSize)
+        return codec.tracks(JSONObject(call(PluginCapability.Search, "search", query, page, pageSize, stillCurrent = stillCurrent)), page, pageSize)
     }
 
     override suspend fun resolvePlayback(track: MusicTrack, quality: AudioQualityTier): PlaybackResolution =
