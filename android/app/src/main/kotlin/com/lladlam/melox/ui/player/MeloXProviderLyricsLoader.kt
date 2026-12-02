@@ -1503,18 +1503,11 @@ internal object MeloXProviderLyricsLoader {
         snapshot: LyricTrackSnapshot,
     ): LyricsDocument {
         val resourceId = snapshot.resourceId
-        if (resourceId.sourceId.builtIn == MusicSource.Netease) {
-            val songId = resourceId.value.toLongOrNull()
-                ?: return LyricsDocument(emptyList())
-            return MeloXDownloadStore.get(appContext).localLyrics(songId)
-                ?: NeteaseSearchClient(
-                    cookieProvider = { NeteaseSessionStore.readCookie(appContext) },
-                ).lyrics(songId)
-        }
+        val neteaseSongId = if (resourceId.sourceId.builtIn == MusicSource.Netease) {
+            resourceId.value.toLongOrNull() ?: return LyricsDocument(emptyList())
+        } else null
+        neteaseSongId?.let { id -> MeloXDownloadStore.get(appContext).localLyrics(id)?.let { return it } }
 
-        val provider = MeloXMusicProviders.create(appContext)[resourceId.sourceId] ?: return LyricsDocument(emptyList())
-        val lyricCapability = provider as? LyricsCapability
-            ?: return LyricsDocument(emptyList())
         val artistRefs = snapshot.artist
             .split(Regex("\\s*(?:、|/|&|,|;|；)\\s*"))
             .map(String::trim)
@@ -1535,6 +1528,13 @@ internal object MeloXProviderLyricsLoader {
             artworkUrl = snapshot.artworkUrl,
             durationMs = snapshot.durationMs.takeIf { it > 0L },
         )
+        if (neteaseSongId != null) {
+            return loadLegacyPluginLyrics(appContext, track) ?: NeteaseSearchClient(
+                cookieProvider = { NeteaseSessionStore.readCookie(appContext) },
+            ).lyrics(neteaseSongId)
+        }
+        val provider = MeloXMusicProviders.create(appContext)[resourceId.sourceId]
+        val lyricCapability = provider as? LyricsCapability ?: return LyricsDocument(emptyList())
         // LX V5 sources may provide lyrics even when the native provider does
         // not. Try the user-source action before native provider fallbacks.
         runCatching { LxUserPlaybackResolver(appContext).resolveLyrics(track) }

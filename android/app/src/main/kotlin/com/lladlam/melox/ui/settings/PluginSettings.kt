@@ -561,7 +561,7 @@ private fun PluginDetailDialog(
                 lyricCompatibility.initialize(context)
                 val enabled by lyricCompatibility.enabled.collectAsState()
                 MeloXIosListRow(
-                    title = "用插件读取旧 QQ 音乐记录的歌词",
+                    title = "用插件读取旧${lyricCompatibility.legacy.displayName}记录的歌词",
                     trailing = {
                         MeloXGlassToggle(checked = enabled, enabled = !busy,
                             onCheckedChange = { lyricCompatibility.setEnabled(context, it) })
