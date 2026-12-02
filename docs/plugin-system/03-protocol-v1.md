@@ -66,7 +66,7 @@ lyrics(track, host): Promise<LyricsResult>
 
 歌曲必须有 `id`、`title`、1–32 个带 `name` 的 `artists`。资源 ID 是不透明字符串，最大
 4096 UTF-8 字节。宿主将歌曲、歌手及专辑 ID 绑定到声明插件的 `SourceId`，插件不能指定
-另一个来源。SDK 不传 Android 的 `ProviderTrackMetadata`。
+另一个来源。`albumTrackId` 是可选的来源内专辑曲目标识，沿用不透明字符串格式。宿主仅向所属插件传回该字段。SDK 不传 Android 的 `ProviderTrackMetadata`。
 
 分页从 1 开始，每页 1–100 条；响应 `page/pageSize` 必须和请求一致，`items.length` 不能
 超过请求页长，`hasMore` 必须是布尔值。插件浏览器支持上下页；跨源聚合保留每源分页元数据，

@@ -167,6 +167,8 @@ data class MusicTrack(
     val bestBitrate: Int? = null,
     /** Opaque persistence extensions, never passed to plugin code or used for network authorization. */
     val persistenceExtras: String? = null,
+    /** Optional source-local identifier for the track within its album. */
+    val albumTrackId: String? = null,
 ) {
     val artistText: String
         get() = artists.joinToString(" / ") { it.name }.ifBlank { "未知歌手" }

@@ -39,6 +39,7 @@ internal object MeloXTrackJson {
         put("availability", track.availability.name)
         track.bestQuality?.let { put("bestQuality", it.name) }
         track.bestBitrate?.let { put("bestBitrate", it) }
+        track.albumTrackId?.let { put("albumTrackId", it) }
         put("metadata", encodeMetadata(track.providerMetadata))
         track.persistenceExtras?.let { raw ->
             val original = JSONObject(raw)
@@ -123,12 +124,14 @@ internal object MeloXTrackJson {
                 AudioQualityTier.valueOf(value.optString("bestQuality"))
             }.getOrNull(),
             bestBitrate = value.optInt("bestBitrate", 0).takeIf { it > 0 },
+            albumTrackId = value.opt("albumTrackId").let { it as? String }
+                ?.takeIf { source.builtIn == null && it.isNotBlank() && it.toByteArray(Charsets.UTF_8).size <= 4096 },
             providerMetadata = decodeMetadata(value.optJSONObject("metadata")),
             persistenceExtras = value.toString().takeIf { hasExtensions(value) },
         )
     }
 
-    private val trackKeys = setOf("source", "id", "title", "artists", "album", "artwork", "durationMs", "availability", "bestQuality", "bestBitrate", "metadata")
+    private val trackKeys = setOf("source", "id", "title", "artists", "album", "artwork", "durationMs", "availability", "bestQuality", "bestBitrate", "metadata", "albumTrackId")
     private val artistKeys = setOf("name", "artistSource", "artistId")
     private val albumKeys = setOf("name", "albumSource", "albumId", "artworkUrl")
     private fun metadataKeys(type: String): Set<String> = setOf("type") + when (type) {

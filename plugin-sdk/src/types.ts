@@ -12,6 +12,8 @@ export interface MusicTrack {
   title: string;
   artists: Array<{ id?: string; name: string }>;
   album?: { id?: string; name: string; artworkUrl?: string };
+  /** Source-local identifier for the track within its album. */
+  albumTrackId?: string;
   artworkUrl?: string;
   durationMs?: number;
   availability?: Availability;

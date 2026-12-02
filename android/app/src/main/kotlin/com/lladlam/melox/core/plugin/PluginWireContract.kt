@@ -79,6 +79,7 @@ internal object PluginWireContract {
         array(v, "artists", 1, 32, ::artistRef)
         optional(v, "album") { val a = v.getJSONObject(it); text(a, "name", 1024); optional(a, "id") { key -> id(a, key) }; image(a) }
         image(v)
+        optional(v, "albumTrackId") { id(v, it) }
         optional(v, "durationMs") { number(v, it, 0, 86_400_000) }
         optional(v, "availability") { enum(v, it, setOf("unknown", "playable", "previewOnly", "loginRequired", "subscriptionRequired", "regionRestricted", "copyrightRestricted", "unavailable")) }
         optional(v, "bestQuality") { enum(v, it, qualities) }

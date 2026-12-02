@@ -401,6 +401,7 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
             put("availability", wire(track.availability.name))
             track.bestQuality?.let { put("bestQuality", wire(it.name)) }
             track.bestBitrate?.let { put("bestBitrate", it) }
+            if (track.id.sourceId == sourceId) track.albumTrackId?.let { put("albumTrackId", it) }
         }
     private fun wire(value: String) = value.replaceFirstChar { it.lowercaseChar() }
     private fun optionalNumber(value: JSONObject, key: String, maximum: Long, minimum: Long = 1): Long? {
