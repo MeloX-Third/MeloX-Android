@@ -13,7 +13,10 @@ import kotlinx.coroutines.CancellationException
 internal object LegacyQQMusicCatalog {
     val binding = LegacyPluginPlayback.Binding(
         MusicSource.QQMusic, "org.melox.qqmusic", Regex("[A-Za-z0-9]{1,40}"),
-        setOf("8fb0fce61acfe4b6f92481ad9a83e135636a355d073131751164b5346f34aeb2"),
+        setOf(
+            "8fb0fce61acfe4b6f92481ad9a83e135636a355d073131751164b5346f34aeb2",
+            "4edd7307c58f280d57e304b0a77abd04e2a7a3dba72d67fa6128305b0fac8c4c",
+        ),
         preferenceSuffix = "legacy_catalog_search",
     )
 

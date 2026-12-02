@@ -57,7 +57,7 @@
 - 此前已通过 15 项 SDK 测试和 21 项独立 JVM 测试。Android CI 已加入迁移相关用例。卸载重装存储、歌单编辑和酷我账号槽位的设备用例等待设备运行。
 
 - [网易云音乐试用插件](https://github.com/MeloX-Third/melox-netease/releases/tag/v0.1.6.0) 提供访客歌曲搜索、YRC 逐字歌词、匿名播放解析、公开歌单浏览与分页详情、专辑与歌手搜索及分页详情、官方歌曲榜单及访客首页。可在插件详情启用旧网易云记录的歌词读取，已有下载歌词优先。可导入用户自己的 `MUSIC_U` 值读取个人库，账号功能仍待真实账号验收。
-- [QQ 音乐试用插件](https://github.com/MeloX-Third/melox-qqmusic/releases/tag/v0.1.5.0) 提供歌曲搜索、公开歌单、榜单、专辑与歌手目录、QRC 逐字歌词和 LRC 回退。可在插件详情启用旧 QQ 音乐记录的歌词读取，原绑定保留，插件无结果时回退到内置来源。
+- [QQ 音乐试用插件](https://github.com/MeloX-Third/melox-qqmusic/releases/tag/v0.1.6.0) 提供歌曲搜索、公开歌单、榜单、专辑与歌手目录、QRC 逐字歌词和 LRC 回退。可在插件详情分别启用旧 QQ 音乐的歌单、专辑与歌手搜索，以及旧记录的歌词读取，原绑定保留，插件无结果时回退到内置来源。
 - [Spotify 试用插件](https://github.com/MeloX-Third/melox-spotify/releases/tag/v0.1.3.0) 提供 Web API 目录、点赞读写、自有歌单追加及 LRCLIB 歌词。
 - [汽水音乐试用插件](https://github.com/MeloX-Third/melox-qishui/releases/tag/v0.1.0.0) 提供访客搜索、推荐歌单、歌词和公开明文音频解析。
 - [Bilibili 试用插件](https://github.com/MeloX-Third/melox-bilibili/releases/tag/v0.1.1.0) 提供视频搜索、音轨解析、分 P 页面及通过账号凭据读取收藏夹。扫码登录、歌词关联、定向流量和旧数据迁移仍待完成。
@@ -66,7 +66,7 @@
 - [本地音乐试用插件](https://github.com/MeloX-Third/melox-local/releases/tag/v0.1.3.0) 使用 V1 `localMedia` 搜索和播放宿主已索引的歌曲，并访问缓存歌词、收藏和普通本地歌单。受信任版本可在插件详情分别接管旧队列播放和本地歌曲搜索、聚合。搜索结果保留本地资源 ID 和宿主媒体元数据。
 - [YouTube Music 试用插件](https://github.com/MeloX-Third/melox-youtube-music/releases/tag/v0.1.1.0) 提供访客歌曲搜索、封面、续页及 LRCLIB 歌词。
 - [飞牛音乐试用插件](https://github.com/MeloX-Third/melox-feiniu/releases/tag/v0.1.0.0) 提供 NAS 直连、登录、搜索、曲库、歌单、播放和歌词。需要支持 `lanCookie` 的宿主，真实 NAS 待验收。
-- [Jellyfin 试用插件](https://github.com/MeloX-Third/melox-jellyfin/releases/tag/v0.1.0.0) 提供私网 IPv4 直连、账号、曲库、播放和歌单编辑。公网部署、反代子路径、旧数据迁移和真实服务器验证仍待完成。
+- [Jellyfin 试用插件](https://github.com/MeloX-Third/melox-jellyfin/releases/tag/v0.1.1.0) 提供私网 IPv4 直连和反代子路径、账号、曲库、播放和歌单编辑。公网部署、旧数据迁移和真实服务器验证仍待完成。
 
 ## 酷我 APK 试点记录
 
