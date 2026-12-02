@@ -48,14 +48,28 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
     )
 
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> {
+        val safePage = page.coerceAtLeast(1)
+        val safeSize = pageSize.coerceAtLeast(1)
+        val binding = LegacyLocalPlugin.search
+        val plugin = LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Search)
+        if (plugin != null) {
+            LegacyLocalPlugin.readOrFallback {
+                val result = LegacyLocalPlugin.searchPage(safePage, safeSize) { index, size ->
+                    check(LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Search) === plugin)
+                    plugin.searchSongs(query.trim(), index, size)
+                }
+                val indexed = repository.tracks().associateBy(LocalTrackRecord::fileKey)
+                val items = result.items.map { requireNotNull(indexed[it.value]).toMusicTrack() }
+                check(LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Search) === plugin)
+                MusicPage(items, result.page, result.pageSize, result.total, result.hasMore)
+            }?.let { return it }
+        }
         val normalized = query.trim().lowercase()
         val all = repository.tracks().filter { record ->
             normalized.isBlank() || listOf(record.title, record.displayName, record.artist, record.album)
                 .any { it.lowercase().contains(normalized) }
         }
-        val safePage = page.coerceAtLeast(1)
-        val safeSize = pageSize.coerceAtLeast(1)
-        val from = ((safePage - 1) * safeSize).coerceAtMost(all.size)
+        val from = ((safePage.toLong() - 1) * safeSize).coerceAtMost(all.size.toLong()).toInt()
         return MusicPage(
             items = all.drop(from).take(safeSize).map { it.toMusicTrack() },
             page = safePage,

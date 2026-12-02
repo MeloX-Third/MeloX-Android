@@ -555,6 +555,20 @@ private fun PluginDetailDialog(
                     showTopSeparator = true,
                 )
             }
+            val localSearch = com.lladlam.melox.core.provider.local.LegacyLocalPlugin.search
+            if (manifest.sourceId == localSearch.source && localSearch.isTrusted(plugin.archiveSha256) &&
+                plugin.status == PluginManager.Status.Enabled) {
+                localSearch.initialize(context)
+                val enabled by localSearch.enabled.collectAsState()
+                MeloXIosListRow(
+                    title = "用插件搜索和浏览本地歌曲",
+                    trailing = {
+                        MeloXGlassToggle(checked = enabled, enabled = !busy,
+                            onCheckedChange = { localSearch.setEnabled(context, it) })
+                    },
+                    showTopSeparator = true,
+                )
+            }
             val lyricCompatibility = com.lladlam.melox.playback.LegacyPluginLyrics.forPlugin(manifest.sourceId)
             if (lyricCompatibility != null && lyricCompatibility.isTrusted(plugin.archiveSha256) &&
                 plugin.status == PluginManager.Status.Enabled) {
