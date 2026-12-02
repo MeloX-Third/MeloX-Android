@@ -372,7 +372,7 @@ internal fun MeloXProviderSongActionsOverlay(
                                         scope.launch {
                                             runCatching {
                                                 withContext(Dispatchers.IO) {
-                                                    loadAllMusicPages(key = { it.id }) { page ->
+                                                    loadAllMusicPages(key = { it.id }, allowEmptyPages = true) { page ->
                                                         playlistWriteCapability.writablePlaylists(page = page, pageSize = 50)
                                                     }
                                                 }

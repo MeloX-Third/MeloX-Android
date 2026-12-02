@@ -110,6 +110,17 @@ class ProviderCollectionPagingTest {
     }
 
     @Test
+    fun filteredWritableListsCanContinuePastAnEmptyPage() = runBlocking {
+        val calls = mutableListOf<Int>()
+        val result = loadAllMusicPages(key = { value: Int -> value }, allowEmptyPages = true) { page ->
+            calls += page
+            MusicPage(if (page == 1) emptyList() else listOf(7), page, 50, hasMore = page == 1)
+        }
+        assertEquals(listOf(1, 2), calls)
+        assertEquals(listOf(7), result)
+    }
+
+    @Test
     fun terminatesOnEmptyPageWithStaleTotal() = runBlocking {
         val calls = mutableListOf<Int>()
         val result = loadAllMusicPages(key = { value: Int -> value }) { page ->

@@ -35,6 +35,7 @@ internal suspend fun AlbumCapability.loadAllAlbumTracks(album: MusicAlbumSummary
 /** Respect hasMore, preserve source-qualified identities, stop APIs that repeat page one. */
 internal suspend fun <T, K> loadAllMusicPages(
     key: (T) -> K,
+    allowEmptyPages: Boolean = false,
     load: suspend (Int) -> MusicPage<T>,
 ): List<T> {
     val values = LinkedHashMap<K, T>()
@@ -42,7 +43,9 @@ internal suspend fun <T, K> loadAllMusicPages(
         val next = load(page)
         val before = values.size
         next.items.forEach { values.putIfAbsent(key(it), it) }
-        if (!next.hasMore || next.items.isEmpty() || values.size == before) break
+        if (!next.hasMore) break
+        if (next.items.isEmpty() && allowEmptyPages) continue
+        if (values.size == before) break
     }
     return values.values.toList()
 }
