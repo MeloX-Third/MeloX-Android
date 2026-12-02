@@ -107,6 +107,8 @@ import com.lladlam.melox.core.music.provider.CatalogSearchCapability
 import com.lladlam.melox.core.music.provider.HomeFeedCapability
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.loadAllPlaylistTracks
+import com.lladlam.melox.core.music.provider.loadAllAlbumTracks
+import com.lladlam.melox.core.music.provider.loadAllArtistTracks
 import com.lladlam.melox.core.music.provider.MusicProviderSelectionStore
 import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
@@ -1761,12 +1763,12 @@ private fun SearchCollectionDetail(
                             is ProviderSearchDestination.Album -> {
                                 val capability = provider as? AlbumCapability
                                     ?: throw IllegalStateException("${item.source.displayName} 当前不提供专辑详情")
-                                capability.albumDetail(item.value, page = 1, pageSize = 150).tracks
+                                capability.loadAllAlbumTracks(item.value).tracks
                             }
                             is ProviderSearchDestination.Artist -> {
                                 val capability = provider as? ArtistCapability
                                     ?: throw IllegalStateException("${item.source.displayName} 当前不提供歌手详情")
-                                capability.artistDetail(item.value, page = 1, pageSize = 150).tracks
+                                capability.loadAllArtistTracks(item.value).tracks
                             }
                         }
                         emptyList<SearchSong>() to tracks

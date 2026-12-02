@@ -10,11 +10,50 @@ import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.loadAllPlaylistTracks
 import com.lladlam.melox.core.music.provider.loadAllMusicPages
+import com.lladlam.melox.core.music.model.SourceId
+import com.lladlam.melox.core.music.model.MusicAlbumSummary
+import com.lladlam.melox.core.music.model.MusicAlbumDetail
+import com.lladlam.melox.core.music.provider.AlbumCapability
+import com.lladlam.melox.core.music.provider.loadAllAlbumTracks
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ProviderCollectionPagingTest {
+    @Test
+    fun pluginPlaylistKeepsDistinctMembersOfTheSameTrackAcrossPages() = runBlocking {
+        val source = requireNotNull(SourceId.parse("plugin:org.example.catalog"))
+        val playlist = MusicPlaylistSummary(MusicResourceId(source, "list"), "Playlist")
+        val track = MusicTrack(MusicResourceId(source, "same-track"), "Song", emptyList())
+        val provider = object : PlaylistCapability {
+            override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
+                assertEquals(100, pageSize)
+                return MusicPlaylistDetail(playlist, listOf(track, track), hasMore = page == 1,
+                    memberIds = if (page == 1) listOf("first", "second") else listOf("second", "third"))
+            }
+        }
+        val result = provider.loadAllPlaylistTracks(playlist)
+        assertEquals(listOf(track, track, track), result.tracks)
+        assertEquals(listOf("first", "second", "third"), result.memberIds)
+    }
+
+    @Test
+    fun pluginAlbumKeepsFetchingShortPagesWithExplicitContinuation() = runBlocking {
+        val source = requireNotNull(SourceId.parse("plugin:org.example.catalog"))
+        val album = MusicAlbumSummary(MusicResourceId(source, "album"), "Album")
+        val requests = mutableListOf<Pair<Int, Int>>()
+        val provider = object : AlbumCapability {
+            override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail {
+                requests += page to pageSize
+                val track = MusicTrack(MusicResourceId(source, "track-$page"), "Song", emptyList())
+                return MusicAlbumDetail(album, listOf(track), hasMore = page < 2)
+            }
+        }
+        val result = provider.loadAllAlbumTracks(album)
+        assertEquals(listOf(1 to 100, 2 to 100), requests)
+        assertEquals(listOf("track-1", "track-2"), result.tracks.map { it.id.value })
+    }
+
     @Test
     fun followsGrowingUnknownTotalAndPreservesDistinctPlaylistMemberships() = runBlocking {
         val playlist = MusicPlaylistSummary(MusicResourceId(MusicSource.YouTubeMusic, "playlist"), "playlist")

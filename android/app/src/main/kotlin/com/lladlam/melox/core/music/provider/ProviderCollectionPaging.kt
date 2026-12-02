@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.music.provider
 
+import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicPlaylistDetail
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicPage
@@ -10,19 +11,23 @@ import com.lladlam.melox.core.music.model.MusicArtistDetail
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 
 internal suspend fun ArtistCapability.loadAllArtistTracks(artist: MusicArtistSummary, pageSize: Int = 100): MusicArtistDetail {
-    val first = artistDetail(artist, page = 1, pageSize = pageSize)
+    val size = collectionPageSize(artist.id, pageSize)
+    val first = artistDetail(artist, page = 1, pageSize = size)
     val tracks = loadAllMusicPages(key = { it.id }) { page ->
-        val detail = if (page == 1) first else artistDetail(artist, page = page, pageSize = pageSize)
-        MusicPage(detail.tracks, page, pageSize, total = detail.totalTracks ?: detail.summary.songCount)
+        val detail = if (page == 1) first else artistDetail(artist, page = page, pageSize = size)
+        val result = MusicPage(detail.tracks, page, size, total = detail.totalTracks ?: detail.summary.songCount)
+        detail.hasMore?.let { result.copy(hasMore = it) } ?: result
     }
     return first.copy(tracks = tracks)
 }
 
 internal suspend fun AlbumCapability.loadAllAlbumTracks(album: MusicAlbumSummary, pageSize: Int = 150): MusicAlbumDetail {
-    val first = albumDetail(album, page = 1, pageSize = pageSize)
+    val size = collectionPageSize(album.id, pageSize)
+    val first = albumDetail(album, page = 1, pageSize = size)
     val tracks = loadAllMusicPages(key = { it.id }) { page ->
-        val detail = if (page == 1) first else albumDetail(album, page = page, pageSize = pageSize)
-        MusicPage(detail.tracks, page, pageSize, total = detail.totalTracks ?: detail.summary.trackCount)
+        val detail = if (page == 1) first else albumDetail(album, page = page, pageSize = size)
+        val result = MusicPage(detail.tracks, page, size, total = detail.totalTracks ?: detail.summary.trackCount)
+        detail.hasMore?.let { result.copy(hasMore = it) } ?: result
     }
     return first.copy(tracks = tracks)
 }
@@ -47,8 +52,11 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
     playlist: MusicPlaylistSummary,
     pageSize: Int = 200,
 ): MusicPlaylistDetail {
-    val first = playlistDetail(playlist, page = 1, pageSize = pageSize)
+    val size = collectionPageSize(playlist.id, pageSize)
+    val first = playlistDetail(playlist, page = 1, pageSize = size)
     val tracks = first.tracks.toMutableList()
+    val members = first.memberIds?.takeIf { it.size == tracks.size }?.toMutableList()
+    val seenMembers = members?.toHashSet()
     var target = maxOf(
         first.total ?: 0L,
         first.summary.trackCount?.toLong() ?: 0L,
@@ -58,16 +66,29 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
     var hasMore = first.hasMore
     while ((hasMore ?: (tracks.size < target)) && page <= 100) {
         val before = tracks.size
-        val next = playlistDetail(playlist, page = page, pageSize = pageSize)
+        val next = playlistDetail(playlist, page = page, pageSize = size)
         hasMore = next.hasMore
         target = maxOf(target, next.total ?: 0L, next.summary.trackCount?.toLong() ?: 0L)
-        tracks += next.tracks
-        val distinct = tracks.distinctBy {
-            val membership = (it.providerMetadata as? ProviderTrackMetadata.YouTube)?.setVideoId
-            membership?.let { setId -> "${it.id.sourceId.value}:member:$setId" } ?: it.id.toString()
+        if (members != null && seenMembers != null) {
+            val nextMembers = next.memberIds
+            if (nextMembers == null && next.tracks.isEmpty()) break
+            require(nextMembers != null && nextMembers.size == next.tracks.size) { "inconsistent playlist member IDs" }
+            next.tracks.forEachIndexed { index, track ->
+                val member = nextMembers[index]
+                if (seenMembers.add(member)) {
+                    tracks += track
+                    members += member
+                }
+            }
+        } else {
+            tracks += next.tracks
+            val distinct = tracks.distinctBy {
+                val membership = (it.providerMetadata as? ProviderTrackMetadata.YouTube)?.setVideoId
+                membership?.let { setId -> "${it.id.sourceId.value}:member:$setId" } ?: it.id.toString()
+            }
+            tracks.clear()
+            tracks += distinct
         }
-        tracks.clear()
-        tracks += distinct
         if ((tracks.size == before || next.tracks.isEmpty()) && hasMore != true) break
         page++
     }
@@ -76,5 +97,9 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
         tracks = tracks,
         total = maxOf(first.total ?: 0L, tracks.size.toLong()).takeIf { it > 0L },
         hasMore = hasMore,
+        memberIds = members,
     )
 }
+
+private fun collectionPageSize(id: MusicResourceId, requested: Int): Int =
+    if (id.sourceId.builtIn == null) requested.coerceIn(1, 100) else requested
