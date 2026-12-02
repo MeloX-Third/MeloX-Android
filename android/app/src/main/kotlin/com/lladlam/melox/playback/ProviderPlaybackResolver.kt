@@ -18,6 +18,11 @@ import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.core.music.provider.MusicCapability
+import com.lladlam.melox.core.provider.bilibili.BilibiliDirectedTrafficPolicy
+import com.lladlam.melox.core.provider.bilibili.BilibiliPlaybackAssociationStore
+import com.lladlam.melox.core.provider.bilibili.BilibiliProvider
+import com.lladlam.melox.core.provider.bilibili.BilibiliSessionStore
+import com.lladlam.melox.core.provider.bilibili.LegacyBilibiliSearch
 import com.lladlam.melox.core.provider.jellyfin.JellyfinSessionStore
 import com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch
 import com.lladlam.melox.core.music.provider.MusicProviderRegistry
@@ -83,10 +88,10 @@ class ProviderPlaybackResolver(
                 ?.takeIf { LegacyPluginPlayback.forLegacy(legacy)?.accepts(it) == true }
             if (resource != null) {
                 val id = MusicResourceId(legacy, resource)
-                if (legacy == MusicSource.Jellyfin) {
-                    resolveJellyfinRequest(dataSpec, id)?.let { return it }
-                } else {
-                    return resolveDynamicRequest(dataSpec, replacement, legacyDownload = id)
+                when (legacy) {
+                    MusicSource.Jellyfin -> resolveJellyfinRequest(dataSpec, id)?.let { return it }
+                    MusicSource.Bilibili -> resolveBilibiliRequest(dataSpec, id)?.let { return it }
+                    else -> return resolveDynamicRequest(dataSpec, replacement, legacyDownload = id)
                 }
             }
         }
@@ -126,6 +131,35 @@ class ProviderPlaybackResolver(
                         .setCustomData(PluginMediaRequest(
                             plugin, providers, generation, credentialRequested = true, remainsApproved = stillCurrent,
                         ))
+                        .setKey("plugin:${plugin.sourceId.value}:$generation:${result.url}").build()
+                }
+            }
+        }
+    }
+
+    private fun resolveBilibiliRequest(dataSpec: DataSpec, id: MusicResourceId): DataSpec? {
+        localSourceProvider(id)?.let { return dataSpec.buildUpon().setUri(it).setKey(it.toString()).build() }
+        val context = ProviderPlaybackRuntime.appContext ?: return null
+        val (bvid, cid) = BilibiliProvider.parseIdentity(id.value) ?: return null
+        val revision = BilibiliSessionStore.revision(context)
+        if (BilibiliPlaybackAssociationStore.read(context, bvid, cid) != null) return null
+        val route = LegacyBilibiliSearch.playback
+        val track = MusicTrack(MusicResourceId(route.source, id.value), dataSpec.uri.getQueryParameter(TrackTitleQuery).orEmpty(), emptyList())
+        return runBlocking(Dispatchers.IO) {
+            kotlinx.coroutines.withTimeoutOrNull(PROVIDER_RESOLVE_TIMEOUT_MS) {
+                LegacyBilibiliSearch.guestCall(context, route, MusicCapability.Playback, legacyIsGuest = {
+                    BilibiliSessionStore.revision(context) == revision &&
+                        BilibiliSessionStore.read(context).sessData.isBlank() &&
+                        !BilibiliDirectedTrafficPolicy.isActive(context) &&
+                        BilibiliPlaybackAssociationStore.read(context, bvid, cid) == null
+                }) { plugin, stillCurrent ->
+                    val generation = providers.generation
+                    if (providers[plugin.sourceId] !== plugin) return@guestCall null
+                    val result = plugin.resolvePlayback(track, currentQuality(dataSpec.uri), stillCurrent)
+                        as? PlaybackResolution.Playable ?: return@guestCall null
+                    if (result.credentialReference != null) return@guestCall null
+                    dataSpec.buildUpon().setUri(result.url).setHttpRequestHeaders(result.requestHeaders)
+                        .setCustomData(PluginMediaRequest(plugin, providers, generation, remainsApproved = stillCurrent))
                         .setKey("plugin:${plugin.sourceId.value}:$generation:${result.url}").build()
                 }
             }

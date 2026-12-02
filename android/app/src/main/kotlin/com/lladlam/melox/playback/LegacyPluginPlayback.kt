@@ -45,6 +45,7 @@ internal object LegacyPluginPlayback {
 
     private val bindings by lazy { listOf(
         com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.playback,
+        com.lladlam.melox.core.provider.bilibili.LegacyBilibiliSearch.playback,
         Binding(MusicSource.Kuwo, "org.melox.kuwo", Regex("[1-9][0-9]{0,19}"), setOf(
             "b2dc08b120c0462bd6f3f93e3a66a2ce21d52b64fba0e73e7f3d1d167b9cdd1a",
             "e30fcdf8749575769c65ac121b7fc9b863c9045e0d489682c5898ac986e43a1b",

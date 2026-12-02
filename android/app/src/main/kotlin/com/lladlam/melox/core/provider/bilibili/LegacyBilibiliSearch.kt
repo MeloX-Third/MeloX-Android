@@ -18,10 +18,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal object LegacyBilibiliSearch {
+    private val trustedDigests = setOf("7eee5ca254a2cac8901b61640a9cb000a0d1a09b8fee71efb16db53bf0c66c05")
+    private val resourcePattern = Regex("BV[A-Za-z0-9]{10}:[1-9][0-9]{0,15}")
     val binding = LegacyPluginPlayback.Binding(
-        MusicSource.Bilibili, "org.melox.bilibili", Regex("BV[A-Za-z0-9]{10}:[1-9][0-9]{0,15}"),
-        setOf("7eee5ca254a2cac8901b61640a9cb000a0d1a09b8fee71efb16db53bf0c66c05"),
+        MusicSource.Bilibili, "org.melox.bilibili", resourcePattern, trustedDigests,
         preferenceSuffix = "legacy_guest_search",
+    )
+    val playback = LegacyPluginPlayback.Binding(
+        MusicSource.Bilibili, "org.melox.bilibili", resourcePattern, trustedDigests,
     )
 
     suspend fun search(
@@ -30,22 +34,32 @@ internal object LegacyBilibiliSearch {
         page: Int,
         pageSize: Int,
         legacyIsGuest: () -> Boolean,
-    ): MusicPage<MusicTrack>? = withContext(Dispatchers.IO) {
-        binding.initialize(context)
-        if (!binding.enabled.value || !legacyIsGuest()) return@withContext null
-        if (window(page, pageSize) == null) return@withContext null
+    ): MusicPage<MusicTrack>? {
+        if (window(page, pageSize) == null) return null
+        return guestCall(context, binding, MusicCapability.Search, legacyIsGuest) { plugin, stillCurrent ->
+            loadPage(page, pageSize) { index, size -> plugin.searchSongs(query, index, size, stillCurrent) }
+        }
+    }
+
+    suspend fun <T> guestCall(
+        context: Context,
+        route: LegacyPluginPlayback.Binding,
+        capability: MusicCapability,
+        legacyIsGuest: () -> Boolean,
+        call: suspend (PluginMusicProvider, () -> Boolean) -> T,
+    ): T? = withContext(Dispatchers.IO) {
+        route.initialize(context)
+        if (!route.enabled.value || !legacyIsGuest()) return@withContext null
         val registry = MeloXMusicProviders.create(context)
-        val plugin = registry[binding.source] as? PluginMusicProvider ?: return@withContext null
-        if (!binding.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Search)) return@withContext null
+        val plugin = registry[route.source] as? PluginMusicProvider ?: return@withContext null
+        if (!route.approved(plugin.archiveDigest) || !plugin.supports(capability)) return@withContext null
         val vault = PluginAccountVault(context, plugin.sourceId)
         try {
             val stamp = vault.sessionStamp()
             if (!stamp?.substringBefore('\n').isNullOrEmpty()) return@withContext null
             fun isCurrent() = legacyIsGuest() && vault.sessionStamp() == stamp &&
-                registry[binding.source] === plugin && binding.approved(plugin.archiveDigest)
-            loadPage(page, pageSize) { index, size ->
-                plugin.searchSongs(query, index, size, ::isCurrent)
-            }?.takeIf { isCurrent() }
+                registry[route.source] === plugin && route.approved(plugin.archiveDigest)
+            call(plugin, ::isCurrent).takeIf { isCurrent() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
