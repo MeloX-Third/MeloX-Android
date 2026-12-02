@@ -115,13 +115,31 @@ class JellyfinProvider(
         }
 
     override suspend fun searchAlbums(query: String, page: Int, pageSize: Int): MusicPage<MusicAlbumSummary> =
-        withContext(Dispatchers.IO) { itemPage("MusicAlbum", query, page, pageSize) { toAlbum(it) } }
+        LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Albums) { plugin ->
+            val result = plugin.searchAlbums(query, page.coerceAtLeast(1), pageSize.coerceIn(1, 100))
+            result.copy(items = result.items.map { row ->
+                row.copy(
+                    id = LegacyJellyfinSearch.legacyId(row.id),
+                    artists = row.artists.map { it.copy(id = it.id?.let(LegacyJellyfinSearch::legacyId)) },
+                )
+            })
+        } ?: withContext(Dispatchers.IO) { itemPage("MusicAlbum", query, page, pageSize) { toAlbum(it) } }
 
     override suspend fun searchArtists(query: String, page: Int, pageSize: Int): MusicPage<MusicArtistSummary> =
-        withContext(Dispatchers.IO) { itemPage("MusicArtist", query, page, pageSize) { toArtist(it) } }
+        LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Artists) { plugin ->
+            val result = plugin.searchArtists(query, page.coerceAtLeast(1), pageSize.coerceIn(1, 100))
+            result.copy(items = result.items.map { row ->
+                row.copy(id = LegacyJellyfinSearch.legacyId(row.id))
+            })
+        } ?: withContext(Dispatchers.IO) { itemPage("MusicArtist", query, page, pageSize) { toArtist(it) } }
 
     override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
-        withContext(Dispatchers.IO) { itemPage("Playlist", query, page, pageSize) { toPlaylist(it) } }
+        LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Playlists) { plugin ->
+            val result = plugin.searchPlaylists(query, page.coerceAtLeast(1), pageSize.coerceIn(1, 100))
+            result.copy(items = result.items.map { row ->
+                row.copy(id = LegacyJellyfinSearch.legacyId(row.id), isEditable = null)
+            })
+        } ?: withContext(Dispatchers.IO) { itemPage("Playlist", query, page, pageSize) { toPlaylist(it) } }
 
     override suspend fun accountSummary() = sessionProvider().takeIf { it.isLoggedIn }?.let {
         com.lladlam.melox.core.music.model.MusicAccountSummary(source, it.userId, it.userName, subtitle = it.serverUrl)
