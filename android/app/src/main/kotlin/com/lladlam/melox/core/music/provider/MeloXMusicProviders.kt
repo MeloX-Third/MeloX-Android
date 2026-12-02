@@ -138,7 +138,7 @@ object MeloXMusicProviders {
                 sessionRevisionProvider = { BilibiliSessionStore.revision(context) },
                 directedTrafficProvider = { BilibiliDirectedTrafficPolicy.isActive(context) },
             ))
-            add(JellyfinProvider({ JellyfinSessionStore.read(context) }, httpClient))
+            add(JellyfinProvider({ JellyfinSessionStore.read(context) }, httpClient, context))
             add(LocalProvider(context))
             add(YouTubeMusicProvider(context, httpClient))
         }

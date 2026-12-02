@@ -66,7 +66,7 @@
 - [本地音乐试用插件](https://github.com/MeloX-Third/melox-local/releases/tag/v0.1.3.0) 使用 V1 `localMedia` 搜索和播放宿主已索引的歌曲，并访问缓存歌词、收藏和普通本地歌单。受信任版本可在插件详情分别接管旧队列播放和本地歌曲搜索、聚合。搜索结果保留本地资源 ID 和宿主媒体元数据。
 - [YouTube Music 试用插件](https://github.com/MeloX-Third/melox-youtube-music/releases/tag/v0.1.1.0) 提供访客歌曲搜索、封面、续页及 LRCLIB 歌词。
 - [飞牛音乐试用插件](https://github.com/MeloX-Third/melox-feiniu/releases/tag/v0.1.0.0) 提供 NAS 直连、登录、搜索、曲库、歌单、播放和歌词。需要支持 `lanCookie` 的宿主，真实 NAS 待验收。
-- [Jellyfin 试用插件](https://github.com/MeloX-Third/melox-jellyfin/releases/tag/v0.1.1.0) 提供私网 IPv4 直连和反代子路径、账号、曲库、播放和歌单编辑。公网部署、旧数据迁移和真实服务器验证仍待完成。
+- [Jellyfin 试用插件](https://github.com/MeloX-Third/melox-jellyfin/releases/tag/v0.1.2.0) 提供私网 IPv4 直连和反代子路径、账号、曲库、播放和歌单编辑。同一服务器路径和用户可在插件详情切换旧歌曲搜索。公网部署、其余旧入口迁移和真实服务器验证仍待完成。
 
 ## 酷我 APK 试点记录
 

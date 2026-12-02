@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.provider.jellyfin
 
+import android.content.Context
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.audioQualityForBitrate
 import com.lladlam.melox.core.music.model.MusicAlbumRef
@@ -37,6 +38,7 @@ import org.json.JSONObject
 class JellyfinProvider(
     private val sessionProvider: () -> JellyfinSession,
     httpClient: OkHttpClient,
+    private val context: Context? = null,
 ) : MusicProvider, SearchCapability, PlaybackCapability, CatalogSearchCapability,
     AlbumCapability, ArtistCapability, PlaylistCapability, UserLibraryCapability, FavoriteCapability,
     PlaylistWriteCapability, PlaylistSyncCapability {
@@ -55,7 +57,16 @@ class JellyfinProvider(
     )
 
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> =
-        withContext(Dispatchers.IO) {
+        LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Search) { plugin ->
+            val result = plugin.searchSongs(query, page.coerceAtLeast(1), pageSize.coerceIn(1, 100))
+            result.copy(items = result.items.map { track ->
+                track.copy(
+                    id = LegacyJellyfinSearch.legacyId(track.id),
+                    artists = track.artists.map { artist -> artist.copy(id = artist.id?.let(LegacyJellyfinSearch::legacyId)) },
+                    album = track.album?.let { album -> album.copy(id = album.id?.let(LegacyJellyfinSearch::legacyId)) },
+                )
+            })
+        } ?: withContext(Dispatchers.IO) {
             val session = requireSession()
             val size = pageSize.coerceIn(1, 100)
             val json = api.get(
