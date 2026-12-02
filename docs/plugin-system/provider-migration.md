@@ -56,15 +56,15 @@
 - `:music-provider-api` 的共享模型和能力接口可继续用于宿主解耦。首批七个音源均已发布独立试用包。功能等价和旧数据迁移按音源逐项验收。
 - 此前已通过 15 项 SDK 测试和 21 项独立 JVM 测试。Android CI 已加入迁移相关用例。卸载重装存储、歌单编辑和酷我账号槽位的设备用例等待设备运行。
 
-- [网易云音乐试用插件](https://github.com/MeloX-Third/melox-netease/releases/tag/v0.1.0.0) 提供访客搜索、行同步歌词和匿名播放解析。
-- [QQ 音乐试用插件](https://github.com/MeloX-Third/melox-qqmusic/releases/tag/v0.1.0.0) 提供歌曲搜索、封面和行同步歌词。
-- [Spotify 试用插件](https://github.com/MeloX-Third/melox-spotify/releases/tag/v0.1.1.0) 提供 Web API 目录、已点赞歌曲和自有歌单追加。
+- [网易云音乐试用插件](https://github.com/MeloX-Third/melox-netease/releases/tag/v0.1.2.0) 提供访客歌曲搜索、YRC 逐字歌词、匿名播放解析和公开歌单浏览、搜索及分页详情。
+- [QQ 音乐试用插件](https://github.com/MeloX-Third/melox-qqmusic/releases/tag/v0.1.3.0) 提供歌曲搜索、公开歌单、专辑与歌手目录、QRC 逐字歌词和 LRC 回退。
+- [Spotify 试用插件](https://github.com/MeloX-Third/melox-spotify/releases/tag/v0.1.3.0) 提供 Web API 目录、点赞读写、自有歌单追加及 LRCLIB 歌词。
 - [汽水音乐试用插件](https://github.com/MeloX-Third/melox-qishui/releases/tag/v0.1.0.0) 提供访客搜索、推荐歌单、歌词和公开明文音频解析。
 - [Bilibili 试用插件](https://github.com/MeloX-Third/melox-bilibili/releases/tag/v0.1.1.0) 提供视频搜索、音轨解析、分 P 页面及通过账号凭据读取收藏夹。扫码登录、歌词关联、定向流量和旧数据迁移仍待完成。
 - [酷狗概念版试用插件](https://github.com/MeloX-Third/melox-kugou-lite/releases/tag/v0.1.3.0) 提供访客搜索、公开曲目播放和 KRC 逐字歌词。
 - [旧酷狗音乐试用插件](https://github.com/MeloX-Third/melox-kugou/releases/tag/v0.1.2.0) 提供访客搜索、公开曲目播放和 KRC 逐字歌词。两种酷狗插件均保留 FileHash，可通过受信任版本接管旧记录的播放。账号和旧数据迁移仍待验收。
-- [本地音乐试用插件](https://github.com/MeloX-Third/melox-local/releases/tag/v0.1.0.0) 使用 V1 `localMedia` 搜索和播放宿主已索引的歌曲。支持通过受信任版本接管旧队列中的本地歌曲播放。收藏、歌单和歌词仍待迁移。
-- [YouTube Music 试用插件](https://github.com/MeloX-Third/melox-youtube-music/releases/tag/v0.1.0.0) 提供访客歌曲搜索、封面和续页。
+- [本地音乐试用插件](https://github.com/MeloX-Third/melox-local/releases/tag/v0.1.3.0) 使用 V1 `localMedia` 搜索和播放宿主已索引的歌曲，并访问缓存歌词、收藏和普通本地歌单。支持通过受信任版本接管旧队列中的本地歌曲播放。
+- [YouTube Music 试用插件](https://github.com/MeloX-Third/melox-youtube-music/releases/tag/v0.1.1.0) 提供访客歌曲搜索、封面、续页及 LRCLIB 歌词。
 - [飞牛音乐试用插件](https://github.com/MeloX-Third/melox-feiniu/releases/tag/v0.1.0.0) 提供 NAS 直连、登录、搜索、曲库、歌单、播放和歌词。需要支持 `lanCookie` 的宿主，真实 NAS 待验收。
 - [Jellyfin 试用插件](https://github.com/MeloX-Third/melox-jellyfin/releases/tag/v0.1.0.0) 提供私网 IPv4 直连、账号、曲库、播放和歌单编辑。公网部署、反代子路径、旧数据迁移和真实服务器验证仍待完成。
 
