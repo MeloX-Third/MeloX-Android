@@ -31,6 +31,7 @@ import com.lladlam.melox.core.music.provider.FavoriteCapability
 import com.lladlam.melox.core.music.provider.PlaylistWriteCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
 import com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability
+import com.lladlam.melox.core.music.provider.PlaylistReorderCapability
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -42,7 +43,7 @@ class JellyfinProvider(
     private val context: Context? = null,
 ) : MusicProvider, SearchCapability, PlaybackCapability, CatalogSearchCapability,
     AlbumCapability, ArtistCapability, PlaylistCapability, UserLibraryCapability, FavoriteCapability,
-    PlaylistWriteCapability, PlaylistSyncCapability, PlaylistRemoveMemberCapability {
+    PlaylistWriteCapability, PlaylistSyncCapability, PlaylistRemoveMemberCapability, PlaylistReorderCapability {
     private val api = JellyfinApiClient(httpClient)
 
     override val source = MusicSource.Jellyfin
@@ -313,8 +314,50 @@ class JellyfinProvider(
     }
 
     override suspend fun reorderPlaylistTrack(playlist: MusicPlaylistSummary, track: MusicTrack, newIndex: Int) {
+        error("请刷新 Jellyfin 歌单以获取成员 ID")
+    }
+
+    override suspend fun movePlaylistMember(playlist: MusicPlaylistSummary, memberId: String, anchorId: String, before: Boolean) {
         withContext(Dispatchers.IO) {
-            api.post(requireSession(), "/Playlists/${playlist.id.value}/Items/${track.id.value}/Move/$newIndex")
+            val route = LegacyJellyfinSearch.playlistWrites
+            require(playlist.id.source == source && playlist.isEditable != false && memberId != anchorId &&
+                listOf(playlist.id.value, memberId, anchorId).all(route::accepts)) { "无效的 Jellyfin 歌单或成员 ID" }
+            val session = requireSession()
+            if (playlist.isEditable == true) {
+                val target = playlist.copy(id = LegacyJellyfinSearch.pluginId(playlist.id))
+                if (LegacyJellyfinSearch.write(
+                        context, route, session, sessionProvider, MusicCapability.PlaylistReorder,
+                    ) { plugin, stillCurrent -> plugin.movePlaylistMember(target, memberId, anchorId, before, stillCurrent) }
+                ) return@withContext
+            }
+            val path = "/Playlists/${playlist.id.value}/Items"
+            var memberIndex = -1
+            var anchorIndex = -1
+            val size = 100
+            for (page in 0 until 100) {
+                check(sessionProvider() == session) { "Jellyfin 会话已切换" }
+                val start = page * size
+                val result = api.get(session, path, mapOf(
+                    "UserId" to session.userId, "StartIndex" to start.toString(), "Limit" to size.toString(),
+                ))
+                val items = result.optJSONArray("Items") ?: break
+                for (index in 0 until items.length()) {
+                    when (items.optJSONObject(index)?.optString("PlaylistItemId")) {
+                        memberId -> memberIndex = start + index
+                        anchorId -> anchorIndex = start + index
+                    }
+                }
+                if (memberIndex >= 0 && anchorIndex >= 0) {
+                    val destination = anchorIndex + (if (before) 0 else 1) - (if (memberIndex < anchorIndex) 1 else 0)
+                    check(sessionProvider() == session) { "Jellyfin 会话已切换" }
+                    if (destination != memberIndex) {
+                        api.post(session, "$path/$memberId/Move/$destination")
+                    }
+                    return@withContext
+                }
+                if (items.length() < size) break
+            }
+            error("找不到 Jellyfin 歌单成员，请刷新后重试")
         }
     }
 

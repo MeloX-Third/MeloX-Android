@@ -155,6 +155,7 @@ import com.lladlam.melox.core.music.provider.MusicProvider
 import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
 import com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability
+import com.lladlam.melox.core.music.provider.PlaylistReorderCapability
 import com.lladlam.melox.playback.MeloXPlaybackService
 import com.lladlam.melox.core.music.provider.UserLibraryCapability
 import com.lladlam.melox.core.music.provider.LocalAggregationCapability
@@ -3262,8 +3263,16 @@ private fun MeloXPlaylistDetailScreen(
         val backingPlaylist = displayed.providerPlaylist
         if (sync != null && backingPlaylist != null && (showProviderRename || providerSyncTrack != null)) {
             val track = providerSyncTrack
-            val index = track?.let { selected -> filteredSongs.indexOfFirst { it.id == selected.id } } ?: -1
+            val index = track?.let { selected ->
+                filteredSongs.indexOfFirst { row ->
+                    if (sync is PlaylistReorderCapability) {
+                        selected.playlistMemberId != null && selected.playlistMemberId == row.playlistMemberId
+                    } else row.id == selected.id
+                }
+            } ?: -1
             val canReorder = sortMode == MeloXPlaylistSortMode.Original && searchQuery.isBlank()
+            fun canMoveTo(destination: Int) = canReorder && index >= 0 && destination in filteredSongs.indices &&
+                (sync !is PlaylistReorderCapability || filteredSongs[destination].playlistMemberId != null)
             val mutatePlaylist: (suspend () -> Unit) -> Unit = { block ->
                 if (!providerSyncBusy) {
                     providerSyncBusy = true
@@ -3278,6 +3287,17 @@ private fun MeloXPlaylistDetailScreen(
                             .onFailure { providerSyncError = it.message }
                         providerSyncBusy = false
                     }
+                }
+            }
+            fun moveTrackTo(destination: Int, before: Boolean) {
+                if (!canMoveTo(destination)) return
+                if (sync is PlaylistReorderCapability) {
+                    val memberId = track?.playlistMemberId ?: return
+                    val anchorId = filteredSongs[destination].playlistMemberId ?: return
+                    mutatePlaylist { sync.movePlaylistMember(backingPlaylist, memberId, anchorId, before) }
+                } else {
+                    val current = track?.providerTrack ?: return
+                    mutatePlaylist { sync.reorderPlaylistTrack(backingPlaylist, current, destination) }
                 }
             }
             MeloXProviderPlaylistSyncSheet(
@@ -3302,24 +3322,16 @@ private fun MeloXPlaylistDetailScreen(
                 },
                 canRemove = track?.providerTrack != null &&
                     (sync !is PlaylistRemoveMemberCapability || track.playlistMemberId != null),
-                canMoveUp = canReorder && index > 0,
-                canMoveDown = canReorder && index >= 0 && index < filteredSongs.lastIndex,
+                canMoveUp = canMoveTo(index - 1),
+                canMoveDown = canMoveTo(index + 1),
                 busy = providerSyncBusy,
                 error = providerSyncError,
                 onRename = { name -> mutatePlaylist { sync.renamePlaylist(backingPlaylist, name) } },
                 onRemove = {
                     if (track != null) mutatePlaylist { removeProviderPlaylistSong(sync, backingPlaylist, track) }
                 },
-                onMoveUp = {
-                    track?.providerTrack?.let { current ->
-                        mutatePlaylist { sync.reorderPlaylistTrack(backingPlaylist, current, index - 1) }
-                    }
-                },
-                onMoveDown = {
-                    track?.providerTrack?.let { current ->
-                        mutatePlaylist { sync.reorderPlaylistTrack(backingPlaylist, current, index + 1) }
-                    }
-                },
+                onMoveUp = { moveTrackTo(index - 1, before = true) },
+                onMoveDown = { moveTrackTo(index + 1, before = false) },
                 onDismiss = {
                     showProviderRename = false
                     providerSyncTrack = null
