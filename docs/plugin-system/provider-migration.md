@@ -56,13 +56,13 @@
 - `:music-provider-api` 的共享模型和能力接口可继续用于宿主解耦。首批七个音源均已发布独立试用包。功能等价和旧数据迁移按音源逐项验收。
 - 此前已通过 15 项 SDK 测试和 21 项独立 JVM 测试。Android CI 已加入迁移相关用例。卸载重装存储、歌单编辑和酷我账号槽位的设备用例等待设备运行。
 
-- [网易云音乐试用插件](https://github.com/MeloX-Third/melox-netease/releases/tag/v0.1.4.0) 提供访客歌曲搜索、YRC 逐字歌词、匿名播放解析、公开歌单浏览与分页详情、官方歌曲榜单及访客首页。
+- [网易云音乐试用插件](https://github.com/MeloX-Third/melox-netease/releases/tag/v0.1.4.0) 提供访客歌曲搜索、YRC 逐字歌词、匿名播放解析、公开歌单浏览与分页详情、官方歌曲榜单及访客首页。可在插件详情启用旧网易云记录的歌词读取，已有下载歌词优先。
 - [QQ 音乐试用插件](https://github.com/MeloX-Third/melox-qqmusic/releases/tag/v0.1.5.0) 提供歌曲搜索、公开歌单、榜单、专辑与歌手目录、QRC 逐字歌词和 LRC 回退。可在插件详情启用旧 QQ 音乐记录的歌词读取，原绑定保留，插件无结果时回退到内置来源。
 - [Spotify 试用插件](https://github.com/MeloX-Third/melox-spotify/releases/tag/v0.1.3.0) 提供 Web API 目录、点赞读写、自有歌单追加及 LRCLIB 歌词。
 - [汽水音乐试用插件](https://github.com/MeloX-Third/melox-qishui/releases/tag/v0.1.0.0) 提供访客搜索、推荐歌单、歌词和公开明文音频解析。
 - [Bilibili 试用插件](https://github.com/MeloX-Third/melox-bilibili/releases/tag/v0.1.1.0) 提供视频搜索、音轨解析、分 P 页面及通过账号凭据读取收藏夹。扫码登录、歌词关联、定向流量和旧数据迁移仍待完成。
 - [酷狗概念版试用插件](https://github.com/MeloX-Third/melox-kugou-lite/releases/tag/v0.1.3.0) 提供访客搜索、公开曲目播放和 KRC 逐字歌词。
-- [旧酷狗音乐试用插件](https://github.com/MeloX-Third/melox-kugou/releases/tag/v0.1.2.0) 提供访客搜索、公开曲目播放和 KRC 逐字歌词。两种酷狗插件均保留 FileHash，可通过受信任版本接管旧记录的播放。账号和旧数据迁移仍待验收。
+- [旧酷狗音乐试用插件](https://github.com/MeloX-Third/melox-kugou/releases/tag/v0.1.2.0) 提供访客搜索、公开曲目播放和 KRC 逐字歌词。两种酷狗插件均保留 FileHash，可通过受信任版本接管旧记录的播放或歌词读取。账号和旧数据迁移仍待验收。
 - [本地音乐试用插件](https://github.com/MeloX-Third/melox-local/releases/tag/v0.1.3.0) 使用 V1 `localMedia` 搜索和播放宿主已索引的歌曲，并访问缓存歌词、收藏和普通本地歌单。支持通过受信任版本接管旧队列中的本地歌曲播放。
 - [YouTube Music 试用插件](https://github.com/MeloX-Third/melox-youtube-music/releases/tag/v0.1.1.0) 提供访客歌曲搜索、封面、续页及 LRCLIB 歌词。
 - [飞牛音乐试用插件](https://github.com/MeloX-Third/melox-feiniu/releases/tag/v0.1.0.0) 提供 NAS 直连、登录、搜索、曲库、歌单、播放和歌词。需要支持 `lanCookie` 的宿主，真实 NAS 待验收。
@@ -70,4 +70,4 @@
 
 ## 酷我 APK 试点记录
 
-`:provider-kuwo-apk` 和 `:music-provider-service` 曾用于验证搜索、歌词和播放解析的跨进程接入，产出了 Debug APK。该分发路线已停止。[酷我试用插件](https://github.com/MeloX-Third/melox-kuwo/releases/tag/v0.1.1.0) 提供访客搜索、播放解析和行同步歌词。在支持音频时长探测的宿主上，插件可识别明显偏短的试听流。已启用的受信版本可在插件详情选择接管旧酷我记录的在线播放，保留原记录与下载。手机号登录、个人歌单和线上验收仍待完成。通用 `SourceId`、能力接口和注册表继续用于插件迁移。
+`:provider-kuwo-apk` 和 `:music-provider-service` 曾用于验证搜索、歌词和播放解析的跨进程接入，产出了 Debug APK。该分发路线已停止。[酷我试用插件](https://github.com/MeloX-Third/melox-kuwo/releases/tag/v0.1.1.0) 提供访客搜索、播放解析和行同步歌词。在支持音频时长探测的宿主上，插件可识别明显偏短的试听流。已启用的受信版本可在插件详情选择接管旧酷我记录的在线播放，保留原记录与下载，也可单独启用旧记录的歌词读取。手机号登录、个人歌单和线上验收仍待完成。通用 `SourceId`、能力接口和注册表继续用于插件迁移。

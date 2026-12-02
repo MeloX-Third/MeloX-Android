@@ -20,6 +20,21 @@ internal object LegacyPluginLyrics {
             setOf("03013fca4fef1cff9ed734ee315551d1ade9b2c51a03039c53765594343425df"),
             preferenceSuffix = "legacy_lyrics",
         ),
+        LegacyPluginPlayback.Binding(
+            MusicSource.Kugou, "org.melox.kugou", Regex("[0-9A-Fa-f]{32}"),
+            setOf("86bda078868b070c536369c39d98e7431a46b0a26eee16979ea7964b3b4371da"),
+            preferenceSuffix = "legacy_lyrics",
+        ),
+        LegacyPluginPlayback.Binding(
+            MusicSource.KugouLite, "org.melox.kugou-lite", Regex("[0-9A-Fa-f]{32}"),
+            setOf("fac796fa5170442d4371904c7f7310328420a3cb4afe0346c5da9ddcaa2d0a08"),
+            preferenceSuffix = "legacy_lyrics",
+        ),
+        LegacyPluginPlayback.Binding(
+            MusicSource.Kuwo, "org.melox.kuwo", Regex("[1-9][0-9]{0,19}"),
+            setOf("e30fcdf8749575769c65ac121b7fc9b863c9045e0d489682c5898ac986e43a1b"),
+            preferenceSuffix = "legacy_lyrics",
+        ),
     )
 
     fun forPlugin(source: SourceId) = bindings.firstOrNull { it.source == source }
