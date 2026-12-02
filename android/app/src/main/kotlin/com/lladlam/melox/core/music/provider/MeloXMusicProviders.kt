@@ -88,6 +88,7 @@ object MeloXMusicProviders {
     private fun liteProvider(context: Context, httpClient: OkHttpClient): KugouLiteProvider =
         KugouLiteProvider(
             sessionProvider = { KugouSessionStore.readLite(context) },
+            context = context,
             httpClient = httpClient,
             persistAuth = { auth -> KugouSessionStore.updateLiteEntitlements(context, auth = auth) },
             persistDfid = { dfid -> KugouSessionStore.updateLiteDfid(context, dfid) },
@@ -125,7 +126,7 @@ object MeloXMusicProviders {
                 saveRefreshedSession = { old, next -> QQMusicSessionStore.replaceIfCurrent(context, old, next) },
                 context = context,
             ))
-            if (forPlayback) add(KugouProvider({ PlaybackAccountStore.kugouSession(context) }, httpClient))
+            if (forPlayback) add(KugouProvider({ PlaybackAccountStore.kugouSession(context) }, httpClient, context))
             add(liteProvider(context, httpClient))
             add(QishuiProvider({ QishuiSessionStore.read(context) }, httpClient))
             add(KuwoProviderRegistration.create(context, httpClient, forPlayback))

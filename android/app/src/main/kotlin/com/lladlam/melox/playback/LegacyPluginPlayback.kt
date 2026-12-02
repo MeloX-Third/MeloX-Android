@@ -1,6 +1,7 @@
 package com.lladlam.melox.playback
 
 import android.content.Context
+import com.lladlam.melox.core.provider.kugou.LegacyKugouSearch
 import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,10 +55,12 @@ internal object LegacyPluginPlayback {
         Binding(MusicSource.Kugou, "org.melox.kugou", Regex("[0-9A-Fa-f]{32}"), setOf(
             "86bda078868b070c536369c39d98e7431a46b0a26eee16979ea7964b3b4371da",
             "17d599159c2cb6cc6b4811bf3de8552bc90babdfded4cb5af5e619109ee1ea93",
+            LegacyKugouSearch.STANDARD_DIGEST,
         )),
         Binding(MusicSource.KugouLite, "org.melox.kugou-lite", Regex("[0-9A-Fa-f]{32}"), setOf(
             "fac796fa5170442d4371904c7f7310328420a3cb4afe0346c5da9ddcaa2d0a08",
             "2d513aeaededf0b761557a85463a284376cd008e52ba143084c6c7798e1ab188",
+            LegacyKugouSearch.LITE_DIGEST,
         )),
         Binding(MusicSource.Local, "org.melox.local", Regex("[0-9a-f]{64}"), setOf(
             "1eff3e494d02f81d21a064581a3ebe0dbdd9aa86eb557a3f384ad17960bfcbac",

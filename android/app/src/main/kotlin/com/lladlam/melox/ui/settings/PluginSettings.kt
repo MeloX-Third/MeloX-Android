@@ -556,6 +556,8 @@ private fun PluginDetailDialog(
                 )
             }
             val catalogBindings = listOf(
+                com.lladlam.melox.core.provider.kugou.LegacyKugouSearch.standard to "用插件搜索旧酷狗游客内容",
+                com.lladlam.melox.core.provider.kugou.LegacyKugouSearch.lite to "用插件搜索酷狗概念版游客内容",
                 com.lladlam.melox.core.provider.bilibili.LegacyBilibiliSearch.binding to "用插件搜索 B 站游客内容",
                 com.lladlam.melox.core.provider.bilibili.LegacyBilibiliSearch.library to "用插件读取旧 B 站收藏夹",
                 com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.binding to "用插件读取旧 Jellyfin 曲库和歌单",

@@ -1,0 +1,69 @@
+package com.lladlam.melox.core.provider.kugou
+
+import android.content.Context
+import com.lladlam.melox.core.music.model.MusicPage
+import com.lladlam.melox.core.music.model.MusicResourceId
+import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.model.MusicTrack
+import com.lladlam.melox.core.music.model.ProviderTrackMetadata
+import com.lladlam.melox.core.music.model.TrackAvailability
+import com.lladlam.melox.core.music.provider.MeloXMusicProviders
+import com.lladlam.melox.core.music.provider.MusicCapability
+import com.lladlam.melox.core.plugin.PluginMusicProvider
+import com.lladlam.melox.playback.LegacyPluginPlayback.Binding
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal object LegacyKugouSearch {
+    const val STANDARD_DIGEST = "6c2886e6b1c61e1800f013a5eb4a3ec61c87b18a2357afd9ac94a9dc50da3695"
+    const val LITE_DIGEST = "dff702a2d52804df3318dd3d656b46d82931955da456cd1e107bdff7fa38208b"
+    private val hashFormat = Regex("[0-9A-F]{32}")
+    val standard = Binding(MusicSource.Kugou, "org.melox.kugou", hashFormat, setOf(STANDARD_DIGEST), "legacy_guest_search")
+    val lite = Binding(MusicSource.KugouLite, "org.melox.kugou-lite", hashFormat, setOf(LITE_DIGEST), "legacy_guest_search")
+
+    suspend fun search(
+        context: Context?, binding: Binding, session: () -> KugouSession,
+        query: String, page: Int, pageSize: Int,
+    ): MusicPage<MusicTrack>? {
+        if (context == null || query.isBlank()) return null
+        val size = pageSize.coerceIn(1, 50)
+        if (binding === lite && size > 20) return null
+        binding.initialize(context)
+        if (!binding.enabled.value) return null
+        return withContext(Dispatchers.IO) {
+            val saved = session()
+            if (saved.token.isNotBlank()) return@withContext null
+            val registry = MeloXMusicProviders.create(context)
+            val plugin = registry[binding.source] as? PluginMusicProvider ?: return@withContext null
+            if (!binding.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Search)) return@withContext null
+            fun current() = registry[binding.source] === plugin && binding.approved(plugin.archiveDigest) && session() == saved
+            try {
+                val result = plugin.searchSongs(query.trim(), page.coerceAtLeast(1), size, ::current)
+                if (result.items.isEmpty() || !current()) return@withContext null
+                result.copy(items = result.items.map { legacyTrack(binding, it) })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    internal fun legacyTrack(binding: Binding, track: MusicTrack): MusicTrack {
+        require(track.id.sourceId == binding.source && binding.accepts(track.id.value))
+        val audioId = requireNotNull(track.albumTrackId?.toLongOrNull()?.takeIf { it > 0 })
+        fun mapId(id: MusicResourceId): MusicResourceId {
+            require(id.sourceId == binding.source)
+            return MusicResourceId(binding.legacy, id.value)
+        }
+        return track.copy(
+            id = mapId(track.id),
+            artists = track.artists.map { it.copy(id = it.id?.let(::mapId)) },
+            album = track.album?.let { it.copy(id = it.id?.let(::mapId)) },
+            availability = TrackAvailability.Playable,
+            providerMetadata = ProviderTrackMetadata.Kugou(track.id.value, audioId, track.album?.id?.value),
+            albumTrackId = null,
+        )
+    }
+}
