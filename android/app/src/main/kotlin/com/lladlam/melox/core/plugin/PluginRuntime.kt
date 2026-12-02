@@ -141,6 +141,7 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
         val seenCalls = mutableSetOf<Int>()
         val accepting = AtomicBoolean(true)
         var durationProbes = 0
+        var localPlaylistDispatched = false
         val reply = Messenger(Handler(handlerThread.looper) { message ->
             try {
             if (!accepting.get() || !PluginIpcPolicy.validToken(invocationId, message.data.getString("invocation")) ||
@@ -193,6 +194,11 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
                                          localMedia.setFavorite(requestedTrack, favorite)
                                          JSONObject.NULL
                                      }
+                                 } else if (operation == "localMedia.playlist") {
+                                     require(PluginCapability.LocalMedia in plugin.manifest.capabilities &&
+                                         method in PluginLocalMedia.playlistMethods && !localPlaylistDispatched) { "PERMISSION_DENIED" }
+                                     localPlaylistDispatched = true
+                                     localMedia.playlists(method, args)
                                  } else if (operation == "media.durationMs") {
                                      require(method == "resolvePlayback" && ++durationProbes <= 2) { "PERMISSION_DENIED" }
                                      val url = input.opt("url") as? String ?: error("INVALID_ARGUMENT")

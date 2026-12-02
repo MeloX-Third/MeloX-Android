@@ -95,6 +95,7 @@ regionRestricted、copyrightRestricted、unavailable。playable 的 `headers` �
 
 `lyrics` 可用 `host.localMedia.lyrics(id)` 读取当前请求歌曲的本地缓存歌词。
 `isFavorite` 和 `setFavorite` 可读写当前请求歌曲的收藏状态。宿主校验歌曲 ID 和写入值与原请求一致。
+歌单方法可调用一次 `host.localMedia.playlist()`。宿主使用本次调用的参数操作已有本地歌单。
 `resolvePlayback` 可返回 `{ type: "localTrack", id }`。该 ID 必须与本次请求相同，宿主按当前索引打开媒体。此能力与网络域名、局域网、外部回退及账号权限互斥。
 
 ## 错误

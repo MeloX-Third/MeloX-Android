@@ -3,6 +3,10 @@ package com.lladlam.melox.core.plugin
 import android.content.Context
 import android.net.Uri
 import com.lladlam.melox.core.provider.local.LocalMusicRepository
+import com.lladlam.melox.core.provider.local.LocalPlaylist
+import com.lladlam.melox.core.provider.local.LocalTrackRecord
+import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
+import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -69,17 +73,77 @@ internal class PluginLocalMedia(context: Context) {
                 record.title, record.displayName, record.artist, record.album)
                 .any { it?.contains(keyword, ignoreCase = true) == true }
         }
-        val offset = ((page.toLong() - 1) * size.toInt()).coerceAtMost(records.size.toLong()).toInt()
-        val items = records.drop(offset).take(size.toInt()).map { record ->
-            JSONObject().put("id", record.fileKey)
-                .put("title", (record.recognizedTitle ?: record.title).ifBlank { record.displayName }.ifBlank { "未知歌曲" }.take(512))
-                .put("artists", JSONArray().put(JSONObject().put("name", (record.recognizedArtist ?: record.artist).ifBlank { "未知歌手" }.take(256))))
-                .apply {
-                    (record.recognizedAlbum ?: record.album).takeIf(String::isNotBlank)?.let { put("album", JSONObject().put("name", it.take(256))) }
-                    record.durationMs.takeIf { it in 1..86_400_000 }?.let { put("durationMs", it) }
-                }
+        return page(records, page.toInt(), size.toInt(), ::track)
+    }
+
+    fun playlists(method: String, args: JSONArray): Any = synchronized(playlistLock) {
+        val playlists = repository.playlists().filter { it.id != MeloXUnifiedFavorites.PlaylistId }
+        fun lookup(index: Int = 0): LocalPlaylist = playlists.firstOrNull { it.id == args.getString(index) } ?: error("NOT_FOUND")
+        fun name(index: Int): String = args.getString(index).trim().also { require(it.isNotEmpty() && it.length <= 4096) }
+        when (method) {
+            "playlists", "writablePlaylists" -> page(playlists, args.getInt(0), args.getInt(1), ::summary)
+            "searchPlaylists" -> page(playlists.filter { it.name.contains(args.getString(0).trim(), ignoreCase = true) }, args.getInt(1), args.getInt(2), ::summary)
+            "playlistDetail" -> {
+                val playlist = lookup()
+                val indexed = repository.tracks().associateBy { it.fileKey }
+                val members = playlist.trackKeys.distinct().mapNotNull(indexed::get)
+                val tracks = page(members, args.getInt(1), args.getInt(2), ::track)
+                val items = tracks.getJSONArray("items")
+                val memberIds = JSONArray()
+                for (i in 0 until items.length()) memberIds.put(items.getJSONObject(i).getString("id"))
+                JSONObject().put("summary", summary(playlist).put("trackCount", members.size)).put("tracks", tracks).put("memberIds", memberIds)
+            }
+            "createPlaylist" -> LocalPlaylist(UUID.randomUUID().toString(), name(0)).also(repository::savePlaylist).let(::summary)
+            "renamePlaylist" -> lookup().let { repository.savePlaylist(it.copy(name = name(1))); JSONObject.NULL }
+            "deletePlaylist" -> lookup().let { repository.removePlaylist(it.id); JSONObject.NULL }
+            "addTrackToPlaylist" -> {
+                val playlist = lookup(1)
+                val id = args.getJSONObject(0).getString("id")
+                require(repository.track(id) != null) { "NOT_FOUND" }
+                repository.savePlaylist(playlist.copy(trackKeys = (playlist.trackKeys + id).distinct()))
+                JSONObject.NULL
+            }
+            "removePlaylistMember" -> lookup().let {
+                repository.savePlaylist(it.copy(trackKeys = it.trackKeys.filterNot { key -> key == args.getString(1) }))
+                JSONObject.NULL
+            }
+            "movePlaylistMember" -> lookup().let {
+                val keys = it.trackKeys.distinct().toMutableList()
+                val member = args.getString(1)
+                require(keys.remove(member)) { "NOT_FOUND" }
+                val anchor = keys.indexOf(args.getString(2))
+                require(anchor >= 0) { "NOT_FOUND" }
+                keys.add(anchor + if (args.getBoolean(3)) 0 else 1, member)
+                repository.savePlaylist(it.copy(trackKeys = keys))
+                JSONObject.NULL
+            }
+            else -> error("UNSUPPORTED_OPERATION")
         }
-        return JSONObject().put("items", JSONArray(items)).put("page", page.toInt()).put("pageSize", size.toInt())
+    }
+
+    private fun summary(playlist: LocalPlaylist): JSONObject = JSONObject().put("id", playlist.id)
+        .put("title", playlist.name.take(4096)).put("trackCount", playlist.trackKeys.size).put("isEditable", true)
+
+    private fun track(record: LocalTrackRecord): JSONObject =
+        JSONObject().put("id", record.fileKey)
+            .put("title", (record.recognizedTitle ?: record.title).ifBlank { record.displayName }.ifBlank { "未知歌曲" }.take(512))
+            .put("artists", JSONArray().put(JSONObject().put("name", (record.recognizedArtist ?: record.artist).ifBlank { "未知歌手" }.take(256))))
+            .apply {
+                (record.recognizedAlbum ?: record.album).takeIf(String::isNotBlank)?.let { put("album", JSONObject().put("name", it.take(256))) }
+                record.durationMs.takeIf { it in 1..86_400_000 }?.let { put("durationMs", it) }
+            }
+
+    private fun <T> page(records: List<T>, page: Int, size: Int, encode: (T) -> JSONObject): JSONObject {
+        require(page > 0 && size in 1..100)
+        val offset = ((page.toLong() - 1) * size).coerceAtMost(records.size.toLong()).toInt()
+        val items = records.drop(offset).take(size).map(encode)
+        return JSONObject().put("items", JSONArray(items)).put("page", page).put("pageSize", size)
             .put("total", records.size).put("hasMore", offset + items.size < records.size)
+    }
+
+    companion object {
+        private val playlistLock = Any()
+        val playlistMethods = setOf("playlists", "writablePlaylists", "searchPlaylists", "playlistDetail", "createPlaylist",
+            "renamePlaylist", "deletePlaylist", "addTrackToPlaylist", "removePlaylistMember", "movePlaylistMember")
     }
 }

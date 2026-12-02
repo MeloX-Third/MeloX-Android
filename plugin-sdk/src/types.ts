@@ -63,6 +63,8 @@ export interface HostContext {
     lyrics(id: string): Promise<LyricsResult>;
     isFavorite(id: string): Promise<boolean>;
     setFavorite(id: string, favorite: boolean): Promise<null>;
+    /** Execute the current playlist request against the host index using its original arguments. */
+    playlist(): Promise<MusicPage<PlaylistSummary> | PlaylistSummary | PlaylistDetail | null>;
   };
   media?: { durationMs(url: string): Promise<number | null> };
   lan?: { origin(): Promise<string | null>; signedIn(): Promise<boolean>; sha256(value: string): Promise<string>; signIn(token: string): Promise<null>; signOut(): Promise<null> };

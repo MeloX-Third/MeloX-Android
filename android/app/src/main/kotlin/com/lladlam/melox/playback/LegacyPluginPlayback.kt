@@ -56,6 +56,7 @@ internal object LegacyPluginPlayback {
         Binding(MusicSource.Local, "org.melox.local", Regex("[0-9a-f]{64}"), setOf(
             "1eff3e494d02f81d21a064581a3ebe0dbdd9aa86eb557a3f384ad17960bfcbac",
             "b587db27bc0393fda0116ce59943aa549a1bd5db14cf69a8b56417841825e05f",
+            "9c202f6067cbae34766baece64bf4d91950c28fda4e5139280780a990d0b63e3",
         )),
     )
 
