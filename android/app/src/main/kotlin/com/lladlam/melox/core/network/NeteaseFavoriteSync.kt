@@ -46,7 +46,8 @@ internal object NeteaseFavoriteSync {
             val cookie = NeteaseSessionStore.readCookie(app)
             if (sessionKey(cookie) != intent.session) return@withLock Result.failure(NeteaseRequestException(401, "网易云会话已变更"))
             val currentCookie = {
-                NeteaseSessionStore.readCookie(app).takeIf { sessionKey(it) == intent.session }.orEmpty()
+                NeteaseSessionStore.readCookie(app).takeIf { sessionKey(it) == intent.session }
+                    ?: throw NeteaseRequestException(401, "网易云会话已变更")
             }
             val ops = NeteaseMusicOperationsClient(cookieProvider = currentCookie)
             try {
@@ -55,7 +56,7 @@ internal object NeteaseFavoriteSync {
                     val userId = NeteaseSearchClient(cookieProvider = { cookie }).accountProfile().userId
                     val playlistId = NeteaseLibraryClient(cookieProvider = { cookie }).userPlaylistsBlocking(userId)
                         .firstOrNull { it.specialType == 5 }?.id
-                    if (playlistId != null && currentCookie().isNotEmpty() && NeteaseFavoriteOutbox.current(intent)) {
+                    if (playlistId != null && NeteaseFavoriteOutbox.current(intent)) {
                         if (intent.liked) ops.addSongToPlaylist(intent.songId, playlistId)
                         else ops.removeSongFromPlaylist(intent.songId, playlistId)
                     }
@@ -70,7 +71,7 @@ internal object NeteaseFavoriteSync {
                 throw cancelled
             } catch (error: Exception) {
                 if (error is NeteaseRequestException && error.code in setOf(301, 400, 401, 403)) {
-                    if (currentCookie().isNotEmpty()) NeteaseFavoriteOutbox.clear(intent)
+                    if (sessionKey(NeteaseSessionStore.readCookie(app)) == intent.session) NeteaseFavoriteOutbox.clear(intent)
                 }
                 Result.failure(error)
             }
