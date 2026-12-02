@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.plugin
 
+import com.lladlam.melox.core.network.readBoundedBytes
 import java.net.InetAddress
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -50,6 +51,7 @@ class PluginHttpBroker internal constructor(
             require(input.getString("credential") == "active") { "unknown credential reference" }
             true
         } else false
+        val responseLimit = responseLimit(input)
         var url = input.getString("url").toHttpUrl()
         var method = input.optString("method", "GET")
         val accountWrite = method in setOf("PUT", "DELETE") && !manifest.usesLan && wantsCredential &&
@@ -101,23 +103,16 @@ class PluginHttpBroker internal constructor(
                         if (response.code == 303 || (method == "POST" && response.code in setOf(301, 302))) method = "GET"
                         url = next
                     } else {
-                        val out = java.io.ByteArrayOutputStream()
-                        response.body?.byteStream()?.use { stream ->
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                val count = stream.read(buffer)
-                                if (count < 0) break
-                                require(out.size() + count <= 64 * 1024) { "response body too large" }
-                                out.write(buffer, 0, count)
-                            }
-                        }
+                        val bodyText = response.body?.byteStream()?.use { stream ->
+                            stream.readBoundedBytes(responseLimit).toString(Charsets.UTF_8)
+                        }.orEmpty()
                         val responseHeaders = JSONObject()
                         response.headers.names().filterNot { it.equals("set-cookie", ignoreCase = true) }.forEach {
                             responseHeaders.put(it, response.header(it))
                         }
                         check(accountCurrent()) { "plugin account changed" }
                         return JSONObject().put("status", response.code).put("headers", responseHeaders)
-                            .put("body", out.toString("UTF-8")).toString()
+                            .put("body", bodyText).toString()
                     }
                 }
             } finally { calls.remove(call) }
@@ -292,6 +287,13 @@ class PluginHttpBroker internal constructor(
     }
 
     companion object {
+        internal fun responseLimit(input: JSONObject): Int {
+            if (!input.has("maxResponseBytes")) return 64 * 1024
+            val bytes = input.get("maxResponseBytes")
+            require(bytes is Int && bytes in 1..96 * 1024) { "invalid HTTP response limit" }
+            return bytes
+        }
+
         private val FORBIDDEN_HEADERS = setOf("host", "connection", "content-length", "transfer-encoding", "proxy-authorization", "proxy-connection", "upgrade")
         fun isPublicAddress(address: InetAddress): Boolean {
             if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||

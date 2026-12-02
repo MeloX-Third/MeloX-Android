@@ -36,7 +36,7 @@
 | QuickJS 堆 / 栈 | 16 MiB / 256 KiB |
 | Worker watchdog / 宿主等待 | 8 秒 / 12 秒 |
 | Host API 调用 / HTTP 请求 | 32 / 8，每次调用 |
-| API 请求体 / 响应体 | 32 KiB / 64 KiB |
+| API 请求体 / 响应体 | 32 KiB / 默认 64 KiB，可通过 `maxResponseBytes` 指定 1–98304 字节，序列化后仍受 128 KiB IPC 上限约束 |
 | HTTP 重定向 | 最多 3 次；逐跳重新授权 |
 | 渐进式媒体 | 512 MiB，上游不自动重定向 |
 

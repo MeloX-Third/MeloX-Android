@@ -98,8 +98,9 @@ is currently marked private and has not been published to npm.
 - `apiVersion`: `1`.
 - `platform`: `android`, `windows` or `web`; the current Android host supplies
   `android`. Windows/Web transports are not implemented in this repository.
-- `http.request({url, method?, headers?, body?, credential?})`: Promise of `{status, headers,
-  body}`; body is UTF-8 text, not a browser `Response`. GET/POST only. HTTP error
+- `http.request({url, method?, headers?, body?, maxResponseBytes?, credential?})`: Promise of `{status, headers,
+  body}`; body is UTF-8 text. Response bodies default to 64 KiB. `maxResponseBytes` requests a limit from
+  1 to 96 KiB. The serialized host response must fit within 128 KiB. HTTP error
   statuses are returned; transport/policy failures reject. Cookies are not managed
   globally, and response `Set-Cookie` is not exposed.
 - `account`: selected opaque `{id, displayName}` or `null`; never contains tokens.

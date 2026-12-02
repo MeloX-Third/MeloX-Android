@@ -230,14 +230,18 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
                                      require(input.opt("key") is String && (operation != "storage.set" || input.opt("value") is String)) { "invalid storage model" }
                                      storage.execute(operation, input.getString("key"), if (operation == "storage.set") input.getString("value") else null)
                                  }
-                            JSONObject().put("ok", true).put("value", value)
+                            JSONObject().put("ok", true).put("value", value).toString().also { json ->
+                                require(json.toByteArray(Charsets.UTF_8).size <= PluginIsolatedService.MAX_BYTES) {
+                                    "host response exceeds IPC limit"
+                                }
+                            }
                         } catch (error: Exception) {
                              val code = PluginErrors.code(error).takeIf { it in PluginIpcPolicy.remoteErrors } ?: "NETWORK_REQUEST_FAILED"
-                            JSONObject().put("ok", false).put("error", code)
+                            JSONObject().put("ok", false).put("error", code).toString()
                         }
                         runCatching { remote.get()?.send(Message.obtain(null, PluginIsolatedService.HTTP_RESULT).apply {
                             arg1 = id
-                            data = Bundle().apply { putString("json", response.toString()) }
+                            data = Bundle().apply { putString("json", response) }
                             data.putString("invocation", invocationId)
                         }) }
                     } }

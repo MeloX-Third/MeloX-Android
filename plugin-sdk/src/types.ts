@@ -56,7 +56,7 @@ export interface HostContext {
   readonly platform: "android" | "windows" | "web";
   /** Opaque host account identity. No raw credentials are exposed. */
   readonly account: AccountSummary | null;
-  http: { request(request: { url: string; method?: "GET" | "POST" | "PUT" | "DELETE"; headers?: Record<string, string>; body?: string; credential?: "active" }): Promise<HttpResponse> };
+  http: { request(request: { url: string; method?: "GET" | "POST" | "PUT" | "DELETE"; headers?: Record<string, string>; body?: string; maxResponseBytes?: number; credential?: "active" }): Promise<HttpResponse> };
   /** Anonymous, permission-checked progressive media metadata during resolvePlayback. */
   localMedia?: {
     search(query: string, page: number, pageSize: number): Promise<MusicPage<MusicTrack>>;
