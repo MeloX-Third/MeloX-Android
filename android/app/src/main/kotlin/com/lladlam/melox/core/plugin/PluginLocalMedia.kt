@@ -100,7 +100,7 @@ internal class PluginLocalMedia(context: Context) {
                 val playlist = lookup(1)
                 val id = args.getJSONObject(0).getString("id")
                 require(repository.track(id) != null) { "NOT_FOUND" }
-                repository.savePlaylist(playlist.copy(trackKeys = (playlist.trackKeys + id).distinct()))
+                if (id !in playlist.trackKeys) repository.savePlaylist(playlist.withTrack(id))
                 JSONObject.NULL
             }
             "removePlaylistMember" -> lookup().let {

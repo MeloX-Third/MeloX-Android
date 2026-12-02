@@ -33,4 +33,7 @@ data class LocalPlaylist(
     val id: String,
     val name: String,
     val trackKeys: List<String> = emptyList(),
-)
+) {
+    internal fun withTrack(fileKey: String): LocalPlaylist =
+        if (fileKey in trackKeys) this else copy(trackKeys = trackKeys + fileKey)
+}

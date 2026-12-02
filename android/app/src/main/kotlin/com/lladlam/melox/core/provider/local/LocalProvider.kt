@@ -236,7 +236,7 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
         repository.transaction {
             val current = repository.playlists().firstOrNull { it.id == playlist.id.value }
                 ?: LocalPlaylist(playlist.id.value, playlist.title)
-            repository.savePlaylist(current.copy(trackKeys = (current.trackKeys + track.id.value).distinct()))
+            repository.savePlaylist(current.withTrack(track.id.value))
         }
     }
 

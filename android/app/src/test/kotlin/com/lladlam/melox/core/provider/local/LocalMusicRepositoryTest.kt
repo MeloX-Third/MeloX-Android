@@ -51,6 +51,14 @@ class LocalMusicRepositoryTest {
         assertTrue(replaced.isFavorite)
     }
 
+    @Test fun appendingKeepsExistingDuplicateMembersAndIsIdempotent() {
+        val original = LocalPlaylist("list", "Playlist", listOf("a", "a", "b"))
+        assertEquals(original, original.withTrack("a"))
+        val updated = original.withTrack("c")
+        assertEquals(listOf("a", "a", "b", "c"), updated.trackKeys)
+        assertEquals(updated, updated.withTrack("c"))
+    }
+
     @Test fun bothPlaylistWritersKeepTheirChanges() {
         val preferences = InMemorySharedPreferences()
         val first = LocalMusicRepository(preferences)
