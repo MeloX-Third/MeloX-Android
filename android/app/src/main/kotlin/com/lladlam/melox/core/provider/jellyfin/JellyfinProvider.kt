@@ -162,7 +162,10 @@ class JellyfinProvider(
                 val detail = plugin.playlistDetail(target, index, size)
                 require(total == null || detail.total == total)
                 total = detail.total
-                summary = playlist.copy(isEditable = detail.summary.isEditable ?: playlist.isEditable)
+                summary = playlist.copy(
+                    artworkUrl = detail.summary.artworkUrl ?: playlist.artworkUrl,
+                    isEditable = detail.summary.isEditable ?: playlist.isEditable,
+                )
                 tracks += detail.tracks.map(LegacyJellyfinSearch::legacyTrack)
                 members += detail.memberIds.orEmpty()
                 hasMore = detail.hasMore == true
@@ -195,7 +198,10 @@ class JellyfinProvider(
         LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Albums) { plugin ->
             val target = album.copy(id = LegacyJellyfinSearch.pluginId(album.id))
             val detail = plugin.albumDetail(target, page.coerceAtLeast(1), pageSize.coerceIn(1, 100))
-            detail.copy(summary = album, tracks = detail.tracks.map(LegacyJellyfinSearch::legacyTrack))
+            detail.copy(
+                summary = album.copy(artworkUrl = detail.summary.artworkUrl ?: album.artworkUrl),
+                tracks = detail.tracks.map(LegacyJellyfinSearch::legacyTrack),
+            )
         } ?: withContext(Dispatchers.IO) {
             val result = queryTracks(mapOf("ParentId" to album.id.value), page, pageSize)
             MusicAlbumDetail(album, result.items, result.total ?: result.items.size.toLong())
@@ -205,7 +211,10 @@ class JellyfinProvider(
         LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Artists) { plugin ->
             val target = artist.copy(id = LegacyJellyfinSearch.pluginId(artist.id))
             val detail = plugin.artistDetail(target, page.coerceAtLeast(1), pageSize.coerceIn(1, 100))
-            detail.copy(summary = artist, tracks = detail.tracks.map(LegacyJellyfinSearch::legacyTrack))
+            detail.copy(
+                summary = artist.copy(artworkUrl = detail.summary.artworkUrl ?: artist.artworkUrl),
+                tracks = detail.tracks.map(LegacyJellyfinSearch::legacyTrack),
+            )
         } ?: withContext(Dispatchers.IO) {
             val result = queryTracks(mapOf("ArtistIds" to artist.id.value), page, pageSize)
             MusicArtistDetail(artist, result.items, result.total ?: result.items.size.toLong())
