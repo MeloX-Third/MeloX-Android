@@ -197,21 +197,30 @@ class LocalMediaScanner(
                 async(Dispatchers.IO) {
                     slots.withPermit {
                         val uri = runCatching { Uri.parse(record.contentUri) }.getOrNull() ?: return@withPermit null
-                        readEmbeddedArtwork(uri, record.fileKey)?.let { record.fileKey to it }
+                        readEmbeddedArtwork(uri)?.let { record to it }
                     }
                 }
             }.awaitAll().filterNotNull()
         }
-        if (extracted.isNotEmpty()) repository.updateArtwork(extracted.toMap())
+        if (extracted.isNotEmpty()) repository.updateArtwork(extracted)
     }
 
-    private fun readEmbeddedArtwork(uri: Uri, key: String): String? {
+    private fun readEmbeddedArtwork(uri: Uri): String? {
         val retriever = MediaMetadataRetriever()
         return runCatching {
             retriever.setDataSource(context, uri)
             val bytes = retriever.embeddedPicture ?: return@runCatching null
-            val file = File(context.filesDir, "local-artwork-${stableKey(key)}.jpg")
-            file.outputStream().use { it.write(bytes) }
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            val file = File(context.filesDir, "local-artwork-$digest.jpg")
+            if (!file.isFile) {
+                val temp = File.createTempFile("local-artwork-", ".tmp", context.filesDir)
+                try {
+                    temp.writeBytes(bytes)
+                    check(temp.renameTo(file) || file.isFile)
+                } finally {
+                    temp.delete()
+                }
+            }
             Uri.fromFile(file).toString()
         }.getOrNull().also { runCatching { retriever.release() } }
     }

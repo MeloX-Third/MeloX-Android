@@ -64,31 +64,39 @@ class LocalMusicRepository internal constructor(private val preferences: SharedP
         writeTracks(tracks.map { if (it.fileKey == fileKey) it.copy(isFavorite = favorite) else it })
     }
 
-    fun updateRecognition(fileKey: String, song: com.lladlam.melox.core.model.SearchSong): Boolean = transaction {
-        val current = tracks().firstOrNull { it.fileKey == fileKey } ?: return@transaction false
-        writeTracks(tracks().map {
-            if (it.fileKey != fileKey) it else it.copy(
-                recognizedNeteaseId = song.id,
-                recognizedTitle = song.name,
-                recognizedArtist = song.artists,
-                recognizedAlbum = song.album,
-                recognizedArtworkUrl = song.artworkUrl,
-            )
-        })
-        current.fileKey == fileKey
+    internal fun updateRecognition(expected: LocalTrackRecord, song: com.lladlam.melox.core.model.SearchSong): LocalTrackRecord? = transaction {
+        val rows = tracks()
+        val current = rows.firstOrNull { it.fileKey == expected.fileKey } ?: return@transaction null
+        if (!current.matchesFileSnapshot(expected) || current.recognizedNeteaseId != expected.recognizedNeteaseId) {
+            return@transaction null
+        }
+        val updated = current.copy(
+            recognizedNeteaseId = song.id,
+            recognizedTitle = song.name,
+            recognizedArtist = song.artists,
+            recognizedAlbum = song.album,
+            recognizedArtworkUrl = song.artworkUrl,
+            cachedLyrics = current.cachedLyrics.takeIf { current.recognizedNeteaseId == null || current.recognizedNeteaseId == song.id },
+        )
+        writeTracks(rows.map { if (it.fileKey == updated.fileKey) updated else it })
+        updated
     }
 
-    // 上游 0.6.1（0cc0d0f）：扫描器抽出内嵌封面后批量写回（配合 LocalMediaScanner 使用）。
-    fun updateArtwork(artworkByKey: Map<String, String>) = transaction {
-        if (artworkByKey.isEmpty()) return@transaction
+    internal fun updateArtwork(extracted: List<Pair<LocalTrackRecord, String>>) = transaction {
+        if (extracted.isEmpty()) return@transaction
+        val byKey = extracted.associateBy { it.first.fileKey }
         writeTracks(tracks().map { track ->
-            artworkByKey[track.fileKey]?.let { track.copy(artworkUri = it) } ?: track
+            val (expected, artwork) = byKey[track.fileKey] ?: return@map track
+            if (track.artworkUri.isNullOrBlank() && track.matchesFileSnapshot(expected)) track.copy(artworkUri = artwork) else track
         })
     }
 
-    fun updateLyrics(fileKey: String, lyrics: LyricsDocument): Boolean = transaction {
-        if (tracks().none { it.fileKey == fileKey }) return@transaction false
-        writeTracks(tracks().map { if (it.fileKey == fileKey) it.copy(cachedLyrics = lyrics) else it })
+    internal fun updateLyrics(expected: LocalTrackRecord, lyrics: LyricsDocument): Boolean = transaction {
+        val rows = tracks()
+        val current = rows.firstOrNull { it.fileKey == expected.fileKey } ?: return@transaction false
+        if (!current.matchesFileSnapshot(expected) || current.recognizedNeteaseId != expected.recognizedNeteaseId ||
+            current.cachedLyrics != expected.cachedLyrics) return@transaction false
+        writeTracks(rows.map { if (it.fileKey == current.fileKey) current.copy(cachedLyrics = lyrics) else it })
         true
     }
 

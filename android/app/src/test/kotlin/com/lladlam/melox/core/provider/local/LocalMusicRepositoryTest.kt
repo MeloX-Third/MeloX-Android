@@ -35,7 +35,7 @@ class LocalMusicRepositoryTest {
             listOf(com.lladlam.melox.core.lyrics.LyricLine(timeMs = 100, text = "Line")),
         )
         repository.replaceTracks(listOf(track))
-        repository.updateLyrics(track.fileKey, lyrics)
+        repository.updateLyrics(track, lyrics)
         val scanned = track.copy(sizeBytes = 1024, lastModifiedMs = 1000, artworkUri = null,
             isFavorite = false, recognizedNeteaseId = null, recognizedTitle = null)
         val retained = repository.replaceTracks(listOf(scanned)).single()
@@ -49,6 +49,26 @@ class LocalMusicRepositoryTest {
         assertEquals(null, replaced.recognizedNeteaseId)
         assertEquals(null, replaced.cachedLyrics)
         assertTrue(replaced.isFavorite)
+    }
+
+    @Test fun lateEnrichmentCannotOverwriteReplacementOrNewMatch() {
+        val repository = LocalMusicRepository(InMemorySharedPreferences())
+        val track = LocalTrackRecord("song", "content://local/song", "song", "Song", "Artist", "Album",
+            1000, null, 1024, 1000, recognizedNeteaseId = 42)
+        val lyrics = com.lladlam.melox.core.lyrics.LyricsDocument(emptyList())
+        val song = com.lladlam.melox.core.model.SearchSong(43, "Matched", "Artist", "Album", artworkUrl = null)
+        repository.replaceTracks(listOf(track))
+        val newMatch = requireNotNull(repository.updateRecognition(track, song))
+        assertFalse(repository.updateLyrics(track, lyrics))
+        assertEquals(null, repository.updateRecognition(track, song))
+        assertTrue(repository.updateLyrics(newMatch, lyrics))
+
+        val replacement = track.copy(lastModifiedMs = 2000, recognizedNeteaseId = null)
+        repository.replaceTracks(listOf(replacement))
+        repository.updateArtwork(listOf(newMatch to "file:///old.jpg"))
+        assertFalse(repository.updateLyrics(newMatch, lyrics))
+        assertEquals(null, repository.updateRecognition(newMatch, song))
+        assertEquals(replacement, repository.track(track.fileKey))
     }
 
     @Test fun appendingKeepsExistingDuplicateMembersAndIsIdempotent() {

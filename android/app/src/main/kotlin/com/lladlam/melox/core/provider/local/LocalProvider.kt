@@ -139,9 +139,12 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
         }
         val id = local.recognizedNeteaseId
             ?: return LyricsDocument(emptyList())
-        return AmlldbLyricsClient().lyrics(id).also { document ->
-            if (document.lines.isNotEmpty()) repository.updateLyrics(track.id.value, document)
-        }
+        val document = AmlldbLyricsClient().lyrics(id)
+        if (document.lines.isNotEmpty() && repository.updateLyrics(local, document)) return document
+        val current = repository.track(local.fileKey)
+        return if (current != null && current.matchesFileSnapshot(local) && current.recognizedNeteaseId == id) {
+            current.cachedLyrics ?: document
+        } else LyricsDocument(emptyList())
     }
 
     override suspend fun writablePlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
