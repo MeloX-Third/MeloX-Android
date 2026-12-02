@@ -204,7 +204,7 @@ class JellyfinProvider(
             )
         } ?: withContext(Dispatchers.IO) {
             val result = queryTracks(mapOf("ParentId" to album.id.value), page, pageSize)
-            MusicAlbumDetail(album, result.items, result.total ?: result.items.size.toLong())
+            MusicAlbumDetail(album, result.items, result.total)
         }
 
     override suspend fun artistDetail(artist: MusicArtistSummary, page: Int, pageSize: Int): MusicArtistDetail =
@@ -217,7 +217,7 @@ class JellyfinProvider(
             )
         } ?: withContext(Dispatchers.IO) {
             val result = queryTracks(mapOf("ArtistIds" to artist.id.value), page, pageSize)
-            MusicArtistDetail(artist, result.items, result.total ?: result.items.size.toLong())
+            MusicArtistDetail(artist, result.items, result.total)
         }
 
     override suspend fun isFavorite(track: MusicTrack): Boolean = withContext(Dispatchers.IO) {

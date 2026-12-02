@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.music.provider
 
 import com.lladlam.melox.core.music.model.MusicResourceId
+import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicPlaylistDetail
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicPage
@@ -11,7 +12,7 @@ import com.lladlam.melox.core.music.model.MusicArtistDetail
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 
 internal suspend fun ArtistCapability.loadAllArtistTracks(artist: MusicArtistSummary, pageSize: Int = 100): MusicArtistDetail {
-    val size = collectionPageSize(artist.id, pageSize)
+    val size = catalogTrackPageSize(artist.id, pageSize)
     val first = artistDetail(artist, page = 1, pageSize = size)
     val tracks = loadAllMusicPages(key = { it.id }) { page ->
         val detail = if (page == 1) first else artistDetail(artist, page = page, pageSize = size)
@@ -22,7 +23,7 @@ internal suspend fun ArtistCapability.loadAllArtistTracks(artist: MusicArtistSum
 }
 
 internal suspend fun AlbumCapability.loadAllAlbumTracks(album: MusicAlbumSummary, pageSize: Int = 150): MusicAlbumDetail {
-    val size = collectionPageSize(album.id, pageSize)
+    val size = catalogTrackPageSize(album.id, pageSize)
     val first = albumDetail(album, page = 1, pageSize = size)
     val tracks = loadAllMusicPages(key = { it.id }) { page ->
         val detail = if (page == 1) first else albumDetail(album, page = page, pageSize = size)
@@ -106,3 +107,9 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
 
 private fun collectionPageSize(id: MusicResourceId, requested: Int): Int =
     if (id.sourceId.builtIn == null) requested.coerceIn(1, 100) else requested
+
+// Both Jellyfin album/artist transports cap the server page at 100. Use the
+// same size when inferring continuation from a response without a total.
+private fun catalogTrackPageSize(id: MusicResourceId, requested: Int): Int =
+    if (id.sourceId.builtIn == MusicSource.Jellyfin) requested.coerceIn(1, 100)
+    else collectionPageSize(id, requested)

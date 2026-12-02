@@ -55,6 +55,23 @@ class ProviderCollectionPagingTest {
     }
 
     @Test
+    fun jellyfinAlbumContinuesAfterAFullServerPageWithoutATotal() = runBlocking {
+        val album = MusicAlbumSummary(MusicResourceId(MusicSource.Jellyfin, "album"), "Album")
+        val requests = mutableListOf<Pair<Int, Int>>()
+        val provider = object : AlbumCapability {
+            override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail {
+                requests += page to pageSize
+                val count = if (page == 1) 100 else 1
+                return MusicAlbumDetail(album, List(count) { index ->
+                    MusicTrack(MusicResourceId(MusicSource.Jellyfin, "$page-$index"), "Song", emptyList())
+                })
+            }
+        }
+        assertEquals(101, provider.loadAllAlbumTracks(album).tracks.size)
+        assertEquals(listOf(1 to 100, 2 to 100), requests)
+    }
+
+    @Test
     fun followsGrowingUnknownTotalAndPreservesDistinctPlaylistMemberships() = runBlocking {
         val playlist = MusicPlaylistSummary(MusicResourceId(MusicSource.YouTubeMusic, "playlist"), "playlist")
         val calls = mutableListOf<Int>()
