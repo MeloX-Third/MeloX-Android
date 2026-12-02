@@ -181,6 +181,18 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
                                      val requestedTrack = args.getJSONObject(0).getString("id")
                                      require(input.opt("id") == requestedTrack) { "PERMISSION_DENIED" }
                                      localMedia.lyrics(requestedTrack)
+                                 } else if (operation == "localMedia.isFavorite" || operation == "localMedia.setFavorite") {
+                                     require(PluginCapability.LocalMedia in plugin.manifest.capabilities &&
+                                         operation == "localMedia.$method") { "PERMISSION_DENIED" }
+                                     val requestedTrack = args.getJSONObject(0).getString("id")
+                                     require(input.opt("id") == requestedTrack) { "PERMISSION_DENIED" }
+                                     if (method == "isFavorite") localMedia.isFavorite(requestedTrack)
+                                     else {
+                                         val favorite = args.get(1) as Boolean
+                                         require(input.opt("favorite") == favorite) { "PERMISSION_DENIED" }
+                                         localMedia.setFavorite(requestedTrack, favorite)
+                                         JSONObject.NULL
+                                     }
                                  } else if (operation == "media.durationMs") {
                                      require(method == "resolvePlayback" && ++durationProbes <= 2) { "PERMISSION_DENIED" }
                                      val url = input.opt("url") as? String ?: error("INVALID_ARGUMENT")

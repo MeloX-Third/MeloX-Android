@@ -160,7 +160,9 @@ class PluginIsolatedService : Service() {
                 http: Object.freeze({request: request => callHost({operation:'http', request})}),
                 localMedia: Object.freeze({
                   search: (query, page, pageSize) => callHost({operation:'localMedia.search', query, page, pageSize}),
-                  lyrics: id => callHost({operation:'localMedia.lyrics', id})
+                  lyrics: id => callHost({operation:'localMedia.lyrics', id}),
+                  isFavorite: id => callHost({operation:'localMedia.isFavorite', id}),
+                  setFavorite: (id, favorite) => callHost({operation:'localMedia.setFavorite', id, favorite})
                 }),
                 media: Object.freeze({durationMs: url => callHost({operation:'media.durationMs', url})}),
                 lan: Object.freeze({

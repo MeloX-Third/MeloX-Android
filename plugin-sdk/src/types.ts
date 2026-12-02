@@ -61,6 +61,8 @@ export interface HostContext {
   localMedia?: {
     search(query: string, page: number, pageSize: number): Promise<MusicPage<MusicTrack>>;
     lyrics(id: string): Promise<LyricsResult>;
+    isFavorite(id: string): Promise<boolean>;
+    setFavorite(id: string, favorite: boolean): Promise<null>;
   };
   media?: { durationMs(url: string): Promise<number | null> };
   lan?: { origin(): Promise<string | null>; signedIn(): Promise<boolean>; sha256(value: string): Promise<string>; signIn(token: string): Promise<null>; signOut(): Promise<null> };

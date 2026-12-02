@@ -14,6 +14,10 @@ internal class PluginLocalMedia(context: Context) {
         return repository.track(id)?.contentUri?.let(Uri::parse)?.takeIf { it.scheme == "content" }
     }
 
+    fun isFavorite(id: String): Boolean = repository.track(id)?.isFavorite == true
+
+    fun setFavorite(id: String, favorite: Boolean) = repository.setFavorite(id, favorite)
+
     fun lyrics(trackId: String): JSONObject {
         val document = repository.track(trackId)?.cachedLyrics
         val lines = JSONArray()
