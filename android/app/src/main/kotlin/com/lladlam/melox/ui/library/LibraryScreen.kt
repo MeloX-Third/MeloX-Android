@@ -431,6 +431,10 @@ fun LibraryScreen(
                             ?.aggregationTracks(page = 1, pageSize = 200)
                             ?.items
                             ?: error("本地音乐库能力不可用")
+                        val localPlaylists = (provider as? com.lladlam.melox.core.music.provider.PlaylistWriteCapability)
+                            ?.let { writable ->
+                                loadAllMusicPages(key = { it.id }) { page -> writable.writablePlaylists(page, 50) }
+                            }.orEmpty()
                         providerAccount = MusicAccountSummary(
                             source = MusicSource.Local,
                             id = "local",
@@ -439,7 +443,7 @@ fun LibraryScreen(
                         )
                         snapshot = NeteaseLibrarySnapshot(
                             likedSongs = tracks.map(MeloXLegacyUiBridge::track),
-                            playlists = emptyList(),
+                            playlists = localPlaylists.map(MeloXLegacyUiBridge::playlist),
                             recentSongs = emptyList(),
                             likedPlaylistId = null,
                         ).withUnifiedFavorites(appContext)

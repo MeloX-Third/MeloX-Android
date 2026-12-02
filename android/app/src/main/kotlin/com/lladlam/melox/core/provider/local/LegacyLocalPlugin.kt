@@ -15,6 +15,7 @@ internal object LegacyLocalPlugin {
     private const val archive = "9c202f6067cbae34766baece64bf4d91950c28fda4e5139280780a990d0b63e3"
     val search = binding("legacy_search")
     val favorites = binding("legacy_favorites")
+    val playlists = binding("legacy_playlists")
 
     private fun binding(suffix: String) = LegacyPluginPlayback.Binding(
         MusicSource.Local, "org.melox.local", Regex("[0-9a-f]{64}"), setOf(archive),
@@ -41,14 +42,25 @@ internal object LegacyLocalPlugin {
         page: Int,
         size: Int,
         fetch: suspend (Int, Int) -> MusicPage<MusicTrack>,
-    ): MusicPage<MusicResourceId> {
+    ): MusicPage<MusicResourceId> = window(page, size, fetch) { track ->
+        check(track.id.sourceId == search.source && search.accepts(track.id.value))
+        track.id
+    }
+
+    suspend fun <T, R> window(
+        page: Int,
+        size: Int,
+        fetch: suspend (Int, Int) -> MusicPage<T>,
+        map: (T) -> R,
+    ): MusicPage<R> {
         require(page > 0 && size in 1..1000)
         val offset = (page.toLong() - 1) * size
         val chunk = minOf(size, 50)
         val first = offset / chunk + 1
         val last = (offset + size - 1) / chunk + 1
         require(last <= Int.MAX_VALUE)
-        val ids = LinkedHashSet<MusicResourceId>()
+        val items = ArrayList<R>()
+        val seen = HashSet<R>()
         var total: Long? = null
         for (current in first..last) {
             val response = fetch(current.toInt(), chunk)
@@ -59,11 +71,13 @@ internal object LegacyLocalPlugin {
             check(response.items.size.toLong() == (count - start).coerceIn(0, chunk.toLong()))
             check(response.hasMore == (start + response.items.size < count))
             val skip = (offset - start).coerceAtLeast(0).toInt()
-            for (track in response.items.drop(skip).take(size - ids.size)) {
-                check(track.id.sourceId == search.source && search.accepts(track.id.value) && ids.add(track.id))
+            for (item in response.items.drop(skip).take(size - items.size)) {
+                val value = map(item)
+                check(seen.add(value))
+                items += value
             }
             if (!response.hasMore) break
         }
-        return MusicPage(ids.toList(), page, size, requireNotNull(total))
+        return MusicPage(items, page, size, requireNotNull(total))
     }
 }

@@ -133,16 +133,28 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
     override suspend fun writablePlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> {
         val safePage = page.coerceAtLeast(1)
         val safeSize = pageSize.coerceAtLeast(1)
-        val all = repository.playlists().map { playlist ->
-            MusicPlaylistSummary(
-                id = MusicResourceId(source, playlist.id),
-                title = playlist.name,
-                trackCount = playlist.trackKeys.size,
-            )
+        val binding = LegacyLocalPlugin.playlists
+        val plugin = LegacyLocalPlugin.provider(appContext, binding, MusicCapability.PlaylistWrite)
+        if (plugin != null) {
+            LegacyLocalPlugin.readOrFallback {
+                val result = LegacyLocalPlugin.window(safePage, safeSize, plugin::writablePlaylists) { summary ->
+                    check(summary.id.sourceId == binding.source && summary.id.value != MeloXUnifiedFavorites.PlaylistId)
+                    summary.id.value
+                }
+                val indexed = repository.playlists().associateBy(LocalPlaylist::id)
+                val entries = result.items.map { requireNotNull(indexed[it]).toSummary() }
+                check(LegacyLocalPlugin.provider(appContext, binding, MusicCapability.PlaylistWrite) === plugin)
+                MusicPage(entries, result.page, result.pageSize, result.total, result.hasMore)
+            }?.let { return it }
         }
-        val from = ((safePage - 1) * safeSize).coerceAtMost(all.size)
+        val all = repository.playlists().filterNot { it.id == MeloXUnifiedFavorites.PlaylistId }.map { it.toSummary() }
+        val from = ((safePage.toLong() - 1) * safeSize).coerceAtMost(all.size.toLong()).toInt()
         return MusicPage(all.drop(from).take(safeSize), safePage, safeSize, all.size.toLong())
     }
+
+    private fun LocalPlaylist.toSummary() = MusicPlaylistSummary(
+        id = MusicResourceId(source, id), title = name, trackCount = trackKeys.size, isEditable = true,
+    )
 
     override suspend fun playlistDetail(
         playlist: MusicPlaylistSummary,
@@ -157,11 +169,35 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
                 tracks.size.toLong(),
             )
         }
-        val local = repository.playlists().firstOrNull { it.id == playlist.id.value }
-        val tracks = local?.trackKeys.orEmpty()
-            .mapNotNull(repository::track)
-            .map { it.toMusicTrack() }
+        val binding = LegacyLocalPlugin.playlists
+        val plugin = LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Playlists)
+        if (plugin != null && playlist.id.sourceId.builtIn == source) {
+            LegacyLocalPlugin.readOrFallback {
+                // Legacy callers expect the entire playlist regardless of the requested page.
+                val target = playlist.copy(id = MusicResourceId(binding.source, playlist.id.value))
+                val result = LegacyLocalPlugin.window(1, 1000, { index, size ->
+                    val detail = plugin.playlistDetail(target, index, size)
+                    check(requireNotNull(detail.total) <= 1000)
+                    MusicPage(detail.tracks, index, size, detail.total, requireNotNull(detail.hasMore))
+                }) { track ->
+                    check(track.id.sourceId == binding.source)
+                    track.id.value
+                }
+                val tracks = playlistRecords(playlist.id.value)
+                // Preserve duplicate members and order from older local playlists.
+                check(result.items == tracks.map(LocalTrackRecord::fileKey))
+                check(LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Playlists) === plugin)
+                MusicPlaylistDetail(playlist.copy(trackCount = tracks.size), tracks.map { it.toMusicTrack() }, tracks.size.toLong())
+            }?.let { return it }
+        }
+        val tracks = playlistRecords(playlist.id.value).map { it.toMusicTrack() }
         return MusicPlaylistDetail(playlist.copy(trackCount = tracks.size), tracks, tracks.size.toLong())
+    }
+
+    private fun playlistRecords(id: String): List<LocalTrackRecord> = repository.transaction {
+        val keys = repository.playlists().firstOrNull { it.id == id }?.trackKeys.orEmpty()
+        val indexed = repository.tracks().associateBy(LocalTrackRecord::fileKey)
+        keys.mapNotNull(indexed::get)
     }
 
     override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) {
