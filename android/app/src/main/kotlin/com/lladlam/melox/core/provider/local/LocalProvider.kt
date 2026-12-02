@@ -21,6 +21,7 @@ import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.PlaylistWriteCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
 import com.lladlam.melox.core.music.provider.LyricsCapability
+import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.core.lyrics.AmlldbLyricsClient
 import com.lladlam.melox.core.lyrics.LyricsDocument
 import com.lladlam.melox.core.music.model.MusicPlaylistDetail
@@ -200,9 +201,23 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
         keys.mapNotNull(indexed::get)
     }
 
+    private fun playlistPlugin(playlist: MusicPlaylistSummary, capability: MusicCapability): PluginMusicProvider? {
+        if (playlist.id.sourceId.builtIn != source || isUnifiedFavorites(playlist)) return null
+        return LegacyLocalPlugin.provider(appContext, LegacyLocalPlugin.playlists, capability)
+    }
+
+    private fun MusicPlaylistSummary.forPlugin(plugin: PluginMusicProvider) =
+        copy(id = MusicResourceId(plugin.sourceId, id.value), isEditable = true)
+
     override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) {
         if (isUnifiedFavorites(playlist)) {
             MeloXUnifiedFavorites.set(appContext, track, true)
+            return
+        }
+        val plugin = playlistPlugin(playlist, MusicCapability.PlaylistWrite)
+        if (plugin != null && track.id.sourceId.builtIn == source &&
+            repository.track(track.id.value) != null && repository.playlists().any { it.id == playlist.id.value }) {
+            plugin.addTrackToPlaylist(track.copy(id = MusicResourceId(plugin.sourceId, track.id.value)), playlist.forPlugin(plugin))
             return
         }
         repository.transaction {
@@ -213,7 +228,13 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
     }
 
     override suspend fun createPlaylist(name: String): MusicPlaylistSummary {
-        val playlist = LocalPlaylist(UUID.randomUUID().toString(), name.ifBlank { "本地歌单" })
+        val plugin = LegacyLocalPlugin.provider(appContext, LegacyLocalPlugin.playlists, MusicCapability.PlaylistCreate)
+        val title = name.ifBlank { "本地歌单" }
+        if (plugin != null && title == title.trim() && title.length <= 4096) {
+            val created = plugin.createPlaylist(title)
+            return created.copy(id = MusicResourceId(source, created.id.value))
+        }
+        val playlist = LocalPlaylist(UUID.randomUUID().toString(), title)
         repository.savePlaylist(playlist)
         return MusicPlaylistSummary(MusicResourceId(source, playlist.id), playlist.name, trackCount = 0)
     }
@@ -222,11 +243,22 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
 
     override suspend fun deletePlaylist(playlist: MusicPlaylistSummary) {
         if (isUnifiedFavorites(playlist)) return
+        val plugin = playlistPlugin(playlist, MusicCapability.PlaylistDelete)
+        if (plugin != null && repository.playlists().any { it.id == playlist.id.value }) {
+            plugin.deletePlaylist(playlist.forPlugin(plugin))
+            return
+        }
         repository.removePlaylist(playlist.id.value)
     }
 
     override suspend fun renamePlaylist(playlist: MusicPlaylistSummary, name: String) {
         if (isUnifiedFavorites(playlist)) return
+        val plugin = playlistPlugin(playlist, MusicCapability.PlaylistRename)
+        if (plugin != null && name.isNotBlank() && name == name.trim() && name.length <= 4096 &&
+            repository.playlists().any { it.id == playlist.id.value }) {
+            plugin.renamePlaylist(playlist.forPlugin(plugin), name)
+            return
+        }
         repository.transaction {
             repository.playlists().firstOrNull { it.id == playlist.id.value }?.let {
                 repository.savePlaylist(it.copy(name = name.ifBlank { it.name }))
@@ -237,6 +269,12 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
     override suspend fun removeTrackFromPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) {
         if (isUnifiedFavorites(playlist)) {
             MeloXUnifiedFavorites.set(appContext, track, false)
+            return
+        }
+        val plugin = playlistPlugin(playlist, MusicCapability.PlaylistRemoveMember)
+        if (plugin != null && track.id.sourceId.builtIn == source && track.id.value.length <= 1024 &&
+            repository.playlists().any { it.id == playlist.id.value }) {
+            plugin.removePlaylistMember(playlist.forPlugin(plugin), track.id.value)
             return
         }
         repository.transaction {
