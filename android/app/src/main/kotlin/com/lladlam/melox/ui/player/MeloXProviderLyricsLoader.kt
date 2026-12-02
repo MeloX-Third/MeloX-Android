@@ -47,6 +47,8 @@ import com.lladlam.melox.core.recognition.SongRecognitionClient
 import com.lladlam.melox.playback.LxUserPlaybackResolver
 import com.lladlam.melox.core.network.NeteaseSearchClient
 import com.lladlam.melox.playback.PlaybackTrackIdentity
+import com.lladlam.melox.playback.LegacyPluginLyrics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -197,6 +199,7 @@ internal object MeloXProviderLyricsLoader {
             LyricBindingStore.read(appContext, resourceId)
         } else null
         val preference = requestedLyricPreference()
+        val legacyScope = legacyLyricsCacheSuffix(appContext, resourceId, binding)
         val cacheKey = lyricCacheKey(
             resourceId = resourceId,
             title = title,
@@ -206,7 +209,7 @@ internal object MeloXProviderLyricsLoader {
             bilibiliAlignment = bilibiliAlignment,
             binding = binding,
             preference = preference,
-        )
+        ) + legacyScope
         cached(cacheKey)?.let { hit ->
             // Queue preloading caches line-timed documents before any caller asks
             // for upgrades. Returning straight here would permanently suppress
@@ -223,6 +226,7 @@ internal object MeloXProviderLyricsLoader {
                     bilibiliAlignment = bilibiliAlignment,
                     binding = binding,
                     preference = preference,
+                    legacyScope = legacyScope,
                 )
                 scheduleCachedUpgrade(appContext, cacheKey, snapshot, hit, onUpgrade)
             }
@@ -242,6 +246,7 @@ internal object MeloXProviderLyricsLoader {
             bilibiliAlignment = bilibiliAlignment,
             binding = binding,
             preference = preference,
+            legacyScope = legacyScope,
         )
         return loadSnapshot(appContext, cacheKey, snapshot, onUpgrade)
     }
@@ -260,6 +265,9 @@ internal object MeloXProviderLyricsLoader {
                 // Bilibili matching can issue several catalog requests. Do not
                 // preload it without the active decoder duration.
                 if (resourceId.sourceId.builtIn == MusicSource.Bilibili && entry.durationMs <= 0L) return@mapNotNull null
+                val binding = if (automaticSelection && MeloXSettingsRuntime.lyricStrongBindingEnabled) {
+                    LyricBindingStore.read(appContext, resourceId)
+                } else null
                 LyricTrackSnapshot(
                     resourceId = resourceId,
                     title = entry.title,
@@ -269,9 +277,8 @@ internal object MeloXProviderLyricsLoader {
                     durationMs = entry.durationMs,
                     automaticSelection = automaticSelection,
                     bilibiliAlignment = resourceId.sourceId.builtIn == MusicSource.Bilibili && bilibiliAlignment,
-                    binding = if (automaticSelection && MeloXSettingsRuntime.lyricStrongBindingEnabled) {
-                        LyricBindingStore.read(appContext, resourceId)
-                    } else null,
+                    binding = binding,
+                    legacyScope = legacyLyricsCacheSuffix(appContext, resourceId, binding),
                 )
             }
             .distinctBy { "${it.resourceId.sourceId.value}:${it.resourceId.value}" }
@@ -303,7 +310,10 @@ internal object MeloXProviderLyricsLoader {
             cache[cacheKey]?.let { return scripted(it) }
             inFlight[cacheKey] ?: workerScope.async {
                 LyricTimelineProcessor.process(loadDocument(appContext, snapshot, onUpgrade).withoutPlaceholderLyrics()).also { document ->
-                    if (document.lines.isNotEmpty()) remember(cacheKey, document)
+                    if (document.lines.isNotEmpty() && snapshot.legacyScope ==
+                        legacyLyricsCacheSuffix(appContext, snapshot.resourceId, snapshot.binding)) {
+                        remember(cacheKey, document)
+                    }
                 }
             }.also { created ->
                 inFlight[cacheKey] = created
@@ -1191,6 +1201,7 @@ internal object MeloXProviderLyricsLoader {
             val withTranslations = LyricTranslationPolicy.mergeAvailableTranslations(
                 best.document, selected, snapshot.preference,
             )
+            if (snapshot.legacyScope != legacyLyricsCacheSuffix(appContext, snapshot.resourceId, snapshot.binding)) return@launch
             remember(snapshot.cacheKey(), withTranslations)
             Log.i(
                 "MeloXLyricsAuto",
@@ -1408,6 +1419,7 @@ internal object MeloXProviderLyricsLoader {
             artists = binding.artist.split(Regex("\\s*(?:、|/|&|,|;|；)\\s*")).filter(String::isNotBlank).map { MusicArtistRef(name = it) },
             durationMs = binding.durationMs.takeIf { it > 0L },
         )
+        loadLegacyPluginLyrics(appContext, track)?.let { return it }
         return runCatching { lyrics.lyrics(track) }.getOrDefault(LyricsDocument(emptyList()))
     }
 
@@ -1529,7 +1541,29 @@ internal object MeloXProviderLyricsLoader {
             .getOrNull()
             ?.takeIf { it.lines.isNotEmpty() }
             ?.let { return it }
-        return lyricCapability.lyrics(track)
+        return loadLegacyPluginLyrics(appContext, track) ?: lyricCapability.lyrics(track)
+    }
+
+    private suspend fun loadLegacyPluginLyrics(context: Context, track: MusicTrack): LyricsDocument? {
+        val plugin = LegacyPluginLyrics.provider(context, track.id) ?: return null
+        return try {
+            val mapped = track.copy(id = MusicResourceId(plugin.sourceId, track.id.value))
+            plugin.lyrics(mapped).withoutPlaceholderLyrics().takeIf {
+                it.lines.isNotEmpty() && LegacyPluginLyrics.provider(context, track.id) === plugin
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun legacyLyricsCacheSuffix(context: Context, resource: MusicResourceId, binding: LyricBinding?): String {
+        val current = LegacyPluginLyrics.provider(context, resource)?.archiveDigest.orEmpty()
+        val bound = binding?.providerSourceId?.let { source ->
+            LegacyPluginLyrics.provider(context, MusicResourceId(source, binding.resourceValue))?.archiveDigest
+        }.orEmpty()
+        return if (current.isEmpty() && bound.isEmpty()) "" else ":legacy-lyrics:$current:$bound"
     }
 
     private fun trackMatchScore(snapshot: LyricTrackSnapshot, candidate: MusicTrack): Int {
@@ -1553,6 +1587,7 @@ internal object MeloXProviderLyricsLoader {
         val bilibiliAlignment: Boolean,
         val binding: LyricBinding?,
         val preference: MeloXLyricPreference = requestedLyricPreference(),
+        val legacyScope: String = "",
     ) {
         fun cacheKey(): String = lyricCacheKey(
             resourceId = resourceId,
@@ -1563,7 +1598,7 @@ internal object MeloXProviderLyricsLoader {
             bilibiliAlignment = bilibiliAlignment,
             binding = binding,
             preference = preference,
-        )
+        ) + legacyScope
     }
 
     private data class ResolvedLyrics(val document: LyricsDocument, val binding: LyricBinding?) {

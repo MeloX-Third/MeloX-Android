@@ -555,6 +555,20 @@ private fun PluginDetailDialog(
                     showTopSeparator = true,
                 )
             }
+            val lyricCompatibility = com.lladlam.melox.playback.LegacyPluginLyrics.forPlugin(manifest.sourceId)
+            if (lyricCompatibility != null && lyricCompatibility.isTrusted(plugin.archiveSha256) &&
+                plugin.status == PluginManager.Status.Enabled) {
+                lyricCompatibility.initialize(context)
+                val enabled by lyricCompatibility.enabled.collectAsState()
+                MeloXIosListRow(
+                    title = "用插件读取旧 QQ 音乐记录的歌词",
+                    trailing = {
+                        MeloXGlassToggle(checked = enabled, enabled = !busy,
+                            onCheckedChange = { lyricCompatibility.setEnabled(context, it) })
+                    },
+                    showTopSeparator = true,
+                )
+            }
             if (manifest.usesLan) PluginLanSettings(manifest, manager, busy)
             PluginUiEntries(PluginUiSlot.PluginDetails, owner = manifest.sourceId, compact = true)
             plugin.error?.let { error ->

@@ -13,9 +13,10 @@ internal object LegacyPluginPlayback {
         pluginId: String,
         private val resourcePattern: Regex,
         private val trustedDigests: Set<String>,
+        preferenceSuffix: String = "legacy_playback",
     ) {
         val source = requireNotNull(SourceId.parse("plugin:$pluginId"))
-        private val key = "${legacy.storageValue}_legacy_playback"
+        private val key = "${legacy.storageValue}_$preferenceSuffix"
         private val state = MutableStateFlow(false)
         val enabled = state.asStateFlow()
         private var initialized = false

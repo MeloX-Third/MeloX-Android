@@ -57,7 +57,7 @@
 - 此前已通过 15 项 SDK 测试和 21 项独立 JVM 测试。Android CI 已加入迁移相关用例。卸载重装存储、歌单编辑和酷我账号槽位的设备用例等待设备运行。
 
 - [网易云音乐试用插件](https://github.com/MeloX-Third/melox-netease/releases/tag/v0.1.4.0) 提供访客歌曲搜索、YRC 逐字歌词、匿名播放解析、公开歌单浏览与分页详情、官方歌曲榜单及访客首页。
-- [QQ 音乐试用插件](https://github.com/MeloX-Third/melox-qqmusic/releases/tag/v0.1.4.0) 提供歌曲搜索、公开歌单、专辑与歌手目录、QRC 逐字歌词和 LRC 回退。
+- [QQ 音乐试用插件](https://github.com/MeloX-Third/melox-qqmusic/releases/tag/v0.1.5.0) 提供歌曲搜索、公开歌单、榜单、专辑与歌手目录、QRC 逐字歌词和 LRC 回退。可在插件详情启用旧 QQ 音乐记录的歌词读取，原绑定保留，插件无结果时回退到内置来源。
 - [Spotify 试用插件](https://github.com/MeloX-Third/melox-spotify/releases/tag/v0.1.3.0) 提供 Web API 目录、点赞读写、自有歌单追加及 LRCLIB 歌词。
 - [汽水音乐试用插件](https://github.com/MeloX-Third/melox-qishui/releases/tag/v0.1.0.0) 提供访客搜索、推荐歌单、歌词和公开明文音频解析。
 - [Bilibili 试用插件](https://github.com/MeloX-Third/melox-bilibili/releases/tag/v0.1.1.0) 提供视频搜索、音轨解析、分 P 页面及通过账号凭据读取收藏夹。扫码登录、歌词关联、定向流量和旧数据迁移仍待完成。
