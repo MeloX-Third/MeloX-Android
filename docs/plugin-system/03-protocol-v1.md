@@ -84,7 +84,7 @@ regionRestricted、copyrightRestricted、unavailable。playable 的 `headers` �
 仍保持 HTTPS + 域名白名单。
 
 歌词的 `timeMs` 是从歌曲开头计算的毫秒值，必须非递减；最多 2000 行。`text`、翻译和
-罗马音由插件转换。当前无逐字 transport，不能把行级歌词声称为精确逐字数据。
+罗马音由插件转换。逐字歌词可附加 `syllables`，每个片段包含 `text`、`startTimeMs` 和 `endTimeMs`。时间为从歌曲开头计算的毫秒值。开始时间非递减，片段不得超出已声明的行范围。每行最多 512 个片段，单次响应最多 8000 个。普通行同步歌词可省略此字段。
 
 当前图片请求尚未经过插件网络代理，Provider 会抑制插件封面，避免未经权限校验的 Coil 请求。
 标准 `total` 已保留到 MusicPage，目录详情的轨道页也保留总数。

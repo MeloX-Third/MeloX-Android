@@ -36,6 +36,8 @@ export type PlaybackResolution =
   | { type: "loginRequired" | "subscriptionRequired" | "regionRestricted" | "copyrightRestricted" }
   | { type: "unavailable"; reason?: string };
 
+export interface LyricSyllable { text: string; startTimeMs: number; endTimeMs: number }
+
 export interface LyricLine {
   /** Absolute milliseconds from start of track. */
   timeMs: number;
@@ -43,6 +45,7 @@ export interface LyricLine {
   text: string;
   translation?: string;
   romanization?: string;
+  syllables?: LyricSyllable[];
 }
 export interface LyricsResult { lines: LyricLine[]; isUnsynchronized?: boolean }
 

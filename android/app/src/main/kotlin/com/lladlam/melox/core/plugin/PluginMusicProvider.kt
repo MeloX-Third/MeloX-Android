@@ -2,6 +2,8 @@ package com.lladlam.melox.core.plugin
 
 import com.lladlam.melox.core.lyrics.LyricLine
 import com.lladlam.melox.core.lyrics.LyricQuality
+import com.lladlam.melox.core.lyrics.LyricSyllable
+import com.lladlam.melox.core.lyrics.LyricTimingKind
 import com.lladlam.melox.core.lyrics.LyricsDocument
 import com.lladlam.melox.core.music.model.*
 import com.lladlam.melox.core.music.provider.*
@@ -269,25 +271,43 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         require(!result.has("isUnsynchronized") || result.opt("isUnsynchronized") is Boolean)
         val lines = result.getJSONArray("lines")
         require(lines.length() <= 2000) { "too many lyric lines" }
+        val unsynchronized = result.optBoolean("isUnsynchronized", false)
         var previous = -1L
+        var syllableCount = 0
         val mapped = (0 until lines.length()).map { index ->
             val line = lines.getJSONObject(index)
             val time = requireNotNull(optionalNumber(line, "timeMs", 86_400_000, minimum = 0))
             require(time in 0..86_400_000 && time >= previous) { "invalid lyric timing" }
             previous = time
-            fun lyricText(key: String): String? {
-                if (!line.has(key)) return null
-                require(line.opt(key) is String) { "lyric text must be a string" }
-                return line.getString(key).also { require(it.codePointCount(0, it.length) <= 4096) { "lyric text too long" } }
+            fun lyricText(key: String, owner: JSONObject = line): String? {
+                if (!owner.has(key)) return null
+                require(owner.opt(key) is String) { "lyric text must be a string" }
+                return owner.getString(key).also { require(it.codePointCount(0, it.length) <= 4096) { "lyric text too long" } }
             }
             val text = requireNotNull(lyricText("text"))
-            LyricLine(timeMs = time, text = text,
-                durationMs = optionalNumber(line, "durationMs", 86_400_000, minimum = 0),
+            val duration = optionalNumber(line, "durationMs", 86_400_000, minimum = 0)
+            val timing = line.optJSONArray("syllables")
+            require(!line.has("syllables") || timing != null) { "syllables must be an array" }
+            val count = timing?.length() ?: 0
+            syllableCount += count
+            require(count <= 512 && syllableCount <= 8000 && (!unsynchronized || count == 0)) { "invalid syllable count" }
+            var previousStart = time
+            val syllables = List(count) { syllableIndex ->
+                val word = requireNotNull(timing).getJSONObject(syllableIndex)
+                val start = requireNotNull(optionalNumber(word, "startTimeMs", 86_400_000, minimum = previousStart))
+                val end = requireNotNull(optionalNumber(word, "endTimeMs", 86_400_000, minimum = start + 1))
+                require(duration == null || end <= time + duration) { "syllable exceeds line duration" }
+                previousStart = start
+                LyricSyllable(requireNotNull(lyricText("text", word)), start, end)
+            }
+            LyricLine(timeMs = time, text = text, durationMs = duration, syllables = syllables,
+                timingKind = if (syllables.isEmpty()) LyricTimingKind.LineSynchronized else LyricTimingKind.Precise,
                 translation = lyricText("translation")?.takeIf { it.isNotEmpty() },
                 romanization = lyricText("romanization")?.takeIf { it.isNotEmpty() })
         }
-        return LyricsDocument(mapped, quality = LyricQuality.LineSynchronized, pseudoTimingAllowed = false,
-            isUnsynchronized = result.optBoolean("isUnsynchronized", false))
+        return LyricsDocument(mapped,
+            quality = if (syllableCount == 0) LyricQuality.LineSynchronized else LyricQuality.WordSynchronized,
+            pseudoTimingAllowed = false, isUnsynchronized = unsynchronized)
     }
 
     private fun checkTrack(track: MusicTrack) { require(track.id.sourceId == sourceId) { "track belongs to another source" } }
