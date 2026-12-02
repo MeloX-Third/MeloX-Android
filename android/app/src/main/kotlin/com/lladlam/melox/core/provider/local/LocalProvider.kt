@@ -135,9 +135,11 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
             MeloXUnifiedFavorites.set(appContext, track, true)
             return
         }
-        val current = repository.playlists().firstOrNull { it.id == playlist.id.value }
-            ?: LocalPlaylist(playlist.id.value, playlist.title)
-        repository.savePlaylist(current.copy(trackKeys = (current.trackKeys + track.id.value).distinct()))
+        repository.transaction {
+            val current = repository.playlists().firstOrNull { it.id == playlist.id.value }
+                ?: LocalPlaylist(playlist.id.value, playlist.title)
+            repository.savePlaylist(current.copy(trackKeys = (current.trackKeys + track.id.value).distinct()))
+        }
     }
 
     override suspend fun createPlaylist(name: String): MusicPlaylistSummary {
@@ -155,8 +157,10 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
 
     override suspend fun renamePlaylist(playlist: MusicPlaylistSummary, name: String) {
         if (isUnifiedFavorites(playlist)) return
-        repository.playlists().firstOrNull { it.id == playlist.id.value }?.let {
-            repository.savePlaylist(it.copy(name = name.ifBlank { it.name }))
+        repository.transaction {
+            repository.playlists().firstOrNull { it.id == playlist.id.value }?.let {
+                repository.savePlaylist(it.copy(name = name.ifBlank { it.name }))
+            }
         }
     }
 
@@ -165,8 +169,10 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
             MeloXUnifiedFavorites.set(appContext, track, false)
             return
         }
-        repository.playlists().firstOrNull { it.id == playlist.id.value }?.let {
-            repository.savePlaylist(it.copy(trackKeys = it.trackKeys.filterNot { key -> key == track.id.value }))
+        repository.transaction {
+            repository.playlists().firstOrNull { it.id == playlist.id.value }?.let {
+                repository.savePlaylist(it.copy(trackKeys = it.trackKeys.filterNot { key -> key == track.id.value }))
+            }
         }
     }
 
@@ -175,10 +181,12 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
             MeloXUnifiedFavorites.reorder(appContext, track, newIndex)
             return
         }
-        repository.playlists().firstOrNull { it.id == playlist.id.value }?.let {
-            val keys = it.trackKeys.filterNot { key -> key == track.id.value }.toMutableList()
-            keys.add(newIndex.coerceIn(0, keys.size), track.id.value)
-            repository.savePlaylist(it.copy(trackKeys = keys))
+        repository.transaction {
+            repository.playlists().firstOrNull { it.id == playlist.id.value }?.let {
+                val keys = it.trackKeys.filterNot { key -> key == track.id.value }.toMutableList()
+                keys.add(newIndex.coerceIn(0, keys.size), track.id.value)
+                repository.savePlaylist(it.copy(trackKeys = keys))
+            }
         }
     }
 

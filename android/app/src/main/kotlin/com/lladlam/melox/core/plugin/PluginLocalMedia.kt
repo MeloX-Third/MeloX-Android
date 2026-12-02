@@ -76,7 +76,7 @@ internal class PluginLocalMedia(context: Context) {
         return page(records, page.toInt(), size.toInt(), ::track)
     }
 
-    fun playlists(method: String, args: JSONArray): Any = synchronized(playlistLock) {
+    fun playlists(method: String, args: JSONArray): Any = repository.transaction {
         val playlists = repository.playlists().filter { it.id != MeloXUnifiedFavorites.PlaylistId }
         fun lookup(index: Int = 0): LocalPlaylist = playlists.firstOrNull { it.id == args.getString(index) } ?: error("NOT_FOUND")
         fun name(index: Int): String = args.getString(index).trim().also { require(it.isNotEmpty() && it.length <= 4096) }
@@ -142,7 +142,6 @@ internal class PluginLocalMedia(context: Context) {
     }
 
     companion object {
-        private val playlistLock = Any()
         val playlistMethods = setOf("playlists", "writablePlaylists", "searchPlaylists", "playlistDetail", "createPlaylist",
             "renamePlaylist", "deletePlaylist", "addTrackToPlaylist", "removePlaylistMember", "movePlaylistMember")
     }

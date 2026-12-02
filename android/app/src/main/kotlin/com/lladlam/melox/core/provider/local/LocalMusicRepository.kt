@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.provider.local
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.lladlam.melox.core.lyrics.LyricLine
 import com.lladlam.melox.core.lyrics.LyricQuality
 import com.lladlam.melox.core.lyrics.LyricSource
@@ -13,20 +14,20 @@ import com.lladlam.melox.core.lyrics.LyricAgentAlignment
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Small process-safe JSON index until the app adopts a database dependency. */
-class LocalMusicRepository(context: Context) {
-    private val preferences = context.applicationContext.getSharedPreferences(
+/** Local media index shared by the host and plugin broker until the app adopts a database dependency. */
+class LocalMusicRepository internal constructor(private val preferences: SharedPreferences) {
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences(
         "melox_local_music",
         Context.MODE_PRIVATE,
-    )
+    ))
 
-    @Synchronized
-    fun tracks(): List<LocalTrackRecord> = readArray("tracks")
-        .mapNotNull(::decodeTrack)
-        .filterNot { it.contentUri.isBlank() }
+    internal fun <T> transaction(action: () -> T): T = synchronized(lock, action)
 
-    @Synchronized
-    fun replaceTracks(value: List<LocalTrackRecord>) {
+    fun tracks(): List<LocalTrackRecord> = transaction {
+        readArray("tracks").mapNotNull(::decodeTrack).filterNot { it.contentUri.isBlank() }
+    }
+
+    fun replaceTracks(value: List<LocalTrackRecord>) = transaction {
         val oldFavorites = tracks().associate { it.fileKey to it.isFavorite }
         writeTracks(value.map { it.copy(isFavorite = oldFavorites[it.fileKey] ?: it.isFavorite) })
     }
@@ -37,19 +38,16 @@ class LocalMusicRepository(context: Context) {
         preferences.edit().putString("tracks", array.toString()).apply()
     }
 
-    @Synchronized
     fun track(fileKey: String): LocalTrackRecord? = tracks().firstOrNull { it.fileKey == fileKey }
 
-    @Synchronized
-    fun setFavorite(fileKey: String, favorite: Boolean) {
+    fun setFavorite(fileKey: String, favorite: Boolean) = transaction {
         val tracks = tracks()
         check(tracks.any { it.fileKey == fileKey }) { "Local track is no longer in the library" }
         writeTracks(tracks.map { if (it.fileKey == fileKey) it.copy(isFavorite = favorite) else it })
     }
 
-    @Synchronized
-    fun updateRecognition(fileKey: String, song: com.lladlam.melox.core.model.SearchSong): Boolean {
-        val current = tracks().firstOrNull { it.fileKey == fileKey } ?: return false
+    fun updateRecognition(fileKey: String, song: com.lladlam.melox.core.model.SearchSong): Boolean = transaction {
+        val current = tracks().firstOrNull { it.fileKey == fileKey } ?: return@transaction false
         replaceTracks(tracks().map {
             if (it.fileKey != fileKey) it else it.copy(
                 recognizedNeteaseId = song.id,
@@ -59,26 +57,23 @@ class LocalMusicRepository(context: Context) {
                 recognizedArtworkUrl = song.artworkUrl,
             )
         })
-        return current.fileKey == fileKey
+        current.fileKey == fileKey
     }
 
     // 上游 0.6.1（0cc0d0f）：扫描器抽出内嵌封面后批量写回（配合 LocalMediaScanner 使用）。
-    @Synchronized
-    fun updateArtwork(artworkByKey: Map<String, String>) {
-        if (artworkByKey.isEmpty()) return
+    fun updateArtwork(artworkByKey: Map<String, String>) = transaction {
+        if (artworkByKey.isEmpty()) return@transaction
         replaceTracks(tracks().map { track ->
             artworkByKey[track.fileKey]?.let { track.copy(artworkUri = it) } ?: track
         })
     }
 
-    @Synchronized
-    fun updateLyrics(fileKey: String, lyrics: LyricsDocument): Boolean {
-        if (tracks().none { it.fileKey == fileKey }) return false
+    fun updateLyrics(fileKey: String, lyrics: LyricsDocument): Boolean = transaction {
+        if (tracks().none { it.fileKey == fileKey }) return@transaction false
         replaceTracks(tracks().map { if (it.fileKey == fileKey) it.copy(cachedLyrics = lyrics) else it })
-        return true
+        true
     }
 
-    @Synchronized
     fun playlists(): List<LocalPlaylist> = readArray("playlists").mapNotNull { value ->
         val item = value as? JSONObject ?: return@mapNotNull null
         val id = item.optString("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
@@ -88,8 +83,7 @@ class LocalMusicRepository(context: Context) {
         LocalPlaylist(id, item.optString("name").ifBlank { "本地歌单" }, keys)
     }
 
-    @Synchronized
-    fun savePlaylist(playlist: LocalPlaylist) {
+    fun savePlaylist(playlist: LocalPlaylist) = transaction {
         val updated = playlists().filterNot { it.id == playlist.id } + playlist
         val array = JSONArray()
         updated.forEach { value ->
@@ -103,8 +97,7 @@ class LocalMusicRepository(context: Context) {
         preferences.edit().putString("playlists", array.toString()).apply()
     }
 
-    @Synchronized
-    fun removePlaylist(id: String) {
+    fun removePlaylist(id: String) = transaction {
         val array = JSONArray()
         playlists().filterNot { it.id == id }.forEach { value ->
             array.put(
@@ -117,23 +110,20 @@ class LocalMusicRepository(context: Context) {
         preferences.edit().putString("playlists", array.toString()).apply()
     }
 
-    @Synchronized
     fun scanRoots(): List<LocalScanRoot> = readArray("roots").mapNotNull { value ->
         val item = value as? JSONObject ?: return@mapNotNull null
         val uri = item.optString("uri").takeIf(String::isNotBlank) ?: return@mapNotNull null
         LocalScanRoot(uri, item.optInt("flags", 0))
     }
 
-    @Synchronized
-    fun addScanRoot(root: LocalScanRoot) {
+    fun addScanRoot(root: LocalScanRoot) = transaction {
         val roots = scanRoots().filterNot { it.uri == root.uri } + root
         val array = JSONArray()
         roots.forEach { array.put(JSONObject().put("uri", it.uri).put("flags", it.persistedFlags)) }
         preferences.edit().putString("roots", array.toString()).apply()
     }
 
-    @Synchronized
-    fun removeScanRoot(uri: String) {
+    fun removeScanRoot(uri: String) = transaction {
         val array = JSONArray()
         scanRoots().filterNot { it.uri == uri }.forEach {
             array.put(JSONObject().put("uri", it.uri).put("flags", it.persistedFlags))
@@ -194,6 +184,9 @@ class LocalMusicRepository(context: Context) {
         )
     }
 
+    private companion object {
+        val lock = Any()
+    }
 }
 
 internal object LocalLyricsCodec {
