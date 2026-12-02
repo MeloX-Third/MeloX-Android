@@ -555,16 +555,20 @@ private fun PluginDetailDialog(
                     showTopSeparator = true,
                 )
             }
-            val localSearch = com.lladlam.melox.core.provider.local.LegacyLocalPlugin.search
-            if (manifest.sourceId == localSearch.source && localSearch.isTrusted(plugin.archiveSha256) &&
-                plugin.status == PluginManager.Status.Enabled) {
-                localSearch.initialize(context)
-                val enabled by localSearch.enabled.collectAsState()
+            val localBindings = listOf(
+                com.lladlam.melox.core.provider.local.LegacyLocalPlugin.search to "用插件搜索和浏览本地歌曲",
+                com.lladlam.melox.core.provider.local.LegacyLocalPlugin.favorites to "用插件读写本地歌曲收藏",
+            )
+            for ((binding, title) in localBindings) {
+                if (manifest.sourceId != binding.source || !binding.isTrusted(plugin.archiveSha256) ||
+                    plugin.status != PluginManager.Status.Enabled) continue
+                binding.initialize(context)
+                val enabled by binding.enabled.collectAsState()
                 MeloXIosListRow(
-                    title = "用插件搜索和浏览本地歌曲",
+                    title = title,
                     trailing = {
                         MeloXGlassToggle(checked = enabled, enabled = !busy,
-                            onCheckedChange = { localSearch.setEnabled(context, it) })
+                            onCheckedChange = { binding.setEnabled(context, it) })
                     },
                     showTopSeparator = true,
                 )

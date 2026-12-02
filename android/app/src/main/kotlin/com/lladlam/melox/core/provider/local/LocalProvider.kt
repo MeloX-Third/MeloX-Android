@@ -94,11 +94,31 @@ class LocalProvider(context: Context) : MusicProvider, SearchCapability, Playbac
     }
 
     override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
-        repository.setFavorite(track.id.value, favorite)
+        val plugin = favoritePlugin(track)
+        if (plugin == null) {
+            repository.setFavorite(track.id.value, favorite)
+        } else {
+            // A failed response can arrive after the shared index has accepted the write.
+            plugin.setFavorite(track.copy(id = MusicResourceId(plugin.sourceId, track.id.value)), favorite)
+        }
     }
 
-    override suspend fun isFavorite(track: MusicTrack): Boolean =
-        repository.track(track.id.value)?.isFavorite == true
+    override suspend fun isFavorite(track: MusicTrack): Boolean {
+        val plugin = favoritePlugin(track)
+        if (plugin != null) {
+            LegacyLocalPlugin.readOrFallback {
+                val value = plugin.isFavorite(track.copy(id = MusicResourceId(plugin.sourceId, track.id.value)))
+                check(favoritePlugin(track) === plugin)
+                value
+            }?.let { return it }
+        }
+        return repository.track(track.id.value)?.isFavorite == true
+    }
+
+    private fun favoritePlugin(track: MusicTrack) = LegacyLocalPlugin.favorites.let { binding ->
+        if (track.id.sourceId.builtIn != source || !binding.accepts(track.id.value)) null
+        else LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Favorites)
+    }
 
     override suspend fun lyrics(track: MusicTrack): LyricsDocument {
         val local = repository.track(track.id.value) ?: return LyricsDocument(emptyList())
