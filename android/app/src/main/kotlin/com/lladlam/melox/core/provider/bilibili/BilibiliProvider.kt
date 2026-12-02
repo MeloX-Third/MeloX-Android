@@ -114,6 +114,15 @@ class BilibiliProvider(
 
     override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
         require(playlist.id.source == source)
+        if (context != null) {
+            val session = sessionProvider()
+            val revision = sessionRevisionProvider()
+            if (session.isLoggedIn) {
+                LegacyBilibiliSearch.folderDetail(context, session.userId, playlist, page, pageSize) {
+                    sessionRevisionProvider() == revision && sessionProvider() == session
+                }?.let { return it }
+            }
+        }
         if (playlist.id.value.startsWith("season:")) return seasonDetail(playlist, page, pageSize)
         val params = mapOf(
             "media_id" to playlist.id.value, "pn" to page.toString(), "ps" to pageSize.coerceIn(1, 20).toString(),

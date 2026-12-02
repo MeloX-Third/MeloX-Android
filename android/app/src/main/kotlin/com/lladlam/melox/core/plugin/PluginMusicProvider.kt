@@ -168,12 +168,20 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     override suspend fun rankings(page: Int, pageSize: Int) = codec.page(
         catalogPage(PluginCapability.Rankings, "rankings", null, page, pageSize), page, pageSize, codec::ranking)
 
-    private suspend fun detail(capability: PluginCapability, method: String, id: MusicResourceId, page: Int, size: Int): JSONObject {
+    private suspend fun detail(
+        capability: PluginCapability, method: String, id: MusicResourceId, page: Int, size: Int,
+        stillCurrent: (() -> Boolean)? = null,
+    ): JSONObject {
         require(id.sourceId == sourceId && page > 0 && size in 1..100) { "invalid collection request" }
-        return JSONObject(call(capability, method, id.value, page, size))
+        return JSONObject(call(capability, method, id.value, page, size, stillCurrent = stillCurrent))
     }
-    override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
-        val value = detail(PluginCapability.Playlists, "playlistDetail", playlist.id, page, pageSize)
+    override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail =
+        playlistDetail(playlist, page, pageSize, null)
+
+    internal suspend fun playlistDetail(
+        playlist: MusicPlaylistSummary, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?,
+    ): MusicPlaylistDetail {
+        val value = detail(PluginCapability.Playlists, "playlistDetail", playlist.id, page, pageSize, stillCurrent)
         val summary = codec.playlist(value.getJSONObject("summary")); require(summary.id == playlist.id)
         val tracks = codec.tracks(value.getJSONObject("tracks"), page, pageSize)
         val memberIds = value.optJSONArray("memberIds")?.let { members ->

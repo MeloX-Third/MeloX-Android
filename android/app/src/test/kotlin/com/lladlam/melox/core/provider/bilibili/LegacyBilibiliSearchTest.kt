@@ -37,4 +37,23 @@ class LegacyBilibiliSearchTest {
         assertEquals(page.copy(items = result.items), result)
     }
 
+
+    @Test fun folderDetailKeepsVideoOffsetsAndEveryReturnedPart() = runBlocking {
+        val source = LegacyBilibiliSearch.library.source
+        val folder = MusicPlaylistSummary(MusicResourceId(MusicSource.Bilibili, "season:9:8"), "Folder")
+        val calls = mutableListOf<Int>()
+        val detail = requireNotNull(LegacyBilibiliSearch.loadFolderDetail(folder, 2, 20) { page ->
+            calls += page
+            val tracks = (1..21).map { part ->
+                MusicTrack(MusicResourceId(source, "BV1234567890:${page * 100 + part}"), "Part", emptyList())
+            }
+            MusicPlaylistDetail(folder.copy(id = MusicResourceId(source, folder.id.value)), tracks, hasMore = page < 6)
+        })
+        assertEquals(listOf(5, 6), calls)
+        assertEquals(folder.id, detail.summary.id)
+        assertEquals(42, detail.tracks.size)
+        assertEquals(MusicResourceId(MusicSource.Bilibili, "BV1234567890:621"), detail.tracks.last().id)
+        assertEquals(false, detail.hasMore)
+    }
+
 }

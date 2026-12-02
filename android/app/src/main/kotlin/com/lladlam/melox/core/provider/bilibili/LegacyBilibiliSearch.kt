@@ -3,6 +3,7 @@ package com.lladlam.melox.core.provider.bilibili
 import android.content.Context
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicPage
+import com.lladlam.melox.core.music.model.MusicPlaylistDetail
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
@@ -20,10 +21,11 @@ import kotlinx.coroutines.withContext
 
 internal object LegacyBilibiliSearch {
     private const val FOLDER_RELEASE = "2a0e1728c83d06254949294ec42acaee1b7b5b9ef694ed5b053b10401cd74ad2"
+    private const val DETAIL_RELEASE = "07ff3ea4b7d5b5d1e3a83a9f1c626a1388c7a29ce07a01a57497635e0047f45a"
     private val trustedDigests = setOf(
         "7eee5ca254a2cac8901b61640a9cb000a0d1a09b8fee71efb16db53bf0c66c05",
         "281274c59561fae18794844e90b5b7e22fb8c4decefa7490a6abdc1fd353b1b1",
-        FOLDER_RELEASE,
+        FOLDER_RELEASE, DETAIL_RELEASE,
     )
     private val resourcePattern = Regex("BV[A-Za-z0-9]{10}:[1-9][0-9]{0,15}")
     val binding = LegacyPluginPlayback.Binding(
@@ -36,7 +38,7 @@ internal object LegacyBilibiliSearch {
 
     val library = LegacyPluginPlayback.Binding(
         MusicSource.Bilibili, "org.melox.bilibili", Regex("(?:season:[1-9][0-9]{0,15}:)?[1-9][0-9]{0,15}"),
-        setOf(FOLDER_RELEASE), preferenceSuffix = "legacy_library",
+        setOf(FOLDER_RELEASE, DETAIL_RELEASE), preferenceSuffix = "legacy_library",
     )
 
     suspend fun folders(
@@ -45,12 +47,74 @@ internal object LegacyBilibiliSearch {
         page: Int,
         pageSize: Int,
         legacyIsCurrent: () -> Boolean,
-    ): MusicPage<MusicPlaylistSummary>? = withContext(Dispatchers.IO) {
+    ): MusicPage<MusicPlaylistSummary>? {
+        if (page <= 0 || pageSize !in 1..100) return null
+        return libraryCall(context, userId, MusicCapability.Library, legacyIsCurrent) { plugin, stillCurrent ->
+            legacyFolders(plugin.userPlaylists(page, pageSize, stillCurrent))
+        }
+    }
+
+    suspend fun folderDetail(
+        context: Context,
+        userId: String,
+        playlist: MusicPlaylistSummary,
+        page: Int,
+        pageSize: Int,
+        legacyIsCurrent: () -> Boolean,
+    ): MusicPlaylistDetail? {
+        if (playlist.id.sourceId.builtIn != library.legacy || !library.accepts(playlist.id.value)) return null
+        val target = playlist.copy(id = MusicResourceId(library.source, playlist.id.value))
+        return libraryCall(context, userId, MusicCapability.Playlists, legacyIsCurrent) { plugin, stillCurrent ->
+            if (plugin.archiveDigest != DETAIL_RELEASE) return@libraryCall null
+            loadFolderDetail(playlist, page, pageSize) { index ->
+                plugin.playlistDetail(target, index, 100, stillCurrent)
+            }
+        }
+    }
+
+    internal suspend fun loadFolderDetail(
+        playlist: MusicPlaylistSummary,
+        page: Int,
+        pageSize: Int,
+        fetch: suspend (Int) -> MusicPlaylistDetail,
+    ): MusicPlaylistDetail? {
+        val size = pageSize.coerceIn(1, 20)
+        if (page <= 0 || size % 5 != 0) return null
+        val chunks = size / 5
+        if (page.toLong() * chunks > Int.MAX_VALUE) return null
+        val last = page * chunks
+        val tracks = mutableListOf<MusicTrack>()
+        var summary = playlist.copy(isEditable = false)
+        var hasMore = false
+        for (index in (last - chunks + 1)..last) {
+            val detail = fetch(index)
+            require(detail.summary.id == MusicResourceId(library.source, playlist.id.value))
+            summary = summary.copy(
+                title = detail.summary.title,
+                artworkUrl = summary.artworkUrl ?: detail.summary.artworkUrl,
+                creatorName = detail.summary.creatorName ?: summary.creatorName,
+                description = detail.summary.description ?: summary.description,
+                trackCount = detail.summary.trackCount ?: summary.trackCount,
+            )
+            tracks += detail.tracks.map(::legacyTrack)
+            hasMore = detail.hasMore == true
+            if (!hasMore) break
+        }
+        return MusicPlaylistDetail(summary, tracks, summary.trackCount?.toLong(), hasMore)
+    }
+
+    private suspend fun <T> libraryCall(
+        context: Context,
+        userId: String,
+        capability: MusicCapability,
+        legacyIsCurrent: () -> Boolean,
+        fetch: suspend (PluginMusicProvider, () -> Boolean) -> T,
+    ): T? = withContext(Dispatchers.IO) {
         library.initialize(context)
-        if (!library.enabled.value || !legacyIsCurrent() || page <= 0 || pageSize !in 1..100) return@withContext null
+        if (!library.enabled.value || !legacyIsCurrent()) return@withContext null
         val registry = MeloXMusicProviders.create(context)
         val plugin = registry[library.source] as? PluginMusicProvider ?: return@withContext null
-        if (!library.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Library)) return@withContext null
+        if (!library.approved(plugin.archiveDigest) || !plugin.supports(capability) || !plugin.supports(MusicCapability.Library)) return@withContext null
         val vault = PluginAccountVault(context, plugin.sourceId)
         try {
             val stamp = vault.sessionStamp()
@@ -58,7 +122,7 @@ internal object LegacyBilibiliSearch {
             fun stillCurrent() = legacyIsCurrent() && vault.sessionStamp() == stamp &&
                 registry[library.source] === plugin && library.approved(plugin.archiveDigest)
             if (plugin.accountSummary()?.id != userId || !stillCurrent()) return@withContext null
-            legacyFolders(plugin.userPlaylists(page, pageSize, ::stillCurrent)).takeIf { stillCurrent() }
+            fetch(plugin, ::stillCurrent).takeIf { stillCurrent() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
