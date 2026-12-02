@@ -87,9 +87,11 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         catalogPage(PluginCapability.PlaylistWrite, "writablePlaylists", null, page, pageSize), page, pageSize,
     ) { value -> codec.playlist(value).copy(isEditable = true) }
 
-    override suspend fun createPlaylist(name: String): MusicPlaylistSummary {
+    override suspend fun createPlaylist(name: String): MusicPlaylistSummary = createPlaylist(name, null)
+
+    internal suspend fun createPlaylist(name: String, stillCurrent: (() -> Boolean)?): MusicPlaylistSummary {
         require(name.isNotBlank() && name.codePointCount(0, name.length) <= 4096) { "invalid playlist name" }
-        val result = JSONObject(call(PluginCapability.PlaylistCreate, "createPlaylist", name))
+        val result = JSONObject(call(PluginCapability.PlaylistCreate, "createPlaylist", name, stillCurrent = stillCurrent))
         return codec.playlist(result).copy(isEditable = true)
     }
 
@@ -115,11 +117,13 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         call(PluginCapability.PlaylistDelete, "deletePlaylist", playlist.id.value)
     }
 
-    override suspend fun renamePlaylist(playlist: MusicPlaylistSummary, name: String) {
+    override suspend fun renamePlaylist(playlist: MusicPlaylistSummary, name: String) = renamePlaylist(playlist, name, null)
+
+    internal suspend fun renamePlaylist(playlist: MusicPlaylistSummary, name: String, stillCurrent: (() -> Boolean)?) {
         require(playlist.id.sourceId == sourceId && playlist.isEditable == true) { "playlist is not editable for this source" }
         require(playlist.id.value.toByteArray(Charsets.UTF_8).size <= 4096) { "playlist id too large" }
         require(name.isNotBlank() && name.codePointCount(0, name.length) <= 4096) { "invalid playlist name" }
-        call(PluginCapability.PlaylistRename, "renamePlaylist", playlist.id.value, name)
+        call(PluginCapability.PlaylistRename, "renamePlaylist", playlist.id.value, name, stillCurrent = stillCurrent)
     }
 
     override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) =

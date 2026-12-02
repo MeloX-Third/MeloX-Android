@@ -154,18 +154,20 @@ class JellyfinProvider(
             val tracks = mutableListOf<MusicTrack>()
             val members = mutableListOf<String>()
             var total: Long? = null
+            var summary = playlist
             var hasMore = false
             for (index in pages) {
                 val detail = plugin.playlistDetail(target, index, size)
                 require(total == null || detail.total == total)
                 total = detail.total
+                summary = playlist.copy(isEditable = detail.summary.isEditable ?: playlist.isEditable)
                 tracks += detail.tracks.map(LegacyJellyfinSearch::legacyTrack)
                 members += detail.memberIds.orEmpty()
                 hasMore = detail.hasMore == true
                 if (!hasMore) break
                 require(detail.tracks.size == size)
             }
-            MusicPlaylistDetail(playlist, tracks, total, hasMore,
+            MusicPlaylistDetail(summary, tracks, total, hasMore,
                 members.takeIf { it.size == tracks.size && it.toSet().size == it.size })
         } ?: withContext(Dispatchers.IO) {
             val session = requireSession()
@@ -250,13 +252,33 @@ class JellyfinProvider(
 
     override suspend fun createPlaylist(name: String): MusicPlaylistSummary = withContext(Dispatchers.IO) {
         val session = requireSession()
+        var created: MusicPlaylistSummary? = null
+        if (LegacyJellyfinSearch.write(
+                context, LegacyJellyfinSearch.playlistWrites, session, sessionProvider, MusicCapability.PlaylistCreate,
+            ) { plugin, stillCurrent ->
+                val result = plugin.createPlaylist(name, stillCurrent)
+                created = result.copy(id = LegacyJellyfinSearch.legacyId(result.id))
+            }
+        ) return@withContext checkNotNull(created)
+        check(sessionProvider() == session) { "Jellyfin 会话已切换" }
         val json = api.post(session, "/Playlists?Name=${java.net.URLEncoder.encode(name, "UTF-8")}")
         toPlaylist(json)
     }
 
     override suspend fun renamePlaylist(playlist: MusicPlaylistSummary, name: String) {
         withContext(Dispatchers.IO) {
-            api.post(requireSession(), "/Playlists/${playlist.id.value}", JSONObject().put("Name", name))
+            require(playlist.id.source == source && playlist.isEditable != false)
+            val session = requireSession()
+            val route = LegacyJellyfinSearch.playlistWrites
+            if (playlist.isEditable == true && route.accepts(playlist.id.value)) {
+                val target = playlist.copy(id = LegacyJellyfinSearch.pluginId(playlist.id))
+                if (LegacyJellyfinSearch.write(
+                        context, route, session, sessionProvider, MusicCapability.PlaylistRename,
+                    ) { plugin, stillCurrent -> plugin.renamePlaylist(target, name, stillCurrent) }
+                ) return@withContext
+            }
+            check(sessionProvider() == session) { "Jellyfin 会话已切换" }
+            api.post(session, "/Playlists/${playlist.id.value}", JSONObject().put("Name", name))
         }
     }
 
