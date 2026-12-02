@@ -1,7 +1,9 @@
 package com.lladlam.melox.core.provider.kugou
 
 import com.lladlam.melox.core.music.model.MusicAlbumRef
+import com.lladlam.melox.core.music.model.MusicPage
 import com.lladlam.melox.core.music.model.MusicResourceId
+import kotlinx.coroutines.runBlocking
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import org.junit.Assert.assertEquals
@@ -35,6 +37,19 @@ class LegacyKugouSearchTest {
         assertTrue(LegacyKugouSearch.standard.isTrusted(LegacyKugouSearch.STANDARD_GROUPED_DIGEST))
         assertTrue(LegacyKugouSearch.lite.isTrusted(LegacyKugouSearch.LITE_GROUPED_DIGEST))
         assertFalse(LegacyKugouSearch.lite.isTrusted(LegacyKugouSearch.STANDARD_GROUPED_DIGEST))
+    }
+
+    @Test fun liteSearchPreservesTheSecondLegacyPageOffset() = runBlocking {
+        val calls = mutableListOf<Pair<Int, Int>>()
+        val result = requireNotNull(LegacyKugouSearch.loadLitePage(2, 50) { page, size ->
+            calls += page to size
+            val track = MusicTrack(MusicResourceId(LegacyKugouSearch.lite.source, "$page"), "Song", emptyList())
+            MusicPage(listOf(track), page, size, 78, hasMore = page < 8)
+        })
+        assertEquals(listOf(6 to 10, 7 to 10, 8 to 10), calls)
+        assertEquals(listOf("6", "7", "8"), result.items.map { it.id.value })
+        assertEquals(50, result.pageSize)
+        assertFalse(result.hasMore)
     }
 
 }

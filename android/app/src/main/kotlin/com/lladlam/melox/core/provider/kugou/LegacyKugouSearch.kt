@@ -30,7 +30,6 @@ internal object LegacyKugouSearch {
     ): MusicPage<MusicTrack>? {
         if (context == null || query.isBlank()) return null
         val size = pageSize.coerceIn(1, 50)
-        if (binding === lite && size > 20) return null
         binding.initialize(context)
         if (!binding.enabled.value) return null
         return withContext(Dispatchers.IO) {
@@ -41,8 +40,11 @@ internal object LegacyKugouSearch {
             if (!binding.approved(plugin.archiveDigest) || !plugin.supports(MusicCapability.Search)) return@withContext null
             fun current() = registry[binding.source] === plugin && binding.approved(plugin.archiveDigest) && session() == saved
             try {
-                val result = plugin.searchSongs(query.trim(), page.coerceAtLeast(1), size, ::current)
-                if (result.items.isEmpty() || !current()) return@withContext null
+                val safePage = page.coerceAtLeast(1)
+                val result = if (binding === lite) {
+                    loadLitePage(safePage, size) { index, limit -> plugin.searchSongs(query.trim(), index, limit, ::current) }
+                } else plugin.searchSongs(query.trim(), safePage, size, ::current)
+                if (result == null || result.items.isEmpty() || !current()) return@withContext null
                 result.copy(items = result.items.map { legacyTrack(binding, it) })
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -50,6 +52,29 @@ internal object LegacyKugouSearch {
                 null
             }
         }
+    }
+
+    internal suspend fun loadLitePage(
+        page: Int, size: Int, fetch: suspend (Int, Int) -> MusicPage<MusicTrack>,
+    ): MusicPage<MusicTrack>? {
+        require(page > 0 && size in 1..50)
+        // The plugin addresses pages by index, so each chunk must divide the legacy window exactly.
+        val chunkSize = (minOf(size, 20) downTo 1).first { size % it == 0 }
+        val chunks = size / chunkSize
+        val last = page.toLong() * chunks
+        if (chunks > 5 || last > Int.MAX_VALUE) return null
+        val tracks = LinkedHashMap<MusicResourceId, MusicTrack>()
+        var total: Long? = null
+        var hasMore = false
+        for (index in (last.toInt() - chunks + 1)..last.toInt()) {
+            val result = fetch(index, chunkSize)
+            if (total != null && result.total != null && total != result.total) return null
+            total = result.total ?: total
+            result.items.forEach { tracks.putIfAbsent(it.id, it) }
+            hasMore = result.hasMore
+            if (!hasMore) break
+        }
+        return MusicPage(tracks.values.toList(), page, size, total, hasMore)
     }
 
     internal fun legacyTrack(binding: Binding, track: MusicTrack): MusicTrack {
