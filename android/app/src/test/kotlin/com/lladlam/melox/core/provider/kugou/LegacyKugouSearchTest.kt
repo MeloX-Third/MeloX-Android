@@ -5,6 +5,8 @@ import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -26,4 +28,13 @@ class LegacyKugouSearchTest {
             }
         }
     }
+
+    @Test fun legacySearchRequiresReleasesThatPreserveGroupedVersions() {
+        assertFalse(LegacyKugouSearch.standard.isTrusted(LegacyKugouSearch.STANDARD_DIGEST))
+        assertFalse(LegacyKugouSearch.lite.isTrusted(LegacyKugouSearch.LITE_DIGEST))
+        assertTrue(LegacyKugouSearch.standard.isTrusted(LegacyKugouSearch.STANDARD_GROUPED_DIGEST))
+        assertTrue(LegacyKugouSearch.lite.isTrusted(LegacyKugouSearch.LITE_GROUPED_DIGEST))
+        assertFalse(LegacyKugouSearch.lite.isTrusted(LegacyKugouSearch.STANDARD_GROUPED_DIGEST))
+    }
+
 }

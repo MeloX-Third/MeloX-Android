@@ -18,9 +18,11 @@ import kotlinx.coroutines.withContext
 internal object LegacyKugouSearch {
     const val STANDARD_DIGEST = "6c2886e6b1c61e1800f013a5eb4a3ec61c87b18a2357afd9ac94a9dc50da3695"
     const val LITE_DIGEST = "dff702a2d52804df3318dd3d656b46d82931955da456cd1e107bdff7fa38208b"
+    const val STANDARD_GROUPED_DIGEST = "648332b76e0cdc063ed47f7d26116e3d6dded153ce60608fabeb55edc8de5a11"
+    const val LITE_GROUPED_DIGEST = "b1fa4e8868a256df0d5b6606fc8a46913b7d333201c2cc7e7bf61f558a7b7605"
     private val hashFormat = Regex("[0-9A-F]{32}")
-    val standard = Binding(MusicSource.Kugou, "org.melox.kugou", hashFormat, setOf(STANDARD_DIGEST), "legacy_guest_search")
-    val lite = Binding(MusicSource.KugouLite, "org.melox.kugou-lite", hashFormat, setOf(LITE_DIGEST), "legacy_guest_search")
+    val standard = Binding(MusicSource.Kugou, "org.melox.kugou", hashFormat, setOf(STANDARD_GROUPED_DIGEST), "legacy_guest_search")
+    val lite = Binding(MusicSource.KugouLite, "org.melox.kugou-lite", hashFormat, setOf(LITE_GROUPED_DIGEST), "legacy_guest_search")
 
     suspend fun search(
         context: Context?, binding: Binding, session: () -> KugouSession,
