@@ -123,6 +123,7 @@ object MeloXMusicProviders {
                 },
                 httpClient = httpClient,
                 saveRefreshedSession = { old, next -> QQMusicSessionStore.replaceIfCurrent(context, old, next) },
+                context = context,
             ))
             if (forPlayback) add(KugouProvider({ PlaybackAccountStore.kugouSession(context) }, httpClient))
             add(liteProvider(context, httpClient))

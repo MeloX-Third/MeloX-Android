@@ -556,6 +556,7 @@ private fun PluginDetailDialog(
                 )
             }
             val catalogBindings = listOf(
+                com.lladlam.melox.core.provider.qqmusic.LegacyQQMusicCatalog.binding to "用插件搜索 QQ 音乐歌单、专辑和歌手",
                 com.lladlam.melox.core.provider.kuwo.KuwoProvider.legacySearch to "用插件搜索酷我歌曲",
                 com.lladlam.melox.core.provider.netease.LegacyNeteaseSearch.binding to "用插件搜索网易云歌曲",
                 com.lladlam.melox.core.provider.local.LegacyLocalPlugin.search to "用插件搜索和浏览本地歌曲",

@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.provider.qqmusic
 
+import android.content.Context
 import com.lladlam.melox.core.lyrics.withoutPlaceholderLyrics
 
 import com.lladlam.melox.core.lyrics.LyricsDocument
@@ -37,6 +38,7 @@ class QQMusicProvider(
     sessionProvider: () -> QQMusicSession = { QQMusicSession("", "", "") },
     httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
     saveRefreshedSession: ((QQMusicSession, QQMusicSession) -> Boolean)? = null,
+    private val context: Context? = null,
 ) : MusicProvider,
     SearchCapability,
     CatalogSearchCapability,
@@ -104,13 +106,24 @@ class QQMusicProvider(
         catalog.searchTracks(query, page, pageSize)
 
     override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
-        catalog.searchPlaylists(query, page, pageSize)
+        LegacyQQMusicCatalog.search(context, MusicCapability.Playlists, page, pageSize,
+            fetch = { provider, index, size -> provider.searchPlaylists(query, index, size) },
+            remap = { row, legacyId -> row.copy(id = legacyId(row.id), isEditable = null) },
+        ) ?: catalog.searchPlaylists(query, page, pageSize)
 
     override suspend fun searchAlbums(query: String, page: Int, pageSize: Int): MusicPage<MusicAlbumSummary> =
-        catalog.searchAlbums(query, page, pageSize)
+        LegacyQQMusicCatalog.search(context, MusicCapability.Albums, page, pageSize,
+            fetch = { provider, index, size -> provider.searchAlbums(query, index, size) },
+            remap = { row, legacyId ->
+                row.copy(id = legacyId(row.id), artists = row.artists.map { it.copy(id = it.id?.let(legacyId)) })
+            },
+        ) ?: catalog.searchAlbums(query, page, pageSize)
 
     override suspend fun searchArtists(query: String, page: Int, pageSize: Int): MusicPage<MusicArtistSummary> =
-        catalog.searchArtists(query, page, pageSize)
+        LegacyQQMusicCatalog.search(context, MusicCapability.Artists, page, pageSize,
+            fetch = { provider, index, size -> provider.searchArtists(query, index, size) },
+            remap = { row, legacyId -> row.copy(id = legacyId(row.id)) },
+        ) ?: catalog.searchArtists(query, page, pageSize)
 
     override suspend fun lyrics(track: MusicTrack): LyricsDocument {
         val rich = runCatching { richLyrics.lyrics(track) }
