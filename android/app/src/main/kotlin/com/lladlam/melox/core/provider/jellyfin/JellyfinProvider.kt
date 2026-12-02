@@ -30,6 +30,7 @@ import com.lladlam.melox.core.music.provider.UserLibraryCapability
 import com.lladlam.melox.core.music.provider.FavoriteCapability
 import com.lladlam.melox.core.music.provider.PlaylistWriteCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
+import com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -41,7 +42,7 @@ class JellyfinProvider(
     private val context: Context? = null,
 ) : MusicProvider, SearchCapability, PlaybackCapability, CatalogSearchCapability,
     AlbumCapability, ArtistCapability, PlaylistCapability, UserLibraryCapability, FavoriteCapability,
-    PlaylistWriteCapability, PlaylistSyncCapability {
+    PlaylistWriteCapability, PlaylistSyncCapability, PlaylistRemoveMemberCapability {
     private val api = JellyfinApiClient(httpClient)
 
     override val source = MusicSource.Jellyfin
@@ -290,11 +291,24 @@ class JellyfinProvider(
     }
 
     override suspend fun removeTrackFromPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) {
+        error("请刷新 Jellyfin 歌单以获取成员 ID")
+    }
+
+    override suspend fun removePlaylistMember(playlist: MusicPlaylistSummary, memberId: String) {
         withContext(Dispatchers.IO) {
-            require(track.id.source == source && playlist.id.source == source) {
-                "只能从 Jellyfin 歌单移除 Jellyfin 曲目"
+            val route = LegacyJellyfinSearch.playlistWrites
+            require(playlist.id.source == source && playlist.isEditable != false &&
+                route.accepts(playlist.id.value) && route.accepts(memberId)) { "无效的 Jellyfin 歌单或成员 ID" }
+            val session = requireSession()
+            if (playlist.isEditable == true) {
+                val target = playlist.copy(id = LegacyJellyfinSearch.pluginId(playlist.id))
+                if (LegacyJellyfinSearch.write(
+                        context, route, session, sessionProvider, MusicCapability.PlaylistRemoveMember,
+                    ) { plugin, stillCurrent -> plugin.removePlaylistMember(target, memberId, stillCurrent) }
+                ) return@withContext
             }
-            api.delete(requireSession(), "/Playlists/${playlist.id.value}/Items?EntryIds=${track.id.value}")
+            check(sessionProvider() == session) { "Jellyfin 会话已切换" }
+            api.delete(session, "/Playlists/${playlist.id.value}/Items?EntryIds=$memberId&UserId=${session.userId}")
         }
     }
 

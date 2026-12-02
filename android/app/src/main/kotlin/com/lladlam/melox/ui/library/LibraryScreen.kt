@@ -143,6 +143,7 @@ import com.lladlam.melox.core.music.model.MusicArtistRef
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicArtistSummary
 import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.provider.MeloXLegacyUiBridge
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
@@ -153,6 +154,7 @@ import com.lladlam.melox.core.music.provider.LibraryCollectionCapability
 import com.lladlam.melox.core.music.provider.MusicProvider
 import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
+import com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability
 import com.lladlam.melox.playback.MeloXPlaybackService
 import com.lladlam.melox.core.music.provider.UserLibraryCapability
 import com.lladlam.melox.core.music.provider.LocalAggregationCapability
@@ -2688,6 +2690,13 @@ private fun MeloXPlaylistDetailScreen(
     }
 
     val displayed = detail?.summary ?: initialPlaylist
+    suspend fun removeProviderPlaylistSong(sync: PlaylistSyncCapability, playlist: MusicPlaylistSummary, song: SearchSong) {
+        if (sync is PlaylistRemoveMemberCapability) {
+            sync.removePlaylistMember(playlist, requireNotNull(song.playlistMemberId))
+        } else {
+            sync.removeTrackFromPlaylist(requireNotNull(song.providerTrack), playlist)
+        }
+    }
     // 只有网易云本源歌单才可能走服务端「云端随机」；专辑/第三方源保留本地随机。
     val cloudPlaylistId = if (isAlbum || providerPlaylist != null) {
         null
@@ -3172,15 +3181,16 @@ private fun MeloXPlaylistDetailScreen(
                             // 不支持的 provider 才回落到网易云操作 / 收藏。
                             endAction = run {
                                 val sync = providerSync
-                                val playlist = providerPlaylist
-                                val track = song.providerTrack
-                                if (sync != null && playlist != null && track != null) {
+                                val playlist = displayed.providerPlaylist
+                                val canRemove = song.providerTrack != null &&
+                                    (sync !is PlaylistRemoveMemberCapability || song.playlistMemberId != null)
+                                if (sync != null && playlist != null && canRemove) {
                                     MeloXSwipeAction(context.getString(R.string.library_remove_song), MeloXSymbol.Trash, Color(0xFFFF3B30)) {
                                         if (!providerSyncBusy) {
                                             providerSyncBusy = true
                                             scope.launch {
                                                 runCatching {
-                                                    withContext(Dispatchers.IO) { sync.removeTrackFromPlaylist(track, playlist) }
+                                                    withContext(Dispatchers.IO) { removeProviderPlaylistSong(sync, playlist, song) }
                                                 }.onSuccess { refreshPlaylist() }
                                                     .onFailure { errorMessage = it.message ?: context.getString(R.string.library_remove_failed) }
                                                 providerSyncBusy = false
@@ -3249,7 +3259,7 @@ private fun MeloXPlaylistDetailScreen(
         }
 
         val sync = providerSync
-        val backingPlaylist = providerPlaylist
+        val backingPlaylist = displayed.providerPlaylist
         if (sync != null && backingPlaylist != null && (showProviderRename || providerSyncTrack != null)) {
             val track = providerSyncTrack
             val index = track?.let { selected -> filteredSongs.indexOfFirst { it.id == selected.id } } ?: -1
@@ -3290,16 +3300,15 @@ private fun MeloXPlaylistDetailScreen(
                         }
                     }
                 },
-                canRemove = track?.providerTrack != null,
+                canRemove = track?.providerTrack != null &&
+                    (sync !is PlaylistRemoveMemberCapability || track.playlistMemberId != null),
                 canMoveUp = canReorder && index > 0,
                 canMoveDown = canReorder && index >= 0 && index < filteredSongs.lastIndex,
                 busy = providerSyncBusy,
                 error = providerSyncError,
                 onRename = { name -> mutatePlaylist { sync.renamePlaylist(backingPlaylist, name) } },
                 onRemove = {
-                    track?.providerTrack?.let { current ->
-                        mutatePlaylist { sync.removeTrackFromPlaylist(current, backingPlaylist) }
-                    }
+                    if (track != null) mutatePlaylist { removeProviderPlaylistSong(sync, backingPlaylist, track) }
                 },
                 onMoveUp = {
                     track?.providerTrack?.let { current ->

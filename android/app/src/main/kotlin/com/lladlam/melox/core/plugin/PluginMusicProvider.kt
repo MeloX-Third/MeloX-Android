@@ -104,11 +104,14 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         call(PluginCapability.PlaylistReorder, "movePlaylistMember", playlist.id.value, memberId, anchorId, before)
     }
 
-    override suspend fun removePlaylistMember(playlist: MusicPlaylistSummary, memberId: String) {
+    override suspend fun removePlaylistMember(playlist: MusicPlaylistSummary, memberId: String) =
+        removePlaylistMember(playlist, memberId, null)
+
+    internal suspend fun removePlaylistMember(playlist: MusicPlaylistSummary, memberId: String, stillCurrent: (() -> Boolean)?) {
         require(playlist.id.sourceId == sourceId && playlist.isEditable == true) { "playlist is not editable for this source" }
         require(playlist.id.value.toByteArray(Charsets.UTF_8).size <= 4096) { "playlist id too large" }
         require(memberId.isNotBlank() && memberId.toByteArray(Charsets.UTF_8).size <= 4096) { "invalid member id" }
-        call(PluginCapability.PlaylistRemoveMember, "removePlaylistMember", playlist.id.value, memberId)
+        call(PluginCapability.PlaylistRemoveMember, "removePlaylistMember", playlist.id.value, memberId, stillCurrent = stillCurrent)
     }
 
     override suspend fun deletePlaylist(playlist: MusicPlaylistSummary) {
