@@ -27,7 +27,7 @@ import com.lladlam.melox.core.music.provider.AlbumCapability
 import com.lladlam.melox.core.music.provider.ArtistCapability
 import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.UserLibraryCapability
-import com.lladlam.melox.core.music.provider.FavoriteCapability
+import com.lladlam.melox.core.music.provider.FavoriteStateCapability
 import com.lladlam.melox.core.music.provider.PlaylistWriteCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
 import com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability
@@ -42,7 +42,7 @@ class JellyfinProvider(
     httpClient: OkHttpClient,
     private val context: Context? = null,
 ) : MusicProvider, SearchCapability, PlaybackCapability, CatalogSearchCapability,
-    AlbumCapability, ArtistCapability, PlaylistCapability, UserLibraryCapability, FavoriteCapability,
+    AlbumCapability, ArtistCapability, PlaylistCapability, UserLibraryCapability, FavoriteStateCapability,
     PlaylistWriteCapability, PlaylistSyncCapability, PlaylistRemoveMemberCapability, PlaylistReorderCapability {
     private val api = JellyfinApiClient(httpClient)
 
@@ -210,6 +210,21 @@ class JellyfinProvider(
             val result = queryTracks(mapOf("ArtistIds" to artist.id.value), page, pageSize)
             MusicArtistDetail(artist, result.items, result.total ?: result.items.size.toLong())
         }
+
+    override suspend fun isFavorite(track: MusicTrack): Boolean = withContext(Dispatchers.IO) {
+        val route = LegacyJellyfinSearch.favorites
+        require(track.id.source == source && route.accepts(track.id.value)) { "无效的 Jellyfin 曲目 ID" }
+        val session = requireSession()
+        val pluginTrack = track.copy(id = LegacyJellyfinSearch.pluginId(track.id))
+        LegacyJellyfinSearch.readScoped(context, route, { session }, MusicCapability.Favorites,
+            sessionCurrent = { sessionProvider() == it },
+        ) { plugin, stillCurrent -> plugin.isFavorite(pluginTrack, stillCurrent) }?.let { return@withContext it }
+        check(sessionProvider() == session) { "Jellyfin 会话已切换" }
+        val result = api.get(session, "/Users/${session.userId}/Items/${track.id.value}")
+        check(sessionProvider() == session) { "Jellyfin 会话已切换" }
+        result.optJSONObject("UserData")?.opt("IsFavorite") as? Boolean
+            ?: error("Jellyfin 未返回收藏状态")
+    }
 
     override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
         withContext(Dispatchers.IO) {

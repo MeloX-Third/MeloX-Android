@@ -206,9 +206,11 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         catalogPage(PluginCapability.UserLibrary, "savedAlbums", null, page, pageSize), page, pageSize, codec::album)
     override suspend fun followedArtists(page: Int, pageSize: Int) = codec.page(
         catalogPage(PluginCapability.UserLibrary, "followedArtists", null, page, pageSize), page, pageSize, codec::artist)
-    override suspend fun isFavorite(track: MusicTrack): Boolean {
+    override suspend fun isFavorite(track: MusicTrack): Boolean = isFavorite(track, null)
+
+    internal suspend fun isFavorite(track: MusicTrack, stillCurrent: (() -> Boolean)?): Boolean {
         checkTrack(track)
-        return when (call(PluginCapability.Favorites, "isFavorite", trackJson(track))) {
+        return when (call(PluginCapability.Favorites, "isFavorite", trackJson(track), stillCurrent = stillCurrent)) {
             "true" -> true; "false" -> false; else -> error("favorite state must be a boolean")
         }
     }

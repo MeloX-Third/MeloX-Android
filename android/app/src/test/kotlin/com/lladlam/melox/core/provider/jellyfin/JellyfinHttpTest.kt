@@ -3,6 +3,7 @@ package com.lladlam.melox.core.provider.jellyfin
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.model.MusicTrack
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import java.net.InetAddress
@@ -70,6 +71,26 @@ class JellyfinHttpTest {
             "POST /Playlists/playlist/Items/second/Move/0 ",
             "DELETE /Playlists/playlist/Items EntryIds=second&UserId=user",
         ), calls.filterNot { it.startsWith("GET ") })
+    }
+
+    @Test
+    fun favoriteStateUsesTheSignedInUserAndRejectsMissingState() = runBlocking {
+        var body = """{"UserData":{"IsFavorite":true}}"""
+        val session = JellyfinSession("https://jellyfin.test", "fixture", "user")
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("/Users/user/Items/audio", request.url.encodedPath)
+            assertEquals("fixture", request.header("X-Emby-Token"))
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val provider = JellyfinProvider({ session }, client)
+        val track = MusicTrack(MusicResourceId(MusicSource.Jellyfin, "audio"), "Track", emptyList())
+        assertTrue(provider.isFavorite(track))
+        body = """{"UserData":{"IsFavorite":false}}"""
+        assertFalse(provider.isFavorite(track))
+        body = "{}"
+        assertTrue(runCatching { provider.isFavorite(track) }.exceptionOrNull() is IllegalStateException)
     }
 
 }
