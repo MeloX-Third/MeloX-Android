@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.provider.jellyfin
 
 import android.content.Context
+import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
@@ -29,6 +30,27 @@ internal object LegacyJellyfinSearch {
     fun legacyId(id: MusicResourceId): MusicResourceId {
         require(id.sourceId == binding.source && binding.accepts(id.value))
         return MusicResourceId(binding.legacy, id.value)
+    }
+
+    fun pluginId(id: MusicResourceId): MusicResourceId {
+        require(id.sourceId.builtIn == binding.legacy && binding.accepts(id.value))
+        return MusicResourceId(binding.source, id.value)
+    }
+
+    fun legacyTrack(track: MusicTrack): MusicTrack = track.copy(
+        id = legacyId(track.id),
+        artists = track.artists.map { it.copy(id = it.id?.let(::legacyId)) },
+        album = track.album?.let { it.copy(id = it.id?.let(::legacyId)) },
+    )
+
+    /** Keep the legacy offset when the requested page needs two V1 calls. */
+    internal fun detailWindow(page: Int, size: Int): Pair<List<Int>, Int> {
+        require(page > 0 && size in 1..200)
+        val chunks = if (size <= 100) 1 else if (size % 2 == 0) 2 else 3
+        val chunk = size / chunks
+        require(chunk * chunks == size && page.toLong() * chunks <= Int.MAX_VALUE)
+        val last = page * chunks
+        return ((last - chunks + 1)..last).toList() to chunk
     }
 
     suspend fun <T> read(

@@ -59,13 +59,7 @@ class JellyfinProvider(
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> =
         LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Search) { plugin ->
             val result = plugin.searchSongs(query, page.coerceAtLeast(1), pageSize.coerceIn(1, 100))
-            result.copy(items = result.items.map { track ->
-                track.copy(
-                    id = LegacyJellyfinSearch.legacyId(track.id),
-                    artists = track.artists.map { artist -> artist.copy(id = artist.id?.let(LegacyJellyfinSearch::legacyId)) },
-                    album = track.album?.let { album -> album.copy(id = album.id?.let(LegacyJellyfinSearch::legacyId)) },
-                )
-            })
+            result.copy(items = result.items.map(LegacyJellyfinSearch::legacyTrack))
         } ?: withContext(Dispatchers.IO) {
             val session = requireSession()
             val size = pageSize.coerceIn(1, 100)
@@ -149,7 +143,26 @@ class JellyfinProvider(
         withContext(Dispatchers.IO) { itemPage("Playlist", "", page, pageSize) { toPlaylist(it) } }
 
     override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail =
-        withContext(Dispatchers.IO) {
+        LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Playlists) { plugin ->
+            val target = playlist.copy(id = LegacyJellyfinSearch.pluginId(playlist.id))
+            val (pages, size) = LegacyJellyfinSearch.detailWindow(page.coerceAtLeast(1), pageSize)
+            val tracks = mutableListOf<MusicTrack>()
+            val members = mutableListOf<String>()
+            var total: Long? = null
+            var hasMore = false
+            for (index in pages) {
+                val detail = plugin.playlistDetail(target, index, size)
+                require(total == null || detail.total == total)
+                total = detail.total
+                tracks += detail.tracks.map(LegacyJellyfinSearch::legacyTrack)
+                members += detail.memberIds.orEmpty()
+                hasMore = detail.hasMore == true
+                if (!hasMore) break
+                require(detail.tracks.size == size)
+            }
+            MusicPlaylistDetail(playlist, tracks, total, hasMore,
+                members.takeIf { it.size == tracks.size && it.toSet().size == it.size })
+        } ?: withContext(Dispatchers.IO) {
             val session = requireSession()
             val json = api.get(session, "/Playlists/${playlist.id.value}/Items", mapOf(
                 "UserId" to session.userId,
@@ -163,13 +176,21 @@ class JellyfinProvider(
         }
 
     override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail =
-        withContext(Dispatchers.IO) {
+        LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Albums) { plugin ->
+            val target = album.copy(id = LegacyJellyfinSearch.pluginId(album.id))
+            val detail = plugin.albumDetail(target, page.coerceAtLeast(1), pageSize.coerceIn(1, 100))
+            detail.copy(summary = album, tracks = detail.tracks.map(LegacyJellyfinSearch::legacyTrack))
+        } ?: withContext(Dispatchers.IO) {
             val result = queryTracks(mapOf("ParentId" to album.id.value), page, pageSize)
             MusicAlbumDetail(album, result.items, result.total ?: result.items.size.toLong())
         }
 
     override suspend fun artistDetail(artist: MusicArtistSummary, page: Int, pageSize: Int): MusicArtistDetail =
-        withContext(Dispatchers.IO) {
+        LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Artists) { plugin ->
+            val target = artist.copy(id = LegacyJellyfinSearch.pluginId(artist.id))
+            val detail = plugin.artistDetail(target, page.coerceAtLeast(1), pageSize.coerceIn(1, 100))
+            detail.copy(summary = artist, tracks = detail.tracks.map(LegacyJellyfinSearch::legacyTrack))
+        } ?: withContext(Dispatchers.IO) {
             val result = queryTracks(mapOf("ArtistIds" to artist.id.value), page, pageSize)
             MusicArtistDetail(artist, result.items, result.total ?: result.items.size.toLong())
         }
