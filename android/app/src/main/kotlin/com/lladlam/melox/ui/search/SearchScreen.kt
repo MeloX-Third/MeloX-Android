@@ -117,6 +117,7 @@ import com.lladlam.melox.core.network.MeloXSearchKind
 import com.lladlam.melox.core.network.NeteaseFavoriteSync
 import com.lladlam.melox.core.network.MeloXSearchMediaItem
 import com.lladlam.melox.core.network.NeteaseSearchClient
+import com.lladlam.melox.core.provider.netease.LegacyNeteaseSearch
 import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
 import com.lladlam.melox.core.network.NeteaseUniversalSearchClient
 import com.lladlam.melox.playback.PlaybackCommands
@@ -326,6 +327,9 @@ fun SearchScreen(
     var query by rememberSaveable(source.name) { mutableStateOf("") }
     var selectedPlugin by rememberSaveable(source.name, pluginSourceId) { mutableStateOf(pluginSourceId) }
     val pluginGeneration by providerRegistry.changes.collectAsState()
+    val neteaseSearchBinding = LegacyNeteaseSearch.binding
+    remember(appContext) { neteaseSearchBinding.initialize(appContext) }
+    val neteasePluginSearchEnabled by neteaseSearchBinding.enabled.collectAsState()
     // Capture the generation-dependent list outside LazyRow's skippable content lambda.
     // Otherwise a cold-start restore can leave its source chips at the initial empty list.
     val enabledPluginProviders = remember(providerRegistry, pluginGeneration) {
@@ -415,8 +419,8 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(query, kind, source, unifiedEnabled, unifiedSources, searchTrigger, selectedPlugin, providerSearchPage, pluginGeneration) {
-        val requestKey = listOf(query, kind, source, unifiedEnabled, unifiedSources, searchTrigger, selectedPlugin, providerSearchPage, pluginGeneration)
+    LaunchedEffect(query, kind, source, unifiedEnabled, unifiedSources, searchTrigger, selectedPlugin, providerSearchPage, pluginGeneration, neteasePluginSearchEnabled) {
+        val requestKey = listOf(query, kind, source, unifiedEnabled, unifiedSources, searchTrigger, selectedPlugin, providerSearchPage, pluginGeneration, neteasePluginSearchEnabled)
         if (loadedSearch == requestKey) return@LaunchedEffect
         providerSearchHasMore = false
         if (selectedPlugin != null) return@LaunchedEffect
@@ -476,7 +480,7 @@ fun SearchScreen(
                         unifiedFailures = result.failures
                         providerSearchHasMore = result.pages.values.any { it.hasMore }
                     }.onFailure { failure ->
-                        if (failure is kotlinx.coroutines.CancellationException) throw failure
+                        if (failure is CancellationException) throw failure
                         providerSongs = emptyList()
                         unifiedFailures = emptyList()
                         error = failure.message ?: "搜索失败"
@@ -484,9 +488,15 @@ fun SearchScreen(
                 } else if (source == MusicSource.Netease) {
                     providerSongs = emptyList()
                     unifiedFailures = emptyList()
-                    runCatching { songClient.ensureArtwork(songClient.searchSongs(keyword)) }
+                    runCatching {
+                        val result = LegacyNeteaseSearch.search(appContext, keyword, 1, 20)
+                        songClient.ensureArtwork(result?.items ?: songClient.searchSongs(keyword))
+                    }
                         .onSuccess { songs = it }
-                        .onFailure { error = it.message ?: "搜索失败" }
+                        .onFailure {
+                            if (it is CancellationException) throw it
+                            error = it.message ?: "搜索失败"
+                        }
                 } else {
                     songs = emptyList()
                     unifiedFailures = emptyList()

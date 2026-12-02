@@ -115,6 +115,7 @@ object MeloXMusicProviders {
                     if (forPlayback) PlaybackAccountStore.neteaseCookie(context) else NeteaseSessionStore.readCookie(context)
                 },
                 httpClient = httpClient,
+                context = context,
             ))
             add(QQMusicProvider(
                 sessionProvider = {

@@ -28,6 +28,12 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal fun normalizeNeteaseSongQuery(keywords: String): String {
+    val stripped = MeloXHotRules.stripTitleSuffixes(keywords.trim())
+    return MeloXHotScripts.run("search.keywords", JSONObject().put("keywords", stripped))
+        ?.optString("keywords")?.trim()?.takeIf(String::isNotEmpty) ?: stripped
+}
+
 class NeteaseSearchClient(
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
     private val cookieProvider: () -> String = { "" },
@@ -85,15 +91,7 @@ class NeteaseSearchClient(
         val safePage = page.coerceAtLeast(1)
         // The public search endpoint caps each page at 20 even if a larger limit is sent.
         val size = limit.coerceIn(1, 20)
-        // Signed rules strip known literal suffixes first, then the signed
-        // `search.keywords` hook may rewrite whatever is left. Both are optional
-        // and fall back to the caller's keyword.
-        val stripped = MeloXHotRules.stripTitleSuffixes(keywords.trim())
-        val query = MeloXHotScripts.run(
-            "search.keywords",
-            JSONObject().put("keywords", stripped),
-        )?.optString("keywords")?.trim()?.takeIf(String::isNotEmpty)
-            ?: stripped
+        val query = normalizeNeteaseSongQuery(keywords)
         if (query.isEmpty()) return@withContext MusicPage(emptyList(), safePage, size, 0)
 
         val payload = JSONObject()

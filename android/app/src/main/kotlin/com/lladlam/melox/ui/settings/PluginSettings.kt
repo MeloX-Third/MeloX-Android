@@ -555,13 +555,14 @@ private fun PluginDetailDialog(
                     showTopSeparator = true,
                 )
             }
-            val localBindings = listOf(
+            val catalogBindings = listOf(
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseSearch.binding to "用插件搜索网易云歌曲",
                 com.lladlam.melox.core.provider.local.LegacyLocalPlugin.search to "用插件搜索和浏览本地歌曲",
                 com.lladlam.melox.core.provider.local.LegacyLocalPlugin.favorites to "用插件读写本地歌曲收藏",
                 com.lladlam.melox.core.provider.local.LegacyLocalPlugin.playlists to "用插件浏览和编辑本地歌单",
                 com.lladlam.melox.core.provider.local.LegacyLocalPlugin.lyrics to "用插件读取本地缓存歌词",
             )
-            for ((binding, title) in localBindings) {
+            for ((binding, title) in catalogBindings) {
                 if (manifest.sourceId != binding.source || !binding.isTrusted(plugin.archiveSha256) ||
                     plugin.status != PluginManager.Status.Enabled) continue
                 binding.initialize(context)

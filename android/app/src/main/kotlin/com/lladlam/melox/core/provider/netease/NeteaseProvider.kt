@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.provider.netease
 
+import android.content.Context
 import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.audio.NeteaseQualityClient
 import com.lladlam.melox.core.account.NeteaseSessionStore
@@ -34,6 +35,7 @@ import okhttp3.OkHttpClient
 class NeteaseProvider(
     private val cookieProvider: () -> String = { "" },
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
+    private val context: Context? = null,
 ) : MusicProvider, SearchCapability, LyricsCapability, PlaybackCapability, LocalAggregationCapability {
     override val source: MusicSource = MusicSource.Netease
     override val displayName: String = source.displayName
@@ -73,7 +75,8 @@ class NeteaseProvider(
         pageSize: Int,
     ): MusicPage<MusicTrack> {
         if (page < 1) return MusicPage(emptyList(), 1, pageSize.coerceAtLeast(1), 0)
-        val result = searchClient.searchSongPage(query, page, pageSize)
+        val result = context?.let { LegacyNeteaseSearch.search(it, query, page, pageSize) }
+            ?: searchClient.searchSongPage(query, page, pageSize)
         val songs = searchClient.ensureArtwork(result.items, authenticated = false).map { song ->
             MusicTrack(
                 id = MusicResourceId(MusicSource.Netease, song.id.toString()),
