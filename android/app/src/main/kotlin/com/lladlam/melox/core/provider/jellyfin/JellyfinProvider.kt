@@ -139,8 +139,13 @@ class JellyfinProvider(
         com.lladlam.melox.core.music.model.MusicAccountSummary(source, it.userId, it.userName, subtitle = it.serverUrl)
     }
 
-    override suspend fun userPlaylists(page: Int, pageSize: Int) =
-        withContext(Dispatchers.IO) { itemPage("Playlist", "", page, pageSize) { toPlaylist(it) } }
+    override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
+        LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Library) { plugin ->
+            val result = plugin.userPlaylists(page.coerceAtLeast(1), pageSize.coerceIn(1, 100))
+            result.copy(items = result.items.map { row ->
+                row.copy(id = LegacyJellyfinSearch.legacyId(row.id))
+            })
+        } ?: withContext(Dispatchers.IO) { itemPage("Playlist", "", page, pageSize) { toPlaylist(it) } }
 
     override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail =
         LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.Playlists) { plugin ->
@@ -205,7 +210,13 @@ class JellyfinProvider(
     }
 
     override suspend fun writablePlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
-        userPlaylists(page, pageSize)
+        LegacyJellyfinSearch.read(context, sessionProvider, MusicCapability.PlaylistWrite) { plugin ->
+            val result = plugin.userPlaylists(page.coerceAtLeast(1), pageSize.coerceIn(1, 100))
+            // The wire adapter marks writable-list results editable. Filter the server's original flag instead.
+            result.copy(items = result.items.filter { it.isEditable == true }.map { row ->
+                row.copy(id = LegacyJellyfinSearch.legacyId(row.id))
+            })
+        } ?: withContext(Dispatchers.IO) { itemPage("Playlist", "", page, pageSize) { toPlaylist(it) } }
 
     override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) {
         withContext(Dispatchers.IO) {
