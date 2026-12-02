@@ -2040,31 +2040,42 @@ private fun MeloXUpstreamLyricLine(
 
         val translationSize = max(UpstreamLyrics.FONT_SIZE_SP * fontScale * MeloXSettingsRuntime.lyricTranslationFontScale, 13f)
         if (showTranslation) {
-            Text(
-                text = line.translation.orEmpty(),
-                modifier = Modifier.fillMaxWidth()
-                    .blur(quantizedBlur.dp)
-                    .padding(top = UpstreamLyrics.ANNOTATION_SPACING_DP.dp),
-                color = Color.White.copy(alpha = MeloXSettingsRuntime.lyricTranslationOpacity),
-                textAlign = lineTextAlign,
-                fontSize = translationSize.sp,
-                lineHeight = translationSize.sp * 1.2f,
-                fontWeight = MeloXSettingsRuntime.lyricFontWeight.composeWeight,
-                style = TextStyle(
-                    shadow = if (quantizedBlur > .05f) {
-                        Shadow(
-                            color = Color.White.copy(alpha = .48f),
-                            offset = Offset.Zero,
-                            blurRadius = quantizedBlur,
-                        )
-                    } else null,
-                ),
-            )
+            MeloXLyricTranslationText(line.translation.orEmpty(), lineTextAlign, translationSize, quantizedBlur)
         } else if (reserveTranslation) {
             val translationHeight = with(LocalDensity.current) { (translationSize * 1.2f).sp.toDp() }
             Spacer(Modifier.height(translationHeight + UpstreamLyrics.ANNOTATION_SPACING_DP.dp))
         }
     }
+}
+
+@Composable
+private fun MeloXLyricTranslationText(
+    text: String,
+    textAlign: TextAlign,
+    size: Float,
+    blurDp: Float,
+    spacing: Dp = UpstreamLyrics.ANNOTATION_SPACING_DP.dp,
+) {
+    Text(
+        text = text,
+        modifier = Modifier.fillMaxWidth()
+            .blur(blurDp.dp)
+            .padding(top = spacing),
+        color = Color.White.copy(alpha = MeloXSettingsRuntime.lyricTranslationOpacity),
+        textAlign = textAlign,
+        fontSize = size.sp,
+        lineHeight = size.sp * 1.2f,
+        fontWeight = MeloXSettingsRuntime.lyricFontWeight.composeWeight,
+        style = TextStyle(
+            shadow = if (blurDp > .05f) {
+                Shadow(
+                    color = Color.White.copy(alpha = .48f),
+                    offset = Offset.Zero,
+                    blurRadius = blurDp,
+                )
+            } else null,
+        ),
+    )
 }
 
 @Composable
@@ -2085,28 +2096,36 @@ private fun MeloXTimedAccompaniment(
         enter = fadeIn(tween(600)) + slideInVertically(tween(600)) { it / 2 } + expandVertically(tween(600)),
         exit = fadeOut(tween(600)) + slideOutVertically(tween(600)) { it / 2 } + shrinkVertically(tween(600)),
     ) {
-        val vocalSyllables = vocal.syllables.withoutOuterBrackets()
-        val vocalLine = LyricLine(
-            vocal.timeMs,
-            vocal.durationMs,
-            vocal.text.withoutOuterBrackets(),
-            vocalSyllables,
-            agent = vocal.agent,
-        )
-        // Lead vocals stay on the line clock. Accompaniment keeps its own
-        // syllable times, so only the words already reached light up.
-        MeloXGlyphLyricText(
-            line = vocalLine,
-            playbackTimeProvider = playbackTimeProvider,
-            supportsTimedLyrics = vocal.syllables.isNotEmpty(),
-            fontScale = fontScale * .68f,
-            reduceMotion = reduceMotion,
-            timingEffectsStrength = 1f,
-            followOwnTiming = true,
-            renderingQuality = renderingQuality,
-            softBlurDp = softBlurDp,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).graphicsLayer { alpha = .72f },
-        )
+        Column {
+            val vocalSyllables = vocal.syllables.withoutOuterBrackets()
+            val vocalLine = LyricLine(
+                vocal.timeMs,
+                vocal.durationMs,
+                vocal.text.withoutOuterBrackets(),
+                vocalSyllables,
+                agent = vocal.agent,
+            )
+            // Lead vocals stay on the line clock. Accompaniment keeps its own
+            // syllable times, so only the words already reached light up.
+            MeloXGlyphLyricText(
+                line = vocalLine,
+                playbackTimeProvider = playbackTimeProvider,
+                supportsTimedLyrics = vocal.syllables.isNotEmpty(),
+                fontScale = fontScale * .68f,
+                reduceMotion = reduceMotion,
+                timingEffectsStrength = 1f,
+                followOwnTiming = true,
+                renderingQuality = renderingQuality,
+                softBlurDp = softBlurDp,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).graphicsLayer { alpha = .72f },
+            )
+            val translation = vocal.translation
+            if (MeloXSettingsRuntime.showLyricTranslation && !translation.isNullOrBlank()) {
+                val textAlign = if (vocal.agent?.alignment == com.lladlam.melox.core.lyrics.LyricAgentAlignment.Flipped) TextAlign.End else TextAlign.Start
+                val size = max(UpstreamLyrics.FONT_SIZE_SP * fontScale * .68f * MeloXSettingsRuntime.lyricTranslationFontScale, 13f)
+                MeloXLyricTranslationText(translation, textAlign, size, softBlurDp, spacing = 0.dp)
+            }
+        }
     }
 }
 

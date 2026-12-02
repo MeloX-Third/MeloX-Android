@@ -8,8 +8,8 @@ import android.util.Log
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.autosync.AutoSyncCoordinator
 import com.lladlam.melox.core.download.MeloXDownloadStore
+import com.lladlam.melox.core.lyrics.LyricLine
 import com.lladlam.melox.core.lyrics.LyricSource
-import com.lladlam.melox.core.lyrics.LyricTranslationDecision
 import com.lladlam.melox.core.lyrics.LyricTranslationPolicy
 import com.lladlam.melox.core.lyrics.LyricsDocument
 import com.lladlam.melox.core.lyrics.MeloXLyricPreference
@@ -795,7 +795,10 @@ internal object MeloXProviderLyricsLoader {
                 return@launch
             }
 
-            val processed = LyricTimelineProcessor.process(upgraded.document)
+            val withTranslations = LyricTranslationPolicy.mergeAvailableTranslations(
+                upgraded.document, current, snapshot.preference,
+            )
+            val processed = LyricTimelineProcessor.process(withTranslations)
             remember(cacheKey, processed)
             Log.d(
                 "MeloXLyricsAuto",
@@ -1156,20 +1159,6 @@ internal object MeloXProviderLyricsLoader {
     }
 
     /**
-     * Cross-source translation merge: when the selected document is in another
-     * language and carries no translation, borrow the translation track from an
-     * already-finished candidate whose timeline matches.
-     *
-     * Word-level timing always wins: candidates that carry per-syllable timing
-     * are preferred as the merge source, and the merge itself only copies
-     * `translation` strings — it never replaces the selected document's lines,
-     * timings or syllables. A line-timed alternative can therefore never
-     * downgrade a word-timed main lyric.
-     *
-     * Only completed jobs are consulted, so this never adds a request or delays
-     * the first paint for a translation that may not exist.
-     */
-    /**
      * Delivers a word-by-word timeline that arrives after the first (line-timed)
      * lyric was already shown. This is what makes QQ QRC usable: its request does
      * a cross-provider search plus several profile attempts and routinely exceeds
@@ -1199,29 +1188,29 @@ internal object MeloXProviderLyricsLoader {
                 },
             ) ?: return@launch
             if (!hasWordTiming(best.document) || best.document == selected) return@launch
-            remember(snapshot.cacheKey(), best.document)
+            val withTranslations = LyricTranslationPolicy.mergeAvailableTranslations(
+                best.document, selected, snapshot.preference,
+            )
+            remember(snapshot.cacheKey(), withTranslations)
             Log.i(
                 "MeloXLyricsAuto",
                 "lateWordTimingUpgrade source=${best.document.source} " +
                     "wordLines=${best.document.lines.count { it.syllables.isNotEmpty() }}",
             )
-            withContext(Dispatchers.Main.immediate) { onUpgrade(scripted(best.document)) }
+            withContext(Dispatchers.Main.immediate) { onUpgrade(scripted(withTranslations)) }
         }
     }
 
+    /** Fills eligible gaps from completed candidates while keeping the selected timing. */
     private suspend fun combineAvailableTranslations(
         selected: LyricsDocument,
         jobs: Map<LyricAutoSource, Deferred<ResolvedLyrics>>,
         skipped: LyricAutoSource?,
         preference: MeloXLyricPreference,
     ): LyricsDocument {
-        if (selected.lines.isEmpty()) return selected
-        if (selected.lines.any { !it.translation.isNullOrBlank() }) return selected
-        val decision = LyricTranslationPolicy.decide(
-            LyricTranslationPolicy.detectLanguage(selected),
-            preference,
-        )
-        if (decision != LyricTranslationDecision.NeedTranslation) return selected
+        val filtered = LyricTranslationPolicy.filterTranslations(selected, preference)
+        fun needsTranslation(line: LyricLine) = LyricTranslationPolicy.needsTranslation(line.text, preference)
+        if (filtered.lines.none { it.translation.isNullOrBlank() && needsTranslation(it) }) return filtered
 
         // Word-timed candidates first, then source priority.
         val ordered = jobs.entries
@@ -1235,16 +1224,13 @@ internal object MeloXProviderLyricsLoader {
             .filterNot { it.first == skipped }
             .sortedWith(compareByDescending<Triple<LyricAutoSource, LyricsDocument, Boolean>> { it.third })
 
-        var merged: LyricsDocument? = null
-        ordered.forEach { (_, document, _) ->
-            val translations = document.lines.mapNotNull { it.translation?.takeIf(String::isNotBlank) }
-            if (translations.isEmpty()) return@forEach
-            if (!LyricTranslationPolicy.translationMatches(translations, preference)) return@forEach
-            merged = LyricTranslationPolicy.combineTranslations(selected, document) ?: merged
+        var merged = filtered
+        for ((_, document, _) in ordered) {
+            merged = LyricTranslationPolicy.mergeAvailableTranslations(merged, document, preference)
         }
-        if (merged != null) {
-            Log.i("MeloXLyricsAuto", "combined translation lines=${merged!!.lines.count { !it.translation.isNullOrBlank() }}")
-            return merged!!
+        if (merged != filtered) {
+            Log.i("MeloXLyricsAuto", "combined translation lines=${merged.lines.count { !it.translation.isNullOrBlank() }}")
+            return merged
         }
         if (ordered.isNotEmpty()) {
             Log.i(
@@ -1252,7 +1238,7 @@ internal object MeloXProviderLyricsLoader {
                 "translation merge skipped selectedLines=${selected.lines.size} alternatives=${ordered.size}",
             )
         }
-        return selected
+        return filtered
     }
 
     /**
@@ -1590,39 +1576,8 @@ internal data class AutoLyricCandidate(val priority: Int, val document: LyricsDo
 internal fun requestedLyricPreference(): MeloXLyricPreference =
     MeloXLyricPreference.fromSetting(MeloXSettingsRuntime.lyricLanguage)
 
-internal fun applyLyricTranslationPreference(document: LyricsDocument, preference: MeloXLyricPreference): LyricsDocument {
-    if (document.lines.isEmpty()) return MeloXLyricScriptConverter.convert(document, preference.script)
-
-    val mainLanguage = LyricTranslationPolicy.detectLanguage(document)
-    val decision = LyricTranslationPolicy.decide(mainLanguage, preference)
-    val selected = when (decision) {
-        // Same language as the listener: a translation would only repeat the
-        // lyric, so neither fetch nor display one.
-        LyricTranslationDecision.KeepMainOnly,
-        LyricTranslationDecision.ConvertScriptOnly,
-        -> LyricTranslationPolicy.withoutTranslations(document)
-        // Different language: keep only translations that really are in the
-        // requested language. Unknown/unverifiable text is kept (best effort).
-        LyricTranslationDecision.NeedTranslation -> {
-            val translations = buildList {
-                document.lines.forEach { line ->
-                    line.translation?.takeIf(String::isNotBlank)?.let(::add)
-                    line.accompaniment.forEach { vocal ->
-                        vocal.translation?.takeIf(String::isNotBlank)?.let(::add)
-                    }
-                }
-            }
-            if (translations.isEmpty() ||
-                LyricTranslationPolicy.translationMatches(translations, preference)
-            ) {
-                document
-            } else {
-                LyricTranslationPolicy.withoutTranslations(document)
-            }
-        }
-    }
-    return MeloXLyricScriptConverter.convert(selected, preference.script)
-}
+internal fun applyLyricTranslationPreference(document: LyricsDocument, preference: MeloXLyricPreference): LyricsDocument =
+    MeloXLyricScriptConverter.convert(LyricTranslationPolicy.filterTranslations(document, preference), preference.script)
 
 internal enum class LyricAutoSource { AmlL, QQMusic, Netease, Kugou, Current }
 
