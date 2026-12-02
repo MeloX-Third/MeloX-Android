@@ -47,6 +47,7 @@ internal object LegacyPluginPlayback {
         Binding(MusicSource.Kuwo, "org.melox.kuwo", Regex("[1-9][0-9]{0,19}"), setOf(
             "b2dc08b120c0462bd6f3f93e3a66a2ce21d52b64fba0e73e7f3d1d167b9cdd1a",
             "e30fcdf8749575769c65ac121b7fc9b863c9045e0d489682c5898ac986e43a1b",
+            "b8f7c78b0201e88a9e2b85931286afe789e907bedb504862907d348067e44141",
         )),
         Binding(MusicSource.Kugou, "org.melox.kugou", Regex("[0-9A-Fa-f]{32}"), setOf(
             "86bda078868b070c536369c39d98e7431a46b0a26eee16979ea7964b3b4371da",

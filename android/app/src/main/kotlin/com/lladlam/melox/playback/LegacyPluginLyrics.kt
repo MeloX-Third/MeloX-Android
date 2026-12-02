@@ -36,7 +36,10 @@ internal object LegacyPluginLyrics {
         ),
         LegacyPluginPlayback.Binding(
             MusicSource.Kuwo, "org.melox.kuwo", Regex("[1-9][0-9]{0,19}"),
-            setOf("e30fcdf8749575769c65ac121b7fc9b863c9045e0d489682c5898ac986e43a1b"),
+            setOf(
+                "e30fcdf8749575769c65ac121b7fc9b863c9045e0d489682c5898ac986e43a1b",
+                "b8f7c78b0201e88a9e2b85931286afe789e907bedb504862907d348067e44141",
+            ),
             preferenceSuffix = "legacy_lyrics",
         ),
     )

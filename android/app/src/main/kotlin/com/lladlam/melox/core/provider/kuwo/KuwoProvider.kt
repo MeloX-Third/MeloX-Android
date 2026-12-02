@@ -18,6 +18,13 @@ import com.lladlam.melox.core.music.provider.PlaybackCapability
 import com.lladlam.melox.core.music.provider.PlaylistCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
 import com.lladlam.melox.core.music.provider.UserLibraryCapability
+import com.lladlam.melox.core.music.model.MusicResourceId
+import com.lladlam.melox.core.music.model.ProviderTrackMetadata
+import com.lladlam.melox.core.music.model.TrackAvailability
+import com.lladlam.melox.core.music.provider.MeloXMusicProviders
+import com.lladlam.melox.core.plugin.PluginMusicProvider
+import com.lladlam.melox.playback.LegacyPluginPlayback
+import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 
 class KuwoProvider(
@@ -40,6 +47,7 @@ class KuwoProvider(
         MusicCapability.Playlists,
     )
 
+    private val appContext = context.applicationContext
     private val api = KuwoApiClient(httpClient, MediaStreamDurationProbe(context, httpClient).let { probe -> { url, headers -> probe.durationMs(url, headers) } })
     private val playlists = KuwoPlaylistClient(sessionProvider, httpClient)
     private val lyricsClient = KuwoLyricsClient(httpClient)
@@ -48,7 +56,40 @@ class KuwoProvider(
         query: String,
         page: Int,
         pageSize: Int,
-    ): MusicPage<MusicTrack> = api.searchSongs(query, page, pageSize)
+    ): MusicPage<MusicTrack> {
+        legacySearch.initialize(appContext)
+        if (legacySearch.enabled.value) {
+            val registry = MeloXMusicProviders.create(appContext)
+            val plugin = registry[legacySearch.source] as? PluginMusicProvider
+            if (plugin != null && legacySearch.approved(plugin.archiveDigest) && plugin.supports(MusicCapability.Search)) {
+                try {
+                    val result = plugin.searchSongs(query.trim(), page.coerceAtLeast(1), pageSize.coerceIn(1, 50))
+                    val tracks = result.items.map { track ->
+                        fun legacyId(id: MusicResourceId): MusicResourceId {
+                            require(id.sourceId == legacySearch.source && legacySearch.accepts(id.value))
+                            return MusicResourceId(source, id.value)
+                        }
+                        val id = legacyId(track.id)
+                        track.copy(
+                            id = id,
+                            artists = track.artists.map { it.copy(id = it.id?.let(::legacyId)) },
+                            album = track.album?.let { it.copy(id = it.id?.let(::legacyId), artworkUrl = track.artworkUrl) },
+                            availability = TrackAvailability.Playable,
+                            providerMetadata = ProviderTrackMetadata.Kuwo(requireNotNull(id.value.toLongOrNull())),
+                        )
+                    }
+                    if (registry[legacySearch.source] === plugin && legacySearch.approved(plugin.archiveDigest)) {
+                        return result.copy(items = tracks)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Reads can fall back to the built-in provider.
+                }
+            }
+        }
+        return api.searchSongs(query, page, pageSize)
+    }
 
     override suspend fun resolvePlayback(
         track: MusicTrack,
@@ -69,4 +110,11 @@ class KuwoProvider(
         page: Int,
         pageSize: Int,
     ): MusicPlaylistDetail = playlists.detail(playlist, page, pageSize)
+
+    internal companion object {
+        val legacySearch = LegacyPluginPlayback.Binding(
+            MusicSource.Kuwo, "org.melox.kuwo", Regex("[1-9][0-9]{0,18}"),
+            setOf("b8f7c78b0201e88a9e2b85931286afe789e907bedb504862907d348067e44141"), preferenceSuffix = "legacy_search",
+        )
+    }
 }
