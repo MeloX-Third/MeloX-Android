@@ -218,7 +218,11 @@ class JellyfinProvider(
         val pluginTrack = track.copy(id = LegacyJellyfinSearch.pluginId(track.id))
         LegacyJellyfinSearch.readScoped(context, route, { session }, MusicCapability.Favorites,
             sessionCurrent = { sessionProvider() == it },
-        ) { plugin, stillCurrent -> plugin.isFavorite(pluginTrack, stillCurrent) }?.let { return@withContext it }
+        ) { plugin, stillCurrent ->
+            if (LegacyJellyfinSearch.hasExplicitFavoriteState(plugin.archiveDigest)) {
+                plugin.isFavorite(pluginTrack, stillCurrent)
+            } else null
+        }?.let { return@withContext it }
         check(sessionProvider() == session) { "Jellyfin 会话已切换" }
         val result = api.get(session, "/Users/${session.userId}/Items/${track.id.value}")
         check(sessionProvider() == session) { "Jellyfin 会话已切换" }

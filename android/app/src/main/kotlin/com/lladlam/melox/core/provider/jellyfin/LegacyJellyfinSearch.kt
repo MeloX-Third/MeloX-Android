@@ -14,26 +14,30 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal object LegacyJellyfinSearch {
     private const val JELLYFIN_012_SHA = "f8425a680f1070c7817eb471eb823cfc2b8cd9997c841b73fed02c14ddcf5b96"
+    private const val JELLYFIN_013_SHA = "d4ad98bcd0f98bcee9605facf899b2c8b28a9be19838aa8cb2978bb9e59bb71f"
+    private val trustedDigests = setOf(JELLYFIN_012_SHA, JELLYFIN_013_SHA)
     val binding = LegacyPluginPlayback.Binding(
         MusicSource.Jellyfin, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
-        setOf(JELLYFIN_012_SHA),
+        trustedDigests,
         preferenceSuffix = "legacy_catalog_search",
     )
 
     val favorites = LegacyPluginPlayback.Binding(
         binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
-        trustedDigests = setOf(JELLYFIN_012_SHA), preferenceSuffix = "legacy_favorite_write",
+        trustedDigests = trustedDigests, preferenceSuffix = "legacy_favorite_write",
     )
 
     val playlistWrites = LegacyPluginPlayback.Binding(
         binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
-        setOf(JELLYFIN_012_SHA), preferenceSuffix = "legacy_playlist_write",
+        trustedDigests, preferenceSuffix = "legacy_playlist_write",
     )
 
     val playback = LegacyPluginPlayback.Binding(
         binding.legacy, "org.melox.jellyfin", Regex("[A-Za-z0-9_-]{1,128}"),
-        setOf(JELLYFIN_012_SHA),
+        trustedDigests,
     )
+
+    internal fun hasExplicitFavoriteState(digest: String) = digest == JELLYFIN_013_SHA
 
     internal fun sameLibrary(legacy: JellyfinSession, pluginUser: String, pluginBase: String?): Boolean {
         if (!legacy.isLoggedIn || legacy.userId != pluginUser) return false
