@@ -89,6 +89,12 @@ regionRestricted、copyrightRestricted、unavailable。playable 的 `headers` �
 当前图片请求尚未经过插件网络代理，Provider 会抑制插件封面，避免未经权限校验的 Coil 请求。
 标准 `total` 已保留到 MusicPage，目录详情的轨道页也保留总数。
 
+### 本地音乐
+
+插件声明 `localMedia` 后可在 `search` 中调用 `host.localMedia.search` 分页读取宿主已索引的歌曲资料。授权通过插件安装页面确认。宿主只提供歌曲标识与目录资料。文件路径和 URI 留在宿主进程。
+
+`resolvePlayback` 可返回 `{ type: "localTrack", id }`。该 ID 必须与本次请求相同，宿主按当前索引打开媒体。此能力与网络域名、局域网、外部回退及账号权限互斥。
+
 ## 错误
 
 SDK 的 `PluginError` 提供稳定 code。JS 拒绝会返回错误码；未知异常转换为 PLUGIN_ERROR，

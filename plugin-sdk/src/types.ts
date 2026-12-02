@@ -32,6 +32,7 @@ export interface MusicPage<T> {
 export type PlaybackResolution =
   | { type: "playable"; url: string; headers?: Record<string, string>; actualQuality?: AudioQualityTier;
       bitrate?: number; format?: string; expiresAtEpochMs?: number; credential?: "active" }
+  | { type: "localTrack"; id: string }
   | { type: "preview"; url: string; durationMs?: number }
   | { type: "loginRequired" | "subscriptionRequired" | "regionRestricted" | "copyrightRestricted" }
   | { type: "unavailable"; reason?: string };
@@ -57,6 +58,7 @@ export interface HostContext {
   readonly account: AccountSummary | null;
   http: { request(request: { url: string; method?: "GET" | "POST" | "DELETE"; headers?: Record<string, string>; body?: string; credential?: "active" }): Promise<HttpResponse> };
   /** Anonymous, permission-checked progressive media metadata during resolvePlayback. */
+  localMedia?: { search(query: string, page: number, pageSize: number): Promise<MusicPage<MusicTrack>> };
   media?: { durationMs(url: string): Promise<number | null> };
   lan?: { origin(): Promise<string | null>; signedIn(): Promise<boolean>; sha256(value: string): Promise<string>; signIn(token: string): Promise<null>; signOut(): Promise<null> };
   storage: { get(key: string): Promise<string | null>; set(key: string, value: string): Promise<void>; remove(key: string): Promise<void> };

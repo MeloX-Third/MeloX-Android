@@ -138,6 +138,7 @@ class ProviderPlaybackResolver(
         return dataSpec.buildUpon().setUri(url).setHttpRequestHeaders(headers)
             .setCustomData(PluginMediaRequest(provider, providers, generation, (resolution as? PlaybackResolution.Playable)?.credentialReference == "active",
                 reResolve = { resolveDynamicRequest(dataSpec, source, provider, legacyDownload) },
+                localTrackId = value.takeIf { url.startsWith("content://") },
                 remainsApproved = { legacyDownload == null || ProviderPlaybackRuntime.legacyPlugin(legacyDownload.sourceId) == source }))
             .setKey("plugin:${source.value}:$generation:$url").build()
     }

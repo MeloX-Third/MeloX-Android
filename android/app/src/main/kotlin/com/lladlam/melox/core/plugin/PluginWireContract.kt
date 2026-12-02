@@ -132,6 +132,7 @@ internal object PluginWireContract {
                     }
                 }
             }
+            "localTrack" -> id(v, "id")
             "preview" -> {
                 val url = text(v, "url", 4096)
                 optional(v, "durationMs") { number(v, it, 1, 86_400_000) }

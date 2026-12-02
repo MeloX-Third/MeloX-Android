@@ -44,6 +44,7 @@ data class PluginOAuthConfiguration(val authorizationEndpoint: String, val token
 
 enum class PluginCapability(val wireName: String, val methods: Set<String>) {
     UserInterface("ui", setOf("uiPage", "uiAction")),
+    LocalMedia("localMedia", emptySet()),
     Search("search", setOf("search")), Playback("playback", setOf("resolvePlayback")), Lyrics("lyrics", setOf("lyrics")),
     Playlists("playlists", setOf("playlists", "searchPlaylists", "playlistDetail")),
     PlaylistWrite("playlistWrite", setOf("writablePlaylists", "addTrackToPlaylist")),
@@ -196,6 +197,10 @@ object PluginManifestParser {
                 setOf("host", "cookie", "connection", "content-length", "transfer-encoding", "proxy-authorization", "proxy-connection", "upgrade"))
             header
         } else null
+        if (PluginCapability.LocalMedia in capabilities) {
+            require(networkDomains.isEmpty() && authentication == null && lanCookie == null && lanTokenHeader == null &&
+                PluginCapability.Resolver !in capabilities) { "local media plugins cannot use network access" }
+        }
         return PluginManifest(sourceId, name, version, apiVersion, entry, capabilities, networkDomains,
             authentication, author, homepage, contributions, lanCookie, lanTokenHeader)
     }

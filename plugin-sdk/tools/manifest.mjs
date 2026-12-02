@@ -27,6 +27,7 @@ export function validateManifest(value) {
       throw new Error("Invalid exact ASCII hostname");
     }
   }
+  if (value.capabilities.includes("localMedia") && ((value.networkDomains ?? []).length || value.authentication || value.lanCookie || value.lanTokenHeader || value.capabilities.includes("resolver"))) throw new Error("Local media plugins cannot use network access");
   if (value.authentication?.type === "apiToken") {
     const auth = value.authentication;
     if (auth.header.toLowerCase() === "cookie" && (auth.domains.length !== 1 || !/^[A-Za-z0-9_-]{1,64}=$/.test(auth.prefix))) throw new Error("Invalid cookie credential policy");

@@ -13,6 +13,7 @@ import java.io.IOException
 
 internal data class PluginMediaRequest(val provider: PluginMusicProvider, val registry: MusicProviderRegistry, val generation: Long,
     val credentialRequested: Boolean = false, val reResolve: (() -> DataSpec)? = null,
+    val localTrackId: String? = null,
     val remainsApproved: () -> Boolean = { true })
 
 /** Applies plugin network policy to actual Media3 socket opens, not just resolved URL strings. */
@@ -36,10 +37,16 @@ class PluginMediaDataSource(private val fallback: DataSource.Factory) : DataSour
         try {
         val source = if (request != null) {
             checkEnabled(request)
-            val secure = request.provider.mediaBroker()
-            broker = secure
-            secure.authorizeMediaUrl(dataSpec.uri.toString())
-            OkHttpDataSource.Factory(secure.mediaClient(request.credentialRequested)).createDataSource()
+            val localId = request.localTrackId
+            if (localId != null) {
+                if (request.provider.localPlayback(localId) != dataSpec.uri) throw IOException("Local track no longer available")
+                fallback.createDataSource()
+            } else {
+                val secure = request.provider.mediaBroker()
+                broker = secure
+                secure.authorizeMediaUrl(dataSpec.uri.toString())
+                OkHttpDataSource.Factory(secure.mediaClient(request.credentialRequested)).createDataSource()
+            }
         } else fallback.createDataSource()
         delegate = source
         listeners.forEach(source::addTransferListener)

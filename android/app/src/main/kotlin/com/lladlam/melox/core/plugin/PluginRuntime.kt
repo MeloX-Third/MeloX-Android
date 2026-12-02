@@ -25,6 +25,8 @@ fun interface PluginInvoker {
 class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Package) : Closeable, PluginInvoker {
     private val app = context.applicationContext
     private val lan = PluginLan(app, plugin.manifest)
+    private val localMedia by lazy { PluginLocalMedia(app) }
+    internal fun localPlayback(id: String) = if (!closed.get() && PluginCapability.LocalMedia in plugin.manifest.capabilities) localMedia.playbackUri(id) else null
     internal fun lanOrigin() = lan.origin()
     private val closed = AtomicBoolean()
     private val active = AtomicReference<PluginHttpBroker?>()
@@ -171,7 +173,10 @@ class PluginRuntime(context: Context, private val plugin: PluginArchiveReader.Pa
                              require(input.opt("operation") is String) { "invalid host operation" }
                              val operation = input.getString("operation")
                              val value = if (operation == "http") JSONObject(broker.request(input.getJSONObject("request").toString()))
-                                 else if (operation == "media.durationMs") {
+                                 else if (operation == "localMedia.search") {
+                                     require(method == "search" && PluginCapability.LocalMedia in plugin.manifest.capabilities) { "PERMISSION_DENIED" }
+                                     localMedia.search(input)
+                                 } else if (operation == "media.durationMs") {
                                      require(method == "resolvePlayback" && ++durationProbes <= 2) { "PERMISSION_DENIED" }
                                      val url = input.opt("url") as? String ?: error("INVALID_ARGUMENT")
                                      PluginResultValidator.validateUrlSyntax(url)

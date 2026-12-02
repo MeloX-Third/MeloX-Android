@@ -52,6 +52,7 @@
           "drm": false, "licenseUrl": false,
           "expiresAtEpochMs": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
         } },
+        { "type": "object", "required": ["type", "id"], "properties": { "type": { "const": "localTrack" }, "id": { "$ref": "#/$defs/resourceId" } } },
         { "type": "object", "required": ["type", "url"], "properties": { "type": { "const": "preview" }, "url": { "type": "string", "maxLength": 4096 }, "durationMs": { "type": "integer", "minimum": 1, "maximum": 86400000 } } },
         { "type": "object", "required": ["type"], "properties": { "type": { "enum": ["loginRequired", "subscriptionRequired", "regionRestricted", "copyrightRestricted"] } } },
         { "type": "object", "required": ["type"], "properties": { "type": { "const": "unavailable" }, "reason": { "type": "string", "maxLength": 512 } } }

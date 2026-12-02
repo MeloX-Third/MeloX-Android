@@ -9,6 +9,8 @@
     "networkDomains": ["example.com"]
   },
   "cases": [
+    { "name": "local media", "patch": { "capabilities": ["localMedia", "search", "playback"], "networkDomains": [] }, "valid": true },
+    { "name": "local media with network domains", "patch": { "capabilities": ["localMedia", "search", "playback"] }, "valid": false },
     { "name": "valid base", "patch": {}, "valid": true },
     { "name": "UI capability with extensions entry", "patch": { "capabilities": ["ui"], "contributions": [{ "id": "settings", "title": "Settings", "slot": "extensions" }] }, "valid": true },
     { "name": "UI capability without contributions", "patch": { "capabilities": ["ui"] }, "valid": false },

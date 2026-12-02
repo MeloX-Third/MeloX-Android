@@ -21,7 +21,7 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     override val displayName = manifest.name
     override val capabilities = manifest.capabilities.mapNotNullTo(mutableSetOf()) {
         when (it) {
-            PluginCapability.UserInterface -> null
+            PluginCapability.UserInterface, PluginCapability.LocalMedia -> null
             PluginCapability.Search -> MusicCapability.Search
             PluginCapability.Playback -> MusicCapability.Playback
             PluginCapability.Lyrics -> MusicCapability.Lyrics
@@ -43,6 +43,7 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
             PluginCapability.Resolver -> MusicCapability.Resolver
         }
     }
+    internal fun localPlayback(id: String) = (runtime as? PluginRuntime)?.localPlayback(id)
     internal fun lanOrigin() = (runtime as? PluginRuntime)?.lanOrigin()
     private val codec = PluginCatalogCodec(manifest, ::lanOrigin)
     internal fun mediaBroker(expectedAccountScope: String? = null): PluginHttpBroker =
@@ -219,6 +220,12 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         val result = JSONObject(call(capability, method, trackJson(track), wire(quality.name)))
         require(result.opt("type") is String) { "resolution type must be a string" }
         return when (result.getString("type")) {
+            "localTrack" -> {
+                require(method == "resolvePlayback" && PluginCapability.LocalMedia in manifest.capabilities &&
+                    result.getString("id") == track.id.value) { "PERMISSION_DENIED" }
+                val uri = localPlayback(track.id.value) ?: return PlaybackResolution.Unavailable("本地歌曲已移除")
+                PlaybackResolution.Playable(uri.toString(), requestedQuality = quality)
+            }
             "playable" -> {
                 val url = result.getString("url")
                 validateMediaUrl(url, allowExternalMedia)

@@ -31,7 +31,7 @@ internal object PluginRcWireChecks {
         check(methods.keys().asSequence().toSet() == PluginCapability.entries.flatMap { it.methods }.toSet())
         val manifest = PluginManifestParser.parse(JSONObject().put("id", "org.melox.rc.wire-fields." + java.util.UUID.randomUUID().toString().replace("-", "")).put("name", "Wire fields")
             .put("version", "1.0.0").put("apiVersion", 1).put("entry", "index.js")
-            .put("capabilities", JSONArray(PluginCapability.entries.map { it.wireName })).put("networkDomains", JSONArray().put("example.com"))
+            .put("capabilities", JSONArray(PluginCapability.entries.filterNot { it == PluginCapability.LocalMedia }.map { it.wireName })).put("networkDomains", JSONArray().put("example.com"))
             .put("authentication", JSONObject().put("type", "apiToken").put("header", "Authorization").put("prefix", "Bearer ")
                 .put("domains", JSONArray().put("example.com"))).toString())
         val script = "const values=$values;const methods=$methods;globalThis.meloxPlugin={};" +
