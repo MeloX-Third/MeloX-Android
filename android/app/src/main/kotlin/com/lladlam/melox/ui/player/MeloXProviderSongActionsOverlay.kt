@@ -66,6 +66,7 @@ import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.provider.FavoriteCapability
+import com.lladlam.melox.core.music.provider.FavoriteStateCapability
 import com.lladlam.melox.core.music.provider.DownloadCapability
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
@@ -181,11 +182,12 @@ internal fun MeloXProviderSongActionsOverlay(
         BilibiliLyricOffsetStore.state(context, identity.value)
     } else null
 
-    LaunchedEffect(identity, visible, unifiedFavoritesEnabled, unifiedFavoritesRevision) {
+    LaunchedEffect(identity, visible, favoriteCapability, unifiedFavoritesEnabled, unifiedFavoritesRevision) {
         if (visible && unifiedFavoritesEnabled) {
             favoriteKnownState = MeloXUnifiedFavorites.contains(context, actionTrack)
         }
-        if (visible && !unifiedFavoritesEnabled && favoriteCapability is com.lladlam.melox.core.music.provider.FavoriteStateCapability) {
+        if (visible && !unifiedFavoritesEnabled && favoriteCapability is FavoriteStateCapability) {
+            favoriteKnownState = null
             try { favoriteKnownState = favoriteCapability.isFavorite(actionTrack) }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (failure: Exception) { actionError = failure.message }
@@ -288,7 +290,8 @@ internal fun MeloXProviderSongActionsOverlay(
                                             else -> stringResource(R.string.player_add_favorite)
                                         },
                                         symbol = if (favoriteKnownState == true) "♥" else "♡",
-                                        enabled = (unifiedFavoritesEnabled || providerLoggedIn) && !favoriteWorking,
+                                        enabled = !favoriteWorking && (unifiedFavoritesEnabled ||
+                                            (providerLoggedIn && (favoriteCapability !is FavoriteStateCapability || favoriteKnownState != null))),
                                     ) {
                                         val targetFavorite = favoriteKnownState != true
                                         if (unifiedFavoritesEnabled) {
