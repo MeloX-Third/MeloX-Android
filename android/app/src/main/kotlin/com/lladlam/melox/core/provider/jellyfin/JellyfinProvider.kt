@@ -176,10 +176,17 @@ class JellyfinProvider(
                 "StartIndex" to ((page - 1).coerceAtLeast(0) * pageSize).toString(),
                 "Limit" to pageSize.toString(),
             ))
-            val tracks = json.optJSONArray("Items")?.let { array -> buildList {
-                for (index in 0 until array.length()) array.optJSONObject(index)?.let { add(toTrack(it)) }
-            } } ?: emptyList()
-            MusicPlaylistDetail(playlist, tracks, json.optLong("TotalRecordCount").takeIf { it > 0 })
+            val items = json.optJSONArray("Items")?.let { array ->
+                (0 until array.length()).mapNotNull(array::optJSONObject)
+            }.orEmpty()
+            val tracks = items.map(::toTrack)
+            val members = items.map { it.optString("PlaylistItemId") }
+            MusicPlaylistDetail(
+                playlist, tracks, json.optLong("TotalRecordCount").takeIf { it > 0 },
+                memberIds = members.takeIf {
+                    it.all(LegacyJellyfinSearch.playlistWrites::accepts) && it.toSet().size == it.size
+                },
+            )
         }
 
     override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail =
