@@ -556,6 +556,7 @@ private fun PluginDetailDialog(
                 )
             }
             val catalogBindings = listOf(
+                com.lladlam.melox.core.provider.spotify.LegacySpotifySearch.catalog to "用插件搜索同一 Spotify 账号的歌单、专辑和艺人",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifySearch.binding to "用插件搜索同一 Spotify 账号的歌曲",
                 com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeSearch.binding to "用插件搜索 YouTube Music 游客歌曲",
                 com.lladlam.melox.core.provider.qishui.LegacyQishuiPlaylist.binding to "用插件读取汽水音乐游客歌单",

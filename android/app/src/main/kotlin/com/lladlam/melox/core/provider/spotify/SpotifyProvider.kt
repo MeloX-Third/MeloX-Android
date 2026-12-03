@@ -72,9 +72,12 @@ class SpotifyProvider(
 
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int) =
         LegacySpotifySearch.search(appContext, query, page, pageSize) ?: api.searchSongs(query, page, pageSize)
-    override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int) = api.searchPlaylists(query, page, pageSize)
-    override suspend fun searchAlbums(query: String, page: Int, pageSize: Int) = api.searchAlbums(query, page, pageSize)
-    override suspend fun searchArtists(query: String, page: Int, pageSize: Int) = api.searchArtists(query, page, pageSize)
+    override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int) =
+        LegacySpotifySearch.playlists(appContext, query, page, pageSize) ?: api.searchPlaylists(query, page, pageSize)
+    override suspend fun searchAlbums(query: String, page: Int, pageSize: Int) =
+        LegacySpotifySearch.albums(appContext, query, page, pageSize) ?: api.searchAlbums(query, page, pageSize)
+    override suspend fun searchArtists(query: String, page: Int, pageSize: Int) =
+        LegacySpotifySearch.artists(appContext, query, page, pageSize) ?: api.searchArtists(query, page, pageSize)
     override suspend fun accountSummary(): MusicAccountSummary? = api.accountSummary()
     override suspend fun userPlaylists(page: Int, pageSize: Int) = api.userPlaylists(page, pageSize)
     override suspend fun writablePlaylists(page: Int, pageSize: Int) = api.writablePlaylists(page, pageSize)

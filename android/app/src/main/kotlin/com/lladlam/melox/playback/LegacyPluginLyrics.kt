@@ -17,7 +17,7 @@ internal object LegacyPluginLyrics {
     private val bindings = listOf(
         LegacyPluginPlayback.Binding(
             MusicSource.Spotify, "org.melox.spotify", Regex("[A-Za-z0-9]{22}"),
-            setOf("3bf194736e2dd6dadb778b71ef6716338de59ba4ced74780751fc2dbb406487e", LegacySpotifySearch.DIGEST),
+            setOf("3bf194736e2dd6dadb778b71ef6716338de59ba4ced74780751fc2dbb406487e", LegacySpotifySearch.DIGEST, LegacySpotifySearch.CATALOG_DIGEST),
             preferenceSuffix = "legacy_lyrics",
         ),
         LegacyPluginPlayback.Binding(

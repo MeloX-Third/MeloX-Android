@@ -159,12 +159,15 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         call(PluginCapability.PlaylistWrite, "addTrackToPlaylist", trackJson(track), playlist.id.value, stillCurrent = stillCurrent)
     }
 
-    override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int) = codec.page(
-        catalogPage(PluginCapability.Playlists, "searchPlaylists", query, page, pageSize), page, pageSize, codec::playlist)
-    override suspend fun searchAlbums(query: String, page: Int, pageSize: Int) = codec.page(
-        catalogPage(PluginCapability.Albums, "searchAlbums", query, page, pageSize), page, pageSize, codec::album)
-    override suspend fun searchArtists(query: String, page: Int, pageSize: Int) = codec.page(
-        catalogPage(PluginCapability.Artists, "searchArtists", query, page, pageSize), page, pageSize, codec::artist)
+    override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int) = searchPlaylists(query, page, pageSize, null)
+    internal suspend fun searchPlaylists(query: String, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
+        catalogPage(PluginCapability.Playlists, "searchPlaylists", query, page, pageSize, stillCurrent), page, pageSize, codec::playlist)
+    override suspend fun searchAlbums(query: String, page: Int, pageSize: Int) = searchAlbums(query, page, pageSize, null)
+    internal suspend fun searchAlbums(query: String, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
+        catalogPage(PluginCapability.Albums, "searchAlbums", query, page, pageSize, stillCurrent), page, pageSize, codec::album)
+    override suspend fun searchArtists(query: String, page: Int, pageSize: Int) = searchArtists(query, page, pageSize, null)
+    internal suspend fun searchArtists(query: String, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?) = codec.page(
+        catalogPage(PluginCapability.Artists, "searchArtists", query, page, pageSize, stillCurrent), page, pageSize, codec::artist)
     override suspend fun rankings(page: Int, pageSize: Int) = codec.page(
         catalogPage(PluginCapability.Rankings, "rankings", null, page, pageSize), page, pageSize, codec::ranking)
 
