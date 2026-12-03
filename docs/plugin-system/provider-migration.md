@@ -64,7 +64,7 @@
 - [酷狗概念版试用插件](https://github.com/MeloX-Third/melox-kugou-lite/releases/tag/v0.1.6.0) 提供访客搜索、公开曲目播放和 KRC 逐字歌词。
 - [旧酷狗音乐试用插件](https://github.com/MeloX-Third/melox-kugou/releases/tag/v0.1.5.0) 提供访客搜索、公开曲目播放和 KRC 逐字歌词。两种酷狗插件的访客搜索可接管相应旧入口，保留 FileHash、专辑 ID、专辑曲目 ID、同组版本和音质提示，可通过受信任版本接管旧记录的播放或歌词读取。账号和旧数据迁移仍待验收。
 - [本地音乐试用插件](https://github.com/MeloX-Third/melox-local/releases/tag/v0.1.3.0) 使用 V1 `localMedia` 搜索和播放宿主已索引的歌曲，并访问缓存歌词、收藏和普通本地歌单。受信任版本可在插件详情分别接管旧队列播放和本地歌曲搜索、聚合。搜索结果保留本地资源 ID 和宿主媒体元数据。
-- [YouTube Music 试用插件](https://github.com/MeloX-Third/melox-youtube-music/releases/tag/v0.1.2.0) 提供访客歌曲搜索、封面、续页及 LRCLIB 歌词。启用旧游客歌曲搜索后，保留视频、歌手与专辑 ID，续页沿用首页选定的接口。
+- [YouTube Music 试用插件](https://github.com/MeloX-Third/melox-youtube-music/releases/tag/v0.1.2.0) 提供访客歌曲搜索、封面、续页及 LRCLIB 歌词。启用旧游客歌曲搜索后，保留视频、歌手与专辑 ID，续页沿用首页选定的接口。可单独启用旧记录与歌词绑定的插件读取，失败时沿用原歌词实现。
 - [飞牛音乐试用插件](https://github.com/MeloX-Third/melox-feiniu/releases/tag/v0.1.0.0) 提供 NAS 直连、登录、搜索、曲库、歌单、播放和歌词。需要支持 `lanCookie` 的宿主，真实 NAS 待验收。
 - [Jellyfin 试用插件](https://github.com/MeloX-Third/melox-jellyfin/releases/tag/v0.1.3.0) 支持私网 IPv4 直连及反代子路径。同一服务器路径及用户可切换旧目录、播放、收藏及歌单编辑入口。歌单移除与排序使用服务器返回的成员 ID。新版收藏读取要求服务器返回明确状态，写入提交后若结果不明，宿主不会自动重发。真实服务器和公网部署待验收。
 

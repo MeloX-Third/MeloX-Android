@@ -1,6 +1,7 @@
 package com.lladlam.melox.playback
 
 import android.content.Context
+import com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeSearch
 import com.lladlam.melox.core.provider.qishui.LegacyQishuiSearch
 import com.lladlam.melox.core.provider.qishui.QishuiSessionStore
 import com.lladlam.melox.core.provider.kugou.LegacyKugouSearch
@@ -13,6 +14,11 @@ import com.lladlam.melox.core.plugin.PluginMusicProvider
 
 internal object LegacyPluginLyrics {
     private val bindings = listOf(
+        LegacyPluginPlayback.Binding(
+            MusicSource.YouTubeMusic, "org.melox.youtube-music", Regex("[A-Za-z0-9_-]{11}"),
+            setOf(LegacyYouTubeSearch.DIGEST),
+            preferenceSuffix = "legacy_lyrics",
+        ),
         LegacyPluginPlayback.Binding(
             MusicSource.Qishui, "org.melox.qishui", Regex("[1-9][0-9]{0,31}"),
             setOf(LegacyQishuiSearch.LRC_DIGEST, LegacyQishuiSearch.PLAYBACK_DIGEST),

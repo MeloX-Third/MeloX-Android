@@ -77,8 +77,9 @@ internal class LegacyYouTubeSearch(private val context: Context) {
         }
 
     companion object {
+        const val DIGEST = "f87e2b904c08389f3ff0f8fa9b8ad4e0493de088c82e903979eaa418c7403b92"
         val binding = Binding(MusicSource.YouTubeMusic, "org.melox.youtube-music", Regex("[A-Za-z0-9_-]{11}"),
-            setOf("f87e2b904c08389f3ff0f8fa9b8ad4e0493de088c82e903979eaa418c7403b92"), "legacy_guest_search")
+            setOf(DIGEST), "legacy_guest_search")
         private val browseId = Regex("[A-Za-z0-9_-]{1,160}")
 
         internal fun legacyTrack(track: MusicTrack): MusicTrack {
