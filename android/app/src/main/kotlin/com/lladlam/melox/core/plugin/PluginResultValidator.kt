@@ -41,7 +41,8 @@ object PluginResultValidator {
             } ?: error("invalid quality") else null
             MusicTrack(id, title, artists, album, artwork ?: album?.artworkUrl, duration, availability,
                 bestQuality = quality, bestBitrate = optionalInteger(item, "bestBitrate", 1..Int.MAX_VALUE),
-                albumTrackId = resource(source, item, "albumTrackId")?.value)
+                albumTrackId = resource(source, item, "albumTrackId")?.value,
+                isrc = if (item.has("isrc")) text(item, "isrc", 12).also { require(TrackIsrc.isValid(it)) } else null)
         }
         return SearchPage(tracks, page, pageSize, result.getBoolean("hasMore"))
     }

@@ -14,6 +14,8 @@ export interface MusicTrack {
   album?: { id?: string; name: string; artworkUrl?: string };
   /** Source-local identifier for the track within its album. */
   albumTrackId?: string;
+  /** Twelve-character ISO recording code, without separators. */
+  isrc?: string;
   artworkUrl?: string;
   durationMs?: number;
   availability?: Availability;

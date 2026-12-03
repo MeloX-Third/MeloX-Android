@@ -169,6 +169,7 @@ data class MusicTrack(
     val persistenceExtras: String? = null,
     /** Optional source-local identifier for the track within its album. */
     val albumTrackId: String? = null,
+    val isrc: String? = null,
 ) {
     val artistText: String
         get() = artists.joinToString(" / ") { it.name }.ifBlank { "未知歌手" }

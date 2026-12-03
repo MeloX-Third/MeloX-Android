@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.plugin
 
+import com.lladlam.melox.core.music.model.TrackIsrc
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -80,6 +81,7 @@ internal object PluginWireContract {
         optional(v, "album") { val a = v.getJSONObject(it); text(a, "name", 1024); optional(a, "id") { key -> id(a, key) }; image(a) }
         image(v)
         optional(v, "albumTrackId") { id(v, it) }
+        optional(v, "isrc") { require(v.opt(it) is String && TrackIsrc.isValid(v.getString(it))) }
         optional(v, "durationMs") { number(v, it, 0, 86_400_000) }
         optional(v, "availability") { enum(v, it, setOf("unknown", "playable", "previewOnly", "loginRequired", "subscriptionRequired", "regionRestricted", "copyrightRestricted", "unavailable")) }
         optional(v, "bestQuality") { enum(v, it, qualities) }
