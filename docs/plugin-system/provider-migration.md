@@ -59,7 +59,7 @@
 - [网易云音乐试用插件](https://github.com/MeloX-Third/melox-netease/releases/tag/v0.1.6.0) 提供访客歌曲搜索、YRC 逐字歌词、匿名播放解析、公开歌单浏览与分页详情、专辑与歌手搜索及分页详情、官方歌曲榜单及访客首页。可在插件详情启用旧网易云记录的歌词读取，已有下载歌词优先。可导入用户自己的 `MUSIC_U` 值读取个人库，账号功能仍待真实账号验收。
 - [QQ 音乐试用插件](https://github.com/MeloX-Third/melox-qqmusic/releases/tag/v0.1.6.0) 提供歌曲搜索、公开歌单、榜单、专辑与歌手目录、QRC 逐字歌词和 LRC 回退。可在插件详情分别启用旧 QQ 音乐的歌单、专辑与歌手搜索，以及旧记录的歌词读取，原绑定保留，插件无结果时回退到内置来源。
 - [Spotify 试用插件](https://github.com/MeloX-Third/melox-spotify/releases/tag/v0.1.3.0) 提供 Web API 目录、点赞读写、自有歌单追加及 LRCLIB 歌词。
-- [汽水音乐试用插件](https://github.com/MeloX-Third/melox-qishui/releases/tag/v0.1.3.0) 提供访客搜索、推荐歌单、歌词和公开明文音频解析。启用旧搜索接管后，翻页沿用首页选定的接口。访客可单独启用旧记录与歌词绑定的插件读取，空歌词或调用失败时回退到原实现。旧队列可单独启用访客明文播放，优先使用已有下载。
+- [汽水音乐试用插件](https://github.com/MeloX-Third/melox-qishui/releases/tag/v0.1.3.0) 提供访客搜索、推荐歌单、歌词和公开明文音频解析。启用旧搜索接管后，翻页沿用首页选定的接口。访客可单独启用旧记录与歌词绑定的插件读取，空歌词或调用失败时回退到原实现。旧队列可单独启用访客明文播放，优先使用已有下载。游客推荐与歌单详情各有独立开关，保留旧歌单 ID，续页沿用首页选定的接口。
 - [Bilibili 试用插件](https://github.com/MeloX-Third/melox-bilibili/releases/tag/v0.1.1.0) 提供视频搜索、音轨解析、分 P 页面及通过账号凭据读取收藏夹。扫码登录、歌词关联、定向流量和旧数据迁移仍待完成。
 - [酷狗概念版试用插件](https://github.com/MeloX-Third/melox-kugou-lite/releases/tag/v0.1.6.0) 提供访客搜索、公开曲目播放和 KRC 逐字歌词。
 - [旧酷狗音乐试用插件](https://github.com/MeloX-Third/melox-kugou/releases/tag/v0.1.5.0) 提供访客搜索、公开曲目播放和 KRC 逐字歌词。两种酷狗插件的访客搜索可接管相应旧入口，保留 FileHash、专辑 ID、专辑曲目 ID、同组版本和音质提示，可通过受信任版本接管旧记录的播放或歌词读取。账号和旧数据迁移仍待验收。

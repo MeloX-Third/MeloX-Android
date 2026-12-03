@@ -556,6 +556,7 @@ private fun PluginDetailDialog(
                 )
             }
             val catalogBindings = listOf(
+                com.lladlam.melox.core.provider.qishui.LegacyQishuiPlaylist.binding to "用插件读取汽水音乐游客歌单",
                 com.lladlam.melox.core.provider.qishui.LegacyQishuiHome.binding to "用插件读取汽水音乐游客推荐",
                 com.lladlam.melox.core.provider.qishui.LegacyQishuiSearch.binding to "用插件搜索汽水音乐游客内容",
                 com.lladlam.melox.core.provider.kugou.LegacyKugouSearch.standard to "用插件搜索旧酷狗游客内容",

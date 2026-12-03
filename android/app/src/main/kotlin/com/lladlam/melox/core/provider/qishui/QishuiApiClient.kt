@@ -72,7 +72,8 @@ internal class QishuiApiClient(
         }
     }
 
-    private suspend fun post(path: String, body: JSONObject) = request(path, body = body.toString().toRequestBody(Json), app = true).first
+    private suspend fun post(path: String, body: JSONObject, session: QishuiSession = sessionProvider()) =
+        request(path, body = body.toString().toRequestBody(Json), app = true, session = session).first
 
     suspend fun search(
         query: String, page: Int, pageSize: Int, session: QishuiSession = sessionProvider(),
@@ -105,13 +106,15 @@ internal class QishuiApiClient(
         return MusicHomeFeed(recommendedPlaylists = playlists)
     }
 
-    suspend fun playlist(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail {
+    suspend fun playlist(
+        playlist: MusicPlaylistSummary, page: Int, pageSize: Int, session: QishuiSession = sessionProvider(),
+    ): MusicPlaylistDetail {
         require(playlist.id.source == MusicSource.Qishui)
         val size = pageSize.coerceIn(1, 100)
         val key = "playlist:${playlist.id.value}:$size:"
         val cursor = if (page <= 1) "" else cursors["$key$page"] ?: return MusicPlaylistDetail(playlist, emptyList())
         val body = post("/luna/playlist/detail", JSONObject().put("playlist_id", playlist.id.value).put("count", size)
-            .apply { if (cursor.isNotEmpty()) put("cursor", cursor) })
+            .apply { if (cursor.isNotEmpty()) put("cursor", cursor) }, session)
         val tracks = QishuiParsing.objects(body.optJSONArray("media_resources")).mapNotNull(QishuiParsing::track).distinctBy { it.id }
         val next = QishuiParsing.text(body, "next_cursor")
         val more = next.isNotBlank() && next != cursor && body.optBoolean("has_more", true) && tracks.isNotEmpty()

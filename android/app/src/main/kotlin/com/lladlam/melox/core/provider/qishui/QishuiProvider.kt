@@ -27,7 +27,11 @@ class QishuiProvider(
 
     override suspend fun homeFeed(playlistLimit: Int, newSongLimit: Int, rankingLimit: Int) =
         legacyHome?.load(playlistLimit) ?: api.home(playlistLimit)
-    override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int) = api.playlist(playlist, page, pageSize)
+    private val legacyPlaylist = context?.let { LegacyQishuiPlaylist(it.applicationContext, sessionProvider) }
+
+    override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int) =
+        legacyPlaylist?.load(playlist, page, pageSize) { snapshot -> api.playlist(playlist, page, pageSize, snapshot) }
+            ?: api.playlist(playlist, page, pageSize)
     override suspend fun accountSummary() = api.profile()
     override suspend fun userPlaylists(page: Int, pageSize: Int) = api.userPlaylists(page, pageSize)
 
