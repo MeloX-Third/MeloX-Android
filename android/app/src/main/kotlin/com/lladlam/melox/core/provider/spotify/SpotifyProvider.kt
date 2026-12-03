@@ -82,11 +82,11 @@ class SpotifyProvider(
     override suspend fun userPlaylists(page: Int, pageSize: Int) = api.userPlaylists(page, pageSize)
     override suspend fun writablePlaylists(page: Int, pageSize: Int) = api.writablePlaylists(page, pageSize)
     override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int): MusicPlaylistDetail =
-        api.playlistDetail(playlist, page, pageSize)
+        LegacySpotifyDetails.playlist(appContext, playlist, page, pageSize) ?: api.playlistDetail(playlist, page, pageSize)
     override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail =
-        api.albumDetail(album, page, pageSize)
+        LegacySpotifyDetails.album(appContext, album, page, pageSize) ?: api.albumDetail(album, page, pageSize)
     override suspend fun artistDetail(artist: MusicArtistSummary, page: Int, pageSize: Int): MusicArtistDetail =
-        api.artistDetail(artist, page, pageSize)
+        LegacySpotifyDetails.artist(appContext, artist, page, pageSize) ?: api.artistDetail(artist, page, pageSize)
     override suspend fun lyrics(track: MusicTrack): LyricsDocument {
         require(track.id.source == source)
         return lyricsClient.lyrics(

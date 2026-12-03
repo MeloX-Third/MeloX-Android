@@ -106,7 +106,11 @@ suspend fun PlaylistCapability.loadAllPlaylistTracks(
 }
 
 private fun collectionPageSize(id: MusicResourceId, requested: Int): Int =
-    if (id.sourceId.builtIn == null) requested.coerceIn(1, 100) else requested
+    when (id.sourceId.builtIn) {
+        MusicSource.Spotify -> requested.coerceIn(1, 50)
+        null -> requested.coerceIn(1, 100)
+        else -> requested
+    }
 
 // Both Jellyfin album/artist transports cap the server page at 100. Use the
 // same size when inferring continuation from a response without a total.

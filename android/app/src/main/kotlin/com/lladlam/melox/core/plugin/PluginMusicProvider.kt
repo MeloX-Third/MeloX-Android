@@ -192,14 +192,20 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         }
         return MusicPlaylistDetail(summary, tracks.items, tracks.total, tracks.hasMore, memberIds)
     }
-    override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail {
-        val value = detail(PluginCapability.Albums, "albumDetail", album.id, page, pageSize)
+    override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail =
+        albumDetail(album, page, pageSize, null)
+
+    internal suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?): MusicAlbumDetail {
+        val value = detail(PluginCapability.Albums, "albumDetail", album.id, page, pageSize, stillCurrent)
         val summary = codec.album(value.getJSONObject("summary")); require(summary.id == album.id)
         val tracks = codec.tracks(value.getJSONObject("tracks"), page, pageSize)
         return MusicAlbumDetail(summary, tracks.items, tracks.total, tracks.hasMore)
     }
-    override suspend fun artistDetail(artist: MusicArtistSummary, page: Int, pageSize: Int): MusicArtistDetail {
-        val value = detail(PluginCapability.Artists, "artistDetail", artist.id, page, pageSize)
+    override suspend fun artistDetail(artist: MusicArtistSummary, page: Int, pageSize: Int): MusicArtistDetail =
+        artistDetail(artist, page, pageSize, null)
+
+    internal suspend fun artistDetail(artist: MusicArtistSummary, page: Int, pageSize: Int, stillCurrent: (() -> Boolean)?): MusicArtistDetail {
+        val value = detail(PluginCapability.Artists, "artistDetail", artist.id, page, pageSize, stillCurrent)
         val summary = codec.artist(value.getJSONObject("summary")); require(summary.id == artist.id)
         val tracks = codec.tracks(value.getJSONObject("tracks"), page, pageSize)
         return MusicArtistDetail(summary, tracks.items, tracks.total, tracks.hasMore)

@@ -40,10 +40,19 @@ internal object LegacySpotifySearch {
         context: Context, route: Binding, capability: MusicCapability, query: String, page: Int, size: Int,
         read: suspend PluginMusicProvider.(String, Int, Int, () -> Boolean) -> MusicPage<T>,
         map: (T) -> T,
-    ): MusicPage<T>? =
-        withContext(Dispatchers.IO) {
-            val keyword = query.trim()
-            if (keyword.length !in 1..1024 || page < 1 || size !in 1..50) return@withContext null
+    ): MusicPage<T>? {
+        val keyword = query.trim()
+        if (keyword.length !in 1..1024 || page < 1 || size !in 1..50) return null
+        return readScoped(context, route, capability) { current ->
+            val result = read(keyword, page, size, current)
+            result.copy(items = result.items.map(map))
+        }
+    }
+
+    internal suspend fun <T> readScoped(
+        context: Context, route: Binding, capability: MusicCapability,
+        read: suspend PluginMusicProvider.(() -> Boolean) -> T,
+    ): T? = withContext(Dispatchers.IO) {
             route.initialize(context)
             if (!route.enabled.value) return@withContext null
             try {
@@ -59,9 +68,7 @@ internal object LegacySpotifySearch {
                 fun current() = route.approved(plugin.archiveDigest) && registry[route.source] === plugin &&
                     vault.sessionStamp() == stamp && SpotifySessionStore.read(context) == legacy
                 if (plugin.accountSummary(::current)?.id != legacy.accountId || !current()) return@withContext null
-                val result = plugin.read(keyword, page, size, ::current)
-                if (!current()) return@withContext null
-                result.copy(items = result.items.map(map))
+                plugin.read(::current).takeIf { current() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -69,7 +76,7 @@ internal object LegacySpotifySearch {
             }
         }
 
-    private fun legacyId(id: MusicResourceId): MusicResourceId {
+    internal fun legacyId(id: MusicResourceId): MusicResourceId {
         require(id.sourceId == binding.source && spotifyId.matches(id.value))
         return MusicResourceId(MusicSource.Spotify, id.value)
     }
