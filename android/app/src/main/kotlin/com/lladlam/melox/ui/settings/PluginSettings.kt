@@ -556,6 +556,7 @@ private fun PluginDetailDialog(
                 )
             }
             val catalogBindings = listOf(
+                com.lladlam.melox.core.provider.spotify.LegacySpotifyFavorites.binding to "用插件同步同一 Spotify 账号的收藏",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifyDetails.binding to "用插件读取同一 Spotify 账号的歌单、专辑和艺人详情",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifySearch.catalog to "用插件搜索同一 Spotify 账号的歌单、专辑和艺人",
                 com.lladlam.melox.core.provider.spotify.LegacySpotifySearch.binding to "用插件搜索同一 Spotify 账号的歌曲",

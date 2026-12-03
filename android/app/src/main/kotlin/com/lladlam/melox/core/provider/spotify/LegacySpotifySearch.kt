@@ -49,32 +49,56 @@ internal object LegacySpotifySearch {
         }
     }
 
+    private data class ScopedPlugin(val plugin: PluginMusicProvider, val current: () -> Boolean)
+
+    private suspend fun select(
+        context: Context, route: Binding, capability: MusicCapability,
+    ): ScopedPlugin? {
+        route.initialize(context)
+        if (!route.enabled.value) return null
+        return try {
+            val legacy = SpotifySessionStore.read(context)
+            if (!legacy.isLoggedIn || legacy.accountId.isBlank()) return null
+            val registry = MeloXMusicProviders.create(context)
+            val plugin = registry[route.source] as? PluginMusicProvider ?: return null
+            if (!route.approved(plugin.archiveDigest) || !plugin.supports(capability) ||
+                !plugin.supports(MusicCapability.Library)) return null
+            val vault = PluginAccountVault(context, route.source)
+            val stamp = vault.sessionStamp() ?: return null
+            if (stamp.substringBefore('\n').isBlank()) return null
+            fun current() = route.approved(plugin.archiveDigest) && registry[route.source] === plugin &&
+                vault.sessionStamp() == stamp && SpotifySessionStore.read(context) == legacy
+            if (plugin.accountSummary(::current)?.id != legacy.accountId || !current()) return null
+            ScopedPlugin(plugin, ::current)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     internal suspend fun <T> readScoped(
         context: Context, route: Binding, capability: MusicCapability,
         read: suspend PluginMusicProvider.(() -> Boolean) -> T,
     ): T? = withContext(Dispatchers.IO) {
-            route.initialize(context)
-            if (!route.enabled.value) return@withContext null
-            try {
-                val legacy = SpotifySessionStore.read(context)
-                if (!legacy.isLoggedIn || legacy.accountId.isBlank()) return@withContext null
-                val registry = MeloXMusicProviders.create(context)
-                val plugin = registry[route.source] as? PluginMusicProvider ?: return@withContext null
-                if (!route.approved(plugin.archiveDigest) || !plugin.supports(capability) ||
-                    !plugin.supports(MusicCapability.Library)) return@withContext null
-                val vault = PluginAccountVault(context, route.source)
-                val stamp = vault.sessionStamp() ?: return@withContext null
-                if (stamp.substringBefore('\n').isBlank()) return@withContext null
-                fun current() = route.approved(plugin.archiveDigest) && registry[route.source] === plugin &&
-                    vault.sessionStamp() == stamp && SpotifySessionStore.read(context) == legacy
-                if (plugin.accountSummary(::current)?.id != legacy.accountId || !current()) return@withContext null
-                plugin.read(::current).takeIf { current() }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
+        val (plugin, current) = select(context, route, capability) ?: return@withContext null
+        try {
+            plugin.read(current).takeIf { current() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
         }
+    }
+
+    internal suspend fun writeScoped(
+        context: Context, route: Binding, capability: MusicCapability,
+        write: suspend PluginMusicProvider.(() -> Boolean) -> Unit,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val (plugin, current) = select(context, route, capability) ?: return@withContext false
+        plugin.write(current)
+        true
+    }
 
     internal fun legacyId(id: MusicResourceId): MusicResourceId {
         require(id.sourceId == binding.source && spotifyId.matches(id.value))

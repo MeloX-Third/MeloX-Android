@@ -96,7 +96,9 @@ class SpotifyProvider(
         )
     }
 
-    override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) = api.setFavorite(track, favorite)
+    override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
+        if (!LegacySpotifyFavorites.setFavorite(appContext, track, favorite)) api.setFavorite(track, favorite)
+    }
     override suspend fun addTrackToPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary) =
         api.addTrackToPlaylist(track, playlist)
 
