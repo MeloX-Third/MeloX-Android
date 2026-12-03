@@ -214,8 +214,10 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         return MusicHomeFeed(codec.list(value, "recommendedPlaylists", playlistLimit, codec::playlist),
             codec.list(value, "newSongs", newSongLimit, codec::track), codec.list(value, "rankings", rankingLimit, codec::ranking))
     }
-    override suspend fun accountSummary(): MusicAccountSummary? {
-        val json = call(PluginCapability.UserLibrary, "accountSummary")
+    override suspend fun accountSummary(): MusicAccountSummary? = accountSummary(null)
+
+    internal suspend fun accountSummary(stillCurrent: (() -> Boolean)?): MusicAccountSummary? {
+        val json = call(PluginCapability.UserLibrary, "accountSummary", stillCurrent = stillCurrent)
         return if (json == "null") null else codec.account(JSONObject(json))
     }
     override suspend fun userPlaylists(page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =

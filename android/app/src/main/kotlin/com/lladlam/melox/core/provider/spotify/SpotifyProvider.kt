@@ -70,7 +70,8 @@ class SpotifyProvider(
         MusicCapability.Favorites,
     )
 
-    override suspend fun searchSongs(query: String, page: Int, pageSize: Int) = api.searchSongs(query, page, pageSize)
+    override suspend fun searchSongs(query: String, page: Int, pageSize: Int) =
+        LegacySpotifySearch.search(appContext, query, page, pageSize) ?: api.searchSongs(query, page, pageSize)
     override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int) = api.searchPlaylists(query, page, pageSize)
     override suspend fun searchAlbums(query: String, page: Int, pageSize: Int) = api.searchAlbums(query, page, pageSize)
     override suspend fun searchArtists(query: String, page: Int, pageSize: Int) = api.searchArtists(query, page, pageSize)

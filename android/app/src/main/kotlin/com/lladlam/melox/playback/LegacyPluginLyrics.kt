@@ -1,6 +1,7 @@
 package com.lladlam.melox.playback
 
 import android.content.Context
+import com.lladlam.melox.core.provider.spotify.LegacySpotifySearch
 import com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeSearch
 import com.lladlam.melox.core.provider.qishui.LegacyQishuiSearch
 import com.lladlam.melox.core.provider.qishui.QishuiSessionStore
@@ -16,7 +17,7 @@ internal object LegacyPluginLyrics {
     private val bindings = listOf(
         LegacyPluginPlayback.Binding(
             MusicSource.Spotify, "org.melox.spotify", Regex("[A-Za-z0-9]{22}"),
-            setOf("3bf194736e2dd6dadb778b71ef6716338de59ba4ced74780751fc2dbb406487e"),
+            setOf("3bf194736e2dd6dadb778b71ef6716338de59ba4ced74780751fc2dbb406487e", LegacySpotifySearch.DIGEST),
             preferenceSuffix = "legacy_lyrics",
         ),
         LegacyPluginPlayback.Binding(
