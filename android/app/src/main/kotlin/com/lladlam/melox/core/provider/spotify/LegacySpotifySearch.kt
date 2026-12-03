@@ -96,7 +96,10 @@ internal object LegacySpotifySearch {
         write: suspend PluginMusicProvider.(() -> Boolean) -> Unit,
     ): Boolean = withContext(Dispatchers.IO) {
         val (plugin, current) = select(context, route, capability) ?: return@withContext false
+        // Once dispatched, a failure may follow a successful server-side write.
+        // Propagate it so the caller cannot repeat the write using the native provider.
         plugin.write(current)
+        check(current()) { "Spotify 账号或插件已切换" }
         true
     }
 

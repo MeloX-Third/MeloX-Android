@@ -55,6 +55,25 @@ class ProviderCollectionPagingTest {
     }
 
     @Test
+    fun spotifyAlbumUsesConsistentWindowsAcrossTransports() = runBlocking {
+        val album = MusicAlbumSummary(MusicResourceId(MusicSource.Spotify, "a".repeat(22)), "Album")
+        val requests = mutableListOf<Pair<Int, Int>>()
+        val provider = object : AlbumCapability {
+            override suspend fun albumDetail(album: MusicAlbumSummary, page: Int, pageSize: Int): MusicAlbumDetail {
+                requests += page to pageSize
+                val offset = (page - 1) * pageSize
+                val tracks = (offset until minOf(offset + pageSize, 51)).map { index ->
+                    MusicTrack(MusicResourceId(MusicSource.Spotify, "track-$index"), "Song", emptyList())
+                }
+                return MusicAlbumDetail(album, tracks, totalTracks = 51)
+            }
+        }
+        val result = provider.loadAllAlbumTracks(album)
+        assertEquals(listOf(1 to 50, 2 to 50), requests)
+        assertEquals((0..50).map { "track-$it" }, result.tracks.map { it.id.value })
+    }
+
+    @Test
     fun jellyfinAlbumContinuesAfterAFullServerPageWithoutATotal() = runBlocking {
         val album = MusicAlbumSummary(MusicResourceId(MusicSource.Jellyfin, "album"), "Album")
         val requests = mutableListOf<Pair<Int, Int>>()
