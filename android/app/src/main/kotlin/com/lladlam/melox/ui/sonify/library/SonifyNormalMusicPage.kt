@@ -40,16 +40,47 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.ui.glass.MeloXSymbol
+import com.lladlam.melox.ui.sonify.IndexedListResult
 import com.lladlam.melox.ui.sonify.Title
 import com.lladlam.melox.ui.sonify.rememberIndexScrollOffsetPx
 import com.lladlam.melox.ui.sonify.scrollToIndexedItem
 import com.lladlam.melox.ui.sonify.withNight
 import kotlinx.coroutines.launch
 
-private enum class SonifySongSort {
+/** Ordinals must line up with [SonifyLibrarySort], which drives the sort menu. */
+internal enum class SonifySongSort {
+    Default,
     Name,
     Artist,
     Duration,
+}
+
+internal fun sonifyNormalMusicOrder(
+    songs: List<SearchSong>,
+    sortOrdinal: Int,
+    descending: Boolean,
+    isSearching: Boolean,
+): IndexedListResult<SearchSong> = when (sortOrdinal) {
+    SonifySongSort.Name.ordinal -> sonifyAlphabetIndex(
+        items = songs,
+        descending = descending,
+        isSearching = isSearching,
+        keySelector = { it.name },
+    )
+
+    SonifySongSort.Artist.ordinal -> sonifyAlphabetIndex(
+        items = songs,
+        descending = descending,
+        isSearching = isSearching,
+        keySelector = { it.artists.substringBefore(" / ") },
+    )
+
+    SonifySongSort.Duration.ordinal -> {
+        val sorted = songs.sortedBy { it.durationMs }
+        IndexedListResult(if (descending) sorted.asReversed() else sorted, emptyList(), emptyList())
+    }
+
+    else -> IndexedListResult(if (descending) songs.asReversed() else songs, emptyList(), emptyList())
 }
 
 @Composable
@@ -67,7 +98,7 @@ internal fun SonifyNormalMusicPage(
     onRetry: (() -> Unit)? = null,
 ) {
     var searchText by rememberSaveable(title) { mutableStateOf("") }
-    var sortOrdinal by rememberSaveable(title) { mutableIntStateOf(SonifySongSort.Name.ordinal) }
+    var sortOrdinal by rememberSaveable(title) { mutableIntStateOf(SonifySongSort.Default.ordinal) }
     var descending by rememberSaveable(title) { mutableStateOf(false) }
 
     val filtered = remember(songs, searchText) {
@@ -78,30 +109,7 @@ internal fun SonifyNormalMusicPage(
         }
     }
     val indexed = remember(filtered, sortOrdinal, descending, searchText) {
-        when (sortOrdinal) {
-            SonifySongSort.Artist.ordinal -> sonifyAlphabetIndex(
-                items = filtered,
-                descending = descending,
-                isSearching = searchText.isNotBlank(),
-                keySelector = { it.artists.substringBefore(" / ") },
-            )
-
-            SonifySongSort.Duration.ordinal -> {
-                val sorted = filtered.sortedBy { it.durationMs }
-                com.lladlam.melox.ui.sonify.IndexedListResult(
-                    if (descending) sorted.asReversed() else sorted,
-                    emptyList(),
-                    emptyList(),
-                )
-            }
-
-            else -> sonifyAlphabetIndex(
-                items = filtered,
-                descending = descending,
-                isSearching = searchText.isNotBlank(),
-                keySelector = { it.name },
-            )
-        }
+        sonifyNormalMusicOrder(filtered, sortOrdinal, descending, isSearching = searchText.isNotBlank())
     }
     val currentItems = indexed.sortedItems
     val listState = rememberLazyListState()
