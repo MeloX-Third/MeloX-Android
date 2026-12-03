@@ -15,6 +15,11 @@ import com.lladlam.melox.core.plugin.PluginMusicProvider
 internal object LegacyPluginLyrics {
     private val bindings = listOf(
         LegacyPluginPlayback.Binding(
+            MusicSource.Spotify, "org.melox.spotify", Regex("[A-Za-z0-9]{22}"),
+            setOf("3bf194736e2dd6dadb778b71ef6716338de59ba4ced74780751fc2dbb406487e"),
+            preferenceSuffix = "legacy_lyrics",
+        ),
+        LegacyPluginPlayback.Binding(
             MusicSource.YouTubeMusic, "org.melox.youtube-music", Regex("[A-Za-z0-9_-]{11}"),
             setOf(LegacyYouTubeSearch.DIGEST),
             preferenceSuffix = "legacy_lyrics",
