@@ -1,6 +1,8 @@
 package com.lladlam.melox.playback
 
 import android.content.Context
+import com.lladlam.melox.core.provider.qishui.LegacyQishuiSearch
+import com.lladlam.melox.core.provider.qishui.QishuiSessionStore
 import com.lladlam.melox.core.provider.kugou.LegacyKugouSearch
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
@@ -11,6 +13,11 @@ import com.lladlam.melox.core.plugin.PluginMusicProvider
 
 internal object LegacyPluginLyrics {
     private val bindings = listOf(
+        LegacyPluginPlayback.Binding(
+            MusicSource.Qishui, "org.melox.qishui", Regex("[1-9][0-9]{0,31}"),
+            setOf(LegacyQishuiSearch.LRC_DIGEST),
+            preferenceSuffix = "legacy_lyrics",
+        ),
         LegacyPluginPlayback.Binding(
             MusicSource.QQMusic, "org.melox.qqmusic", Regex("[a-zA-Z0-9]{1,40}"),
             setOf(
@@ -64,7 +71,10 @@ internal object LegacyPluginLyrics {
         val binding = bindings.firstOrNull { it.legacy == resource.sourceId.builtIn } ?: return null
         if (!binding.accepts(resource.value)) return null
         binding.initialize(context)
+        if (!binding.enabled.value) return null
         val provider = MeloXMusicProviders.create(context)[binding.source] as? PluginMusicProvider ?: return null
-        return provider.takeIf { binding.approved(it.archiveDigest) && it.supports(MusicCapability.Lyrics) }
+        if (!binding.approved(provider.archiveDigest) || !provider.supports(MusicCapability.Lyrics)) return null
+        if (binding.legacy == MusicSource.Qishui && QishuiSessionStore.read(context).isLoggedIn) return null
+        return provider
     }
 }

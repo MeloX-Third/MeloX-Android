@@ -1395,7 +1395,8 @@ internal object MeloXProviderLyricsLoader {
             val match = crossProviderLyricMatches(snapshot, results)
                 .maxByOrNull { candidate -> trackMatchScore(snapshot, candidate) }
                 ?: continue
-            val document = runCatching { lyrics.lyrics(match) }.getOrNull()
+            val document = loadLegacyPluginLyrics(appContext, match)
+                ?: runCatching { lyrics.lyrics(match) }.getOrNull()
             if (document != null && document.lines.isNotEmpty()) {
                 return ResolvedLyrics(
                     document,
@@ -1550,9 +1551,9 @@ internal object MeloXProviderLyricsLoader {
         val plugin = LegacyPluginLyrics.provider(context, track.id) ?: return null
         return try {
             val mapped = track.copy(id = MusicResourceId(plugin.sourceId, track.id.value))
-            plugin.lyrics(mapped).withoutPlaceholderLyrics().takeIf {
-                it.lines.isNotEmpty() && LegacyPluginLyrics.provider(context, track.id) === plugin
-            }
+            val stillCurrent = { LegacyPluginLyrics.provider(context, track.id) === plugin }
+            plugin.lyrics(mapped, stillCurrent).withoutPlaceholderLyrics()
+                .takeIf { it.lines.isNotEmpty() && stillCurrent() }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

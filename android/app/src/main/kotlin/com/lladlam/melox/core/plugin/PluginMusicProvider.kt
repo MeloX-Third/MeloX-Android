@@ -330,10 +330,12 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         }
     }
 
-    override suspend fun lyrics(track: MusicTrack): LyricsDocument {
+    override suspend fun lyrics(track: MusicTrack): LyricsDocument = lyrics(track, null)
+
+    internal suspend fun lyrics(track: MusicTrack, stillCurrent: (() -> Boolean)?): LyricsDocument {
         require(PluginCapability.Lyrics in manifest.capabilities) { "UNSUPPORTED_OPERATION" }
         checkTrack(track)
-        val result = JSONObject(call(PluginCapability.Lyrics, "lyrics", trackJson(track)))
+        val result = JSONObject(call(PluginCapability.Lyrics, "lyrics", trackJson(track), stillCurrent = stillCurrent))
         require(!result.has("isUnsynchronized") || result.opt("isUnsynchronized") is Boolean)
         val lines = result.getJSONArray("lines")
         require(lines.length() <= 2000) { "too many lyric lines" }
