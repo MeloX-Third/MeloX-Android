@@ -106,8 +106,12 @@ class YouTubeMusicProvider(
     private fun requestKey(value: String): String =
         "$value:${YouTubeSessionStore.authFingerprint(appContext)}:${appContext.resources.configuration.locales[0].toLanguageTag()}"
 
+    private val legacySearch = LegacyYouTubeSearch(appContext)
+
     override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> =
-        search(query, page, pageSize, YouTube.SearchFilter.FILTER_SONG) { item -> (item as? SongItem)?.toMusicTrack() }
+        legacySearch.search(query, page, pageSize) {
+            search(query, page, pageSize, YouTube.SearchFilter.FILTER_SONG) { item -> (item as? SongItem)?.toMusicTrack() }
+        }
 
     override suspend fun searchPlaylists(query: String, page: Int, pageSize: Int): MusicPage<MusicPlaylistSummary> =
         search(query, page, pageSize, YouTube.SearchFilter.FILTER_COMMUNITY_PLAYLIST) { item ->
