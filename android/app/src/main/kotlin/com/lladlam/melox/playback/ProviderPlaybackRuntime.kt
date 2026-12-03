@@ -23,6 +23,10 @@ object ProviderPlaybackRuntime {
 
     internal fun legacyPlugin(source: SourceId): SourceId? {
         val binding = LegacyPluginPlayback.forLegacy(source.builtIn) ?: return null
+        if (!binding.enabled.value) return null
+        if (binding.legacy == MusicSource.Qishui && appContext?.let {
+                com.lladlam.melox.core.provider.qishui.QishuiSessionStore.read(it).isLoggedIn
+            } != false) return null
         val plugin = currentRegistry?.let { it[binding.source] }
             as? com.lladlam.melox.core.plugin.PluginMusicProvider ?: return null
         return plugin.sourceId.takeIf { binding.approved(plugin.archiveDigest) }

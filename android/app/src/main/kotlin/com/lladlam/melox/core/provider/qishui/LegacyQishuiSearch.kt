@@ -96,9 +96,10 @@ internal class LegacyQishuiSearch<P : Any>(
     companion object {
         const val DIGEST = "f2caf45136d33b738a4dd3b89658562a43aa400520e05c046977c71c870d3d38"
         const val LRC_DIGEST = "4a6883ec1e7f0388eb8110238b4b01e90f4ed1d77ca05c58925af74a6feb432f"
+        const val PLAYBACK_DIGEST = "ab2e3eb6ee54787d9498a10f5127e2290c33aa96d7db4c7659070b7b0d51ed81"
         val binding = Binding(
             MusicSource.Qishui, "org.melox.qishui", Regex("[1-9][0-9]{0,31}"),
-            setOf(DIGEST, LRC_DIGEST),
+            setOf(DIGEST, LRC_DIGEST, PLAYBACK_DIGEST),
             "legacy_guest_search",
         )
 

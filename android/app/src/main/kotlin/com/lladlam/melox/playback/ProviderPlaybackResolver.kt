@@ -25,6 +25,9 @@ import com.lladlam.melox.core.provider.bilibili.BilibiliSessionStore
 import com.lladlam.melox.core.provider.bilibili.LegacyBilibiliSearch
 import com.lladlam.melox.core.provider.jellyfin.JellyfinSessionStore
 import com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch
+import com.lladlam.melox.core.provider.qishui.QishuiApiClient
+import com.lladlam.melox.core.provider.qishui.QishuiSessionStore
+import kotlinx.coroutines.CancellationException
 import com.lladlam.melox.core.music.provider.MusicProviderRegistry
 import com.lladlam.melox.core.music.provider.PlaybackCapability
 import java.io.IOException
@@ -91,6 +94,7 @@ class ProviderPlaybackResolver(
                 when (legacy) {
                     MusicSource.Jellyfin -> resolveJellyfinRequest(dataSpec, id)?.let { return it }
                     MusicSource.Bilibili -> resolveBilibiliRequest(dataSpec, id)?.let { return it }
+                    MusicSource.Qishui -> resolveQishuiRequest(dataSpec, id, replacement)?.let { return it }
                     else -> return resolveDynamicRequest(dataSpec, replacement, legacyDownload = id)
                 }
             }
@@ -164,6 +168,42 @@ class ProviderPlaybackResolver(
                 }
             }
         }
+    }
+
+    private fun resolveQishuiRequest(dataSpec: DataSpec, id: MusicResourceId, source: SourceId): DataSpec? {
+        localSourceProvider(id)?.let { return dataSpec.buildUpon().setUri(it).setKey(it.toString()).build() }
+        val context = ProviderPlaybackRuntime.appContext ?: return null
+        val session = QishuiSessionStore.read(context)
+        if (session.isLoggedIn) return null
+        val binding = LegacyPluginPlayback.forLegacy(MusicSource.Qishui) ?: return null
+        val plugin = providers[source] as? PluginMusicProvider ?: return null
+        val generation = providers.generation
+        fun stillCurrent() = binding.approved(plugin.archiveDigest) && providers.generation == generation &&
+            providers[source] === plugin && QishuiSessionStore.read(context) == session
+        if (!plugin.supports(MusicCapability.Playback) || !stillCurrent()) return null
+        val uri = dataSpec.uri
+        val track = MusicTrack(MusicResourceId(source, id.value), uri.getQueryParameter(TrackTitleQuery).orEmpty(),
+            emptyList(), durationMs = uri.getQueryParameter(TrackDurationQuery)?.toLongOrNull())
+        val quality = currentQuality(uri)
+        val result = try {
+            runBlocking(Dispatchers.IO) {
+                kotlinx.coroutines.withTimeoutOrNull(PROVIDER_RESOLVE_TIMEOUT_MS) {
+                    plugin.resolvePlayback(track, quality, ::stillCurrent)
+                }
+            } as? PlaybackResolution.Playable
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        if (!stillCurrent() || result.credentialReference != null ||
+            result.expiresAtEpochMs?.let { it <= System.currentTimeMillis() } == true) return null
+        result.actualQuality?.let { ProviderPlaybackQualityRuntime.recordActual(id, quality, it) }
+        val headers = result.requestHeaders + ("User-Agent" to QishuiApiClient.WebAgent)
+        return dataSpec.buildUpon().setUri(result.url).setHttpRequestHeaders(headers)
+            .setCustomData(PluginMediaRequest(plugin, providers, generation, remainsApproved = ::stillCurrent,
+                reResolve = { resolveDataSpec(dataSpec) }))
+            .setKey("plugin:${source.value}:$generation:${result.url}").build()
     }
 
     private fun resolveDynamicRequest(dataSpec: DataSpec, source: SourceId, expected: PluginMusicProvider? = null,

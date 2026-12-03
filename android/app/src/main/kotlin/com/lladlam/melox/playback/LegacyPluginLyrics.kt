@@ -15,7 +15,7 @@ internal object LegacyPluginLyrics {
     private val bindings = listOf(
         LegacyPluginPlayback.Binding(
             MusicSource.Qishui, "org.melox.qishui", Regex("[1-9][0-9]{0,31}"),
-            setOf(LegacyQishuiSearch.LRC_DIGEST),
+            setOf(LegacyQishuiSearch.LRC_DIGEST, LegacyQishuiSearch.PLAYBACK_DIGEST),
             preferenceSuffix = "legacy_lyrics",
         ),
         LegacyPluginPlayback.Binding(
