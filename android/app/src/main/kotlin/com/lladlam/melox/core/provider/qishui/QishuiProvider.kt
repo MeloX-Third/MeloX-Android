@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.provider.qishui
 
+import android.content.Context
 import com.lladlam.melox.core.lyrics.LrcLyricsParser
 import com.lladlam.melox.core.lyrics.LyricsDocument
 import com.lladlam.melox.core.music.model.*
@@ -9,6 +10,7 @@ import okhttp3.OkHttpClient
 class QishuiProvider(
     sessionProvider: () -> QishuiSession,
     httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
+    context: Context? = null,
 ) : MusicProvider, SearchCapability, PlaybackCapability, LyricsCapability, HomeFeedCapability, PlaylistCapability, UserLibraryCapability {
     override val source = MusicSource.Qishui
     override val displayName = source.displayName
@@ -16,7 +18,11 @@ class QishuiProvider(
         MusicCapability.HomeRecommendations, MusicCapability.Playlists, MusicCapability.Library)
     private val api = QishuiApiClient(sessionProvider, httpClient)
 
-    override suspend fun searchSongs(query: String, page: Int, pageSize: Int) = api.search(query, page, pageSize)
+    private val legacySearch = context?.let { LegacyQishuiSearch.create(it.applicationContext, sessionProvider) }
+
+    override suspend fun searchSongs(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> =
+        legacySearch?.search(query, page, pageSize) { snapshot -> api.search(query, page, pageSize, snapshot) }
+            ?: api.search(query, page, pageSize)
     override suspend fun homeFeed(playlistLimit: Int, newSongLimit: Int, rankingLimit: Int) = api.home(playlistLimit)
     override suspend fun playlistDetail(playlist: MusicPlaylistSummary, page: Int, pageSize: Int) = api.playlist(playlist, page, pageSize)
     override suspend fun accountSummary() = api.profile()

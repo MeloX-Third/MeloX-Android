@@ -33,11 +33,10 @@ internal class QishuiApiClient(
 
     private suspend fun request(
         path: String, params: Map<String, String> = emptyMap(), body: RequestBody? = null,
-        app: Boolean = false, cookie: String? = null,
+        app: Boolean = false, cookie: String? = null, session: QishuiSession = sessionProvider(),
     ): Pair<JSONObject, String> = withContext(Dispatchers.IO) {
         val url = (if (app) "https://beta-luna.douyin.com" else "https://api.qishui.com").toHttpUrl().newBuilder()
             .encodedPath(path).apply { params.forEach { (key, value) -> addQueryParameter(key, value) } }.build()
-        val session = sessionProvider()
         val builder = Request.Builder().url(url).header("Accept", "application/json")
             .header("User-Agent", if (path.startsWith("/passport") || path.contains("/h5/")) WebAgent else if (app) "Luna/19.1.0 Android" else "LunaPC/3.0.0(290101097)")
         val credentials = cookie
@@ -75,11 +74,12 @@ internal class QishuiApiClient(
 
     private suspend fun post(path: String, body: JSONObject) = request(path, body = body.toString().toRequestBody(Json), app = true).first
 
-    suspend fun search(query: String, page: Int, pageSize: Int): MusicPage<MusicTrack> {
+    suspend fun search(
+        query: String, page: Int, pageSize: Int, session: QishuiSession = sessionProvider(),
+    ): MusicPage<MusicTrack> {
         val size = pageSize.coerceIn(1, 50)
         if (query.isBlank()) return MusicPage(emptyList(), page, size, 0, false)
-        val session = sessionProvider()
-        val key = "search:$query:"
+        val key = "search:${query.trim()}:$size:"
         val cursor = if (page <= 1) "0" else cursors["$key$page"] ?: return MusicPage(emptyList(), page, size, hasMore = false)
         val params = mapOf(
             "aid" to "386088", "app_name" to "luna_pc", "region" to "cn", "geo_region" to "cn", "os_region" to "cn",
@@ -88,11 +88,12 @@ internal class QishuiApiClient(
             "ac" to "wifi", "tz_name" to "Asia/Shanghai", "device_platform" to "windows", "device_type" to "Windows",
             "os_version" to "Windows 11", "q" to query.trim(), "cursor" to cursor, "search_method" to "input",
         )
-        val body = request("/luna/pc/search/track", params).first
+        val body = request("/luna/pc/search/track", params, session = session).first
         val tracks = QishuiParsing.searchResources(body).mapNotNull(QishuiParsing::track).distinctBy { it.id }
         val next = QishuiParsing.text(body, "next_cursor").ifBlank { QishuiParsing.text(body, "cursor") }
         val more = body.optBoolean("has_more", false) && next.isNotBlank() && next != cursor && tracks.isNotEmpty()
-        if (more) cursors["$key${page + 1}"] = next
+        if (more) cursors["$key${page.coerceAtLeast(1) + 1}"] = next
+        else cursors.remove("$key${page.coerceAtLeast(1) + 1}")
         // Search batch size is determined by upstream, so never discard returned items.
         return MusicPage(tracks, page, tracks.size.coerceAtLeast(size), hasMore = more)
     }

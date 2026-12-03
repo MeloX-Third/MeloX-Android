@@ -128,7 +128,7 @@ object MeloXMusicProviders {
             ))
             if (forPlayback) add(KugouProvider({ PlaybackAccountStore.kugouSession(context) }, httpClient, context))
             add(liteProvider(context, httpClient))
-            add(QishuiProvider({ QishuiSessionStore.read(context) }, httpClient))
+            add(QishuiProvider({ QishuiSessionStore.read(context) }, httpClient, context))
             add(KuwoProviderRegistration.create(context, httpClient, forPlayback))
             add(AppleMusicApiClient({ AppleMusicSessionStore.read(context) }, httpClient))
             add(BilibiliProvider(
