@@ -203,9 +203,14 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     }
     override suspend fun rankingTracks(ranking: MusicRankingSummary, page: Int, pageSize: Int): MusicPage<MusicTrack> = codec.tracks(
         detail(PluginCapability.Rankings, "rankingTracks", ranking.id, page, pageSize), page, pageSize)
-    override suspend fun homeFeed(playlistLimit: Int, newSongLimit: Int, rankingLimit: Int): MusicHomeFeed {
+    override suspend fun homeFeed(playlistLimit: Int, newSongLimit: Int, rankingLimit: Int): MusicHomeFeed =
+        homeFeed(playlistLimit, newSongLimit, rankingLimit, null)
+
+    internal suspend fun homeFeed(
+        playlistLimit: Int, newSongLimit: Int, rankingLimit: Int, stillCurrent: (() -> Boolean)?,
+    ): MusicHomeFeed {
         require(playlistLimit in 0..100 && newSongLimit in 0..100 && rankingLimit in 0..100)
-        val value = JSONObject(call(PluginCapability.HomeFeed, "homeFeed", playlistLimit, newSongLimit, rankingLimit))
+        val value = JSONObject(call(PluginCapability.HomeFeed, "homeFeed", playlistLimit, newSongLimit, rankingLimit, stillCurrent = stillCurrent))
         return MusicHomeFeed(codec.list(value, "recommendedPlaylists", playlistLimit, codec::playlist),
             codec.list(value, "newSongs", newSongLimit, codec::track), codec.list(value, "rankings", rankingLimit, codec::ranking))
     }
