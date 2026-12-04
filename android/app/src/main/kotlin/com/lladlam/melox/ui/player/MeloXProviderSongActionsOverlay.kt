@@ -81,12 +81,14 @@ import com.lladlam.melox.core.network.NeteaseFavoriteSync
 import com.lladlam.melox.core.provider.bilibili.BilibiliLyricOffsetStore
 import com.lladlam.melox.core.provider.local.LocalRecognitionCoordinator
 import com.lladlam.melox.core.download.MeloXProviderDownloadStore
+import com.lladlam.melox.core.download.formatDownloadProgressDetail
 import com.lladlam.melox.ui.glass.MeloXActionIcon
 import com.lladlam.melox.ui.animation.meloXPanelEnter
 import com.lladlam.melox.ui.animation.meloXPanelExit
 import com.lladlam.melox.ui.glass.MeloXIosGroupedList
 import com.lladlam.melox.ui.glass.MeloXIosListRow
 import com.lladlam.melox.ui.glass.MeloXLiquidSlider
+import com.lladlam.melox.ui.glass.MeloXThinProgressBar
 import com.lladlam.melox.ui.search.MeloXSearchLaunchBus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -344,20 +346,55 @@ internal fun MeloXProviderSongActionsOverlay(
                                 }
 
                                 if (downloadCapability != null) {
-                                    downloadStore.errorFor(identity)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                                    downloadStore.errorFor(identity)?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
+                                    val activeProgress = downloadStore.progressFor(identity)
+                                    val preparingText = stringResource(R.string.library_preparing)
+                                    val downloadTitle = when {
+                                        downloaded -> stringResource(R.string.player_delete_download)
+                                        downloading -> activeProgress?.fractionCompleted?.let { fraction ->
+                                            "正在下载 ${(fraction * 100).toInt()}%"
+                                        } ?: stringResource(R.string.player_downloading)
+                                        else -> stringResource(R.string.player_download_local)
+                                    }
+                                    val downloadSubtitle = if (downloading && activeProgress != null) {
+                                        formatDownloadProgressDetail(
+                                            activeProgress.receivedByteCount,
+                                            activeProgress.expectedByteCount,
+                                            activeProgress.bytesPerSecond,
+                                            preparingText,
+                                        )
+                                    } else {
+                                        null
+                                    }
                                     ProviderActionItem(
-                                        title = when {
-                                            downloaded -> stringResource(R.string.player_delete_download)
-                                            downloading -> stringResource(R.string.player_downloading)
-                                            else -> stringResource(R.string.player_download_local)
-                                        },
+                                        title = downloadTitle,
+                                        subtitle = downloadSubtitle,
                                         symbol = if (downloaded) "✓" else "↓",
                                         enabled = !downloading,
+                                        trailing = if (downloading) {
+                                            {
+                                                Text(
+                                                    stringResource(R.string.action_cancel),
+                                                    color = Color(0xFFFF6B72),
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.clickable { downloadStore.cancel(identity) }.padding(vertical = 4.dp),
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
                                     ) {
                                         if (downloaded) downloadStore.remove(identity) else {
                                             downloadStore.start(actionTrack)
                                             actionStatus = context.getString(R.string.player_download_queued, identity.sourceId.displayName)
                                         }
+                                    }
+                                    if (downloading) {
+                                        MeloXThinProgressBar(
+                                            fraction = activeProgress?.fractionCompleted,
+                                            modifier = Modifier.padding(start = 50.dp, end = 16.dp, bottom = 10.dp),
+                                        )
                                     }
                                 }
 
@@ -680,12 +717,15 @@ private fun ProviderActionHeader(
 private fun ProviderActionItem(
     title: String,
     symbol: String,
+    subtitle: String? = null,
     enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val foreground = MaterialTheme.colorScheme.onSurface
     MeloXIosListRow(
         title = title,
+        subtitle = subtitle,
         leading = {
             MeloXActionIcon(
                 token = symbol,
@@ -694,6 +734,7 @@ private fun ProviderActionItem(
                 modifier = Modifier.size(22.dp),
             )
         },
+        trailing = trailing,
         onClick = if (enabled) onClick else null,
         showTopSeparator = true,
     )

@@ -66,6 +66,7 @@ import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.audio.MusicQualityPreferences
 import com.lladlam.melox.core.download.MeloXDownloadPlaylistRef
 import com.lladlam.melox.core.download.MeloXDownloadStore
+import com.lladlam.melox.core.download.formatDownloadProgressDetail
 import com.lladlam.melox.core.library.NeteaseLibraryClient
 import com.lladlam.melox.core.library.NeteasePlaylistSummary
 import com.lladlam.melox.core.model.SearchSong
@@ -91,6 +92,7 @@ import com.lladlam.melox.ui.glass.MeloXIosGroupedList
 import com.lladlam.melox.ui.glass.MeloXIosListRow
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
+import com.lladlam.melox.ui.glass.MeloXThinProgressBar
 import com.lladlam.melox.ui.animation.meloXPanelEnter
 import com.lladlam.melox.ui.animation.meloXPanelExit
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +115,11 @@ private enum class SongActionPage {
 private data class MeloXMoreAction(
     val title: String,
     val symbol: MeloXSymbol,
+    val subtitle: String? = null,
+    val progressFraction: Float? = null,
+    val showProgress: Boolean = false,
+    val paused: Boolean = false,
+    val trailing: (@Composable () -> Unit)? = null,
     val onClick: () -> Unit,
 )
 
@@ -307,7 +314,7 @@ fun MeloXSongActionsOverlay(
                                 SongActionPage.ListenTogether -> stringResource(R.string.player_listen_together)
                             },
                         )
-                        message?.let {
+                        (message ?: downloads.errorMessage)?.let {
                             Text(
                                 it,
                                 color = Color(0xFFFF8A90),
@@ -319,6 +326,10 @@ fun MeloXSongActionsOverlay(
                         when (target) {
                             SongActionPage.Main -> {
                                 Text(stringResource(R.string.player_more_actions), Modifier.padding(bottom = 10.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                val activeDownload = downloads.activeDownloads[song.id]
+                                val pausedDownload = downloads.pausedDownloads[song.id]
+                                val downloaded = downloads.contains(song.id)
+                                val preparingText = stringResource(R.string.library_preparing)
                                 // ★ 平板双栏专属：⋯ 里补一条进「天际歌词」的通道（2026-10-07）。
                                 //   放**第一条** —— 它切的是"整屏呈现方式"，与下面那一串歌曲操作不是
                                 //   一类，混在中间会找不到。`onShowSkyline == null`（手机 / 竖屏）时
@@ -339,8 +350,74 @@ fun MeloXSongActionsOverlay(
                                         if (playbackState != null) playbackState.addCurrentToQueue() else PlaybackCommands.addToQueue(context, song)
                                         onDismiss()
                                     },
-                                    MeloXMoreAction(if (downloads.contains(song.id)) stringResource(R.string.player_delete_download) else stringResource(R.string.player_download_song), if (downloads.contains(song.id)) MeloXSymbol.Trash else MeloXSymbol.Download) {
-                                        if (downloads.contains(song.id)) downloads.remove(song.id) else downloads.start(song, MusicQualityPreferences.read(app), sourcePlaylist)
+                                    when {
+                                        downloaded -> MeloXMoreAction(
+                                            title = stringResource(R.string.player_delete_download),
+                                            symbol = MeloXSymbol.Trash,
+                                        ) { downloads.remove(song.id) }
+                                        activeDownload != null -> MeloXMoreAction(
+                                            title = activeDownload.fractionCompleted?.let { fraction ->
+                                                "正在下载 ${(fraction * 100).toInt()}%"
+                                            } ?: stringResource(R.string.player_downloading),
+                                            symbol = MeloXSymbol.Download,
+                                            subtitle = formatDownloadProgressDetail(
+                                                activeDownload.receivedByteCount,
+                                                activeDownload.expectedByteCount,
+                                                activeDownload.bytesPerSecond,
+                                                preparingText,
+                                            ),
+                                            progressFraction = activeDownload.fractionCompleted,
+                                            showProgress = true,
+                                            trailing = {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        stringResource(R.string.action_pause),
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier.clickable { downloads.pause(song.id) }.padding(vertical = 4.dp),
+                                                    )
+                                                    Text(
+                                                        stringResource(R.string.action_cancel),
+                                                        color = Color(0xFFFF6B72),
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier.clickable { downloads.cancel(song.id) }.padding(vertical = 4.dp),
+                                                    )
+                                                }
+                                            },
+                                        ) { downloads.pause(song.id) }
+                                        pausedDownload != null -> MeloXMoreAction(
+                                            title = pausedDownload.fractionCompleted?.let { fraction ->
+                                                "已暂停 · ${(fraction * 100).toInt()}%"
+                                            } ?: stringResource(R.string.library_paused),
+                                            symbol = MeloXSymbol.Download,
+                                            subtitle = formatDownloadProgressDetail(
+                                                pausedDownload.receivedByteCount,
+                                                pausedDownload.expectedByteCount,
+                                                0L,
+                                                preparingText,
+                                            ) + " · 点击恢复",
+                                            progressFraction = pausedDownload.fractionCompleted,
+                                            showProgress = true,
+                                            paused = true,
+                                            trailing = {
+                                                Text(
+                                                    stringResource(R.string.action_cancel),
+                                                    color = Color(0xFFFF6B72),
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.clickable { downloads.cancel(song.id) }.padding(vertical = 4.dp),
+                                                )
+                                            },
+                                        ) { downloads.resume(song.id) }
+                                        else -> MeloXMoreAction(
+                                            title = stringResource(R.string.player_download_song),
+                                            symbol = MeloXSymbol.Download,
+                                        ) {
+                                            message = null
+                                            downloads.start(song, MusicQualityPreferences.read(app), sourcePlaylist)
+                                        }
                                     },
                                     MeloXMoreAction(stringResource(R.string.player_add_to_playlist), MeloXSymbol.AddToPlaylist) {
                                         page = SongActionPage.AddToPlaylist
@@ -448,12 +525,23 @@ fun MeloXSongActionsOverlay(
                                 }
                                 MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
                                     actions.forEachIndexed { index, action ->
-                                        MeloXIosListRow(
-                                            title = action.title,
-                                            leading = { MeloXSymbolIcon(action.symbol, Modifier.size(22.dp), MaterialTheme.colorScheme.onSurface, iconSize = 21.sp) },
-                                            showTopSeparator = index > 0,
-                                            onClick = action.onClick,
-                                        )
+                                        Column {
+                                            MeloXIosListRow(
+                                                title = action.title,
+                                                subtitle = action.subtitle,
+                                                leading = { MeloXSymbolIcon(action.symbol, Modifier.size(22.dp), MaterialTheme.colorScheme.onSurface, iconSize = 21.sp) },
+                                                trailing = action.trailing,
+                                                showTopSeparator = index > 0,
+                                                onClick = action.onClick,
+                                            )
+                                            if (action.showProgress) {
+                                                MeloXThinProgressBar(
+                                                    fraction = action.progressFraction,
+                                                    paused = action.paused,
+                                                    modifier = Modifier.padding(start = 50.dp, end = 16.dp, bottom = 10.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

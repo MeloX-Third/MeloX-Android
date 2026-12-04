@@ -2,6 +2,7 @@ package com.lladlam.melox.core.download
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
@@ -40,6 +41,17 @@ data class MeloXProviderDownloadedSong(
     val downloadedAt: Long,
 )
 
+data class MeloXProviderActiveDownload(
+    val track: MusicTrack,
+    val quality: AudioQualityTier,
+    val receivedByteCount: Long = 0L,
+    val expectedByteCount: Long? = null,
+    val bytesPerSecond: Long = 0L,
+) {
+    val fractionCompleted: Float?
+        get() = computeDownloadFraction(receivedByteCount, expectedByteCount)
+}
+
 /** Persistent download store for provider-native IDs. Legacy NetEase downloads stay untouched. */
 class MeloXProviderDownloadStore private constructor(context: Context) {
     private val app = context.applicationContext
@@ -57,6 +69,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
 
     val downloads = mutableStateListOf<MeloXProviderDownloadedSong>()
     val activeDownloads = mutableStateMapOf<String, Boolean>()
+    val activeProgress = mutableStateMapOf<String, MeloXProviderActiveDownload>()
     val downloadErrors = mutableStateMapOf<String, String>()
     data class Attempt(val track: MusicTrack, val quality: AudioQualityTier, val revision: String = java.util.UUID.randomUUID().toString(),
         val accountScope: String? = null)
@@ -116,7 +129,10 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
     } == true
 
     fun isDownloading(id: MusicResourceId): Boolean = activeDownloads[key(id)] == true
+    fun progressFor(id: MusicResourceId): MeloXProviderActiveDownload? = activeProgress[key(id)]
     fun errorFor(id: MusicResourceId): String? = downloadErrors[key(id)]
+    val aggregateDownloadBytesPerSecond: Long
+        get() = activeProgress.values.sumOf { it.bytesPerSecond }
 
     fun recordFor(id: MusicResourceId): MeloXProviderDownloadedSong? = recordsByKey[key(id)]
 
@@ -167,6 +183,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         val attempt = Attempt(track, quality, accountScope = expectedAccountScope)
         attempts[idKey] = attempt
         activeDownloads[idKey] = true
+        activeProgress[idKey] = MeloXProviderActiveDownload(track, quality)
         downloadErrors.remove(idKey)
         val entered = java.util.concurrent.atomic.AtomicBoolean()
         val downloadJob = scope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
@@ -282,6 +299,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 }
                 if (jobs.remove(idKey, downloadJob)) {
                     activeDownloads.remove(idKey)
+                    activeProgress.remove(idKey)
                 }
             }
         }
@@ -311,8 +329,27 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 if (resolution == PlaybackResolution.LoginRequired) "LOGIN_REQUIRED" else "DOWNLOAD_FAILED")
             val destination = File(directory, "${digest(key(track.id))}.${extensionFor(playable.format)}")
             val job = kotlinx.coroutines.currentCoroutineContext()[Job]!!
+            val idKey = key(track.id)
+            val startedAt = SystemClock.elapsedRealtime()
+            val onProgress: (Long, Long?) -> Unit = { received, expected ->
+                val elapsed = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1L)
+                val speed = if (received > 0L) received * 1_000L / elapsed else 0L
+                scope.launch(Dispatchers.Main.immediate) {
+                    if (jobs[idKey] === job && activeDownloads[idKey] == true) {
+                        activeProgress[idKey] = MeloXProviderActiveDownload(
+                            track = track,
+                            quality = quality,
+                            receivedByteCount = received,
+                            expectedByteCount = expected,
+                            bytesPerSecond = speed,
+                        )
+                    }
+                }
+            }
             try {
-                kotlinx.coroutines.runInterruptible { download(playable, destination, provider, quality, accountScope) { job.isActive } }
+                kotlinx.coroutines.runInterruptible {
+                    download(playable, destination, provider, quality, accountScope, { job.isActive }, onProgress)
+                }
                 return playable to destination
             } catch (rejected: PluginDownloadTransfer.AccessRejected) {
                 val plugin = provider as? com.lladlam.melox.core.plugin.PluginMusicProvider ?: throw rejected
@@ -328,14 +365,26 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         digest(id.sourceId.value + "\n" + selected.orEmpty())
     }
 
-    private fun download(resolution: PlaybackResolution.Playable, destination: File, provider: com.lladlam.melox.core.music.provider.MusicProvider, quality: AudioQualityTier, accountScope: String?, isActive: () -> Boolean) {
+    private fun download(
+        resolution: PlaybackResolution.Playable,
+        destination: File,
+        provider: com.lladlam.melox.core.music.provider.MusicProvider,
+        quality: AudioQualityTier,
+        accountScope: String?,
+        isActive: () -> Boolean,
+        onProgress: (Long, Long?) -> Unit,
+    ) {
         destination.parentFile?.mkdirs()
         val uri = Uri.parse(resolution.url)
         val plugin = provider as? com.lladlam.melox.core.plugin.PluginMusicProvider
         if (uri.scheme == "file" && plugin == null) {
-            File(requireNotNull(uri.path)).inputStream().use { input ->
+            val source = File(requireNotNull(uri.path))
+            val expected = source.length().takeIf { it > 0L }
+            onProgress(0L, expected)
+            source.inputStream().use { input ->
                 destination.outputStream().use { output -> input.copyTo(output) }
             }
+            onProgress(destination.length(), expected ?: destination.length().takeIf { it > 0L })
             return
         }
         val request = Request.Builder().url(resolution.url).apply {
@@ -351,27 +400,39 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             PluginDownloadTransfer.run(client, request, destination,
                 scope = { plugin.downloadResumeScope()?.let { digest(it + ":" + quality.name) } },
                 active = { isActive() && registry.generation == generation && registry[provider.sourceId] === provider },
-                discard = { !isActive() })
+                discard = { !isActive() },
+                onProgress = onProgress)
             return
         }
         client.newCall(request).execute().use { response ->
             check(response.isSuccessful) { "下载失败: HTTP ${response.code}" }
             val body = requireNotNull(response.body) { "下载响应为空" }
+            val expected = body.contentLength().takeIf { it > 0L }
+            onProgress(0L, expected)
             body.byteStream().use { input -> destination.outputStream().use { output ->
                 val buffer = ByteArray(8192)
                 var total = 0L
+                var lastPublished = 0L
+                var lastPublishedAt = SystemClock.elapsedRealtime()
                 while (true) {
                     check(isActive() && !Thread.currentThread().isInterrupted) { "download cancelled" }
                     val count = input.read(buffer)
                     if (count < 0) break
+                    total += count
                     if (plugin != null) {
-                        total += count
                         check(total <= 512L * 1024 * 1024) { "plugin download quota exceeded" }
                         check(registry.generation == generation && registry[provider.sourceId] === provider) { "plugin changed during download" }
                     }
                     output.write(buffer, 0, count)
+                    val now = SystemClock.elapsedRealtime()
+                    if (total - lastPublished >= 64L * 1024L || now - lastPublishedAt >= 120L) {
+                        lastPublished = total
+                        lastPublishedAt = now
+                        onProgress(total, expected)
+                    }
                 }
                 if (plugin != null) check(total > 0 && registry.generation == generation && registry[provider.sourceId] === provider) { "invalid or revoked download" }
+                if (total > 0L) onProgress(total, expected ?: total)
             } }
         }
         } catch (error: Throwable) { if (plugin != null) destination.delete(); throw error }

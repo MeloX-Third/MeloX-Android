@@ -8,8 +8,11 @@ import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import com.lladlam.melox.core.account.NeteaseSessionStore
@@ -84,8 +87,7 @@ data class MeloXActiveDownload(
     val bytesPerSecond: Long = 0L,
 ) {
     val fractionCompleted: Float?
-        get() = expectedByteCount?.takeIf { it > 0L }
-            ?.let { (receivedByteCount.toDouble() / it.toDouble()).coerceIn(0.0, 1.0).toFloat() }
+        get() = computeDownloadFraction(receivedByteCount, expectedByteCount)
 }
 
 /**
@@ -120,7 +122,7 @@ class MeloXDownloadStore private constructor(private val context: Context) {
     val activeDownloads = mutableStateMapOf<Long, MeloXActiveDownload>()
     /** Paused downloads keep their song/quality so the UI can offer a resume action. */
     val pausedDownloads = mutableStateMapOf<Long, MeloXActiveDownload>()
-    var errorMessage: String? = null
+    var errorMessage by mutableStateOf<String?>(null)
         private set
 
     init {
@@ -460,11 +462,21 @@ class MeloXDownloadStore private constructor(private val context: Context) {
                         throw IOException("下载文件超过大小限制")
                     }
                     val startedAt = SystemClock.elapsedRealtime()
+                    withContext(Dispatchers.Main) {
+                        activeDownloads[song.id] = MeloXActiveDownload(
+                            song = resolvedSong,
+                            quality = quality,
+                            receivedByteCount = 0L,
+                            expectedByteCount = expected,
+                            bytesPerSecond = 0L,
+                        )
+                    }
                     temp.outputStream().buffered().use { output ->
                         body.byteStream().use { input ->
                             val buffer = ByteArray(DEFAULT_BUFFER_SIZE * 4)
                             var received = 0L
                             var lastPublished = 0L
+                            var lastPublishedAt = startedAt
                             while (true) {
                                 val count = input.read(buffer)
                                 if (count < 0) break
@@ -473,9 +485,11 @@ class MeloXDownloadStore private constructor(private val context: Context) {
                                     throw IOException("下载文件超过大小限制")
                                 }
                                 output.write(buffer, 0, count)
-                                if (received - lastPublished >= 256L * 1024L) {
+                                val now = SystemClock.elapsedRealtime()
+                                if (received - lastPublished >= 64L * 1024L || now - lastPublishedAt >= 120L) {
                                     lastPublished = received
-                                    val elapsed = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1L)
+                                    lastPublishedAt = now
+                                    val elapsed = (now - startedAt).coerceAtLeast(1L)
                                     val speed = received * 1_000L / elapsed
                                     withContext(Dispatchers.Main) {
                                         activeDownloads[song.id] = MeloXActiveDownload(
@@ -486,6 +500,19 @@ class MeloXDownloadStore private constructor(private val context: Context) {
                                             bytesPerSecond = speed,
                                         )
                                     }
+                                }
+                            }
+                            if (received > 0L) {
+                                val elapsed = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1L)
+                                val speed = received * 1_000L / elapsed
+                                withContext(Dispatchers.Main) {
+                                    activeDownloads[song.id] = MeloXActiveDownload(
+                                        song = resolvedSong,
+                                        quality = quality,
+                                        receivedByteCount = received,
+                                        expectedByteCount = expected ?: received,
+                                        bytesPerSecond = speed,
+                                    )
                                 }
                             }
                             Triple(received, expected, resolvedSource)

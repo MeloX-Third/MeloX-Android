@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.platform.LocalContext
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.download.MeloXDownloadStore
+import com.lladlam.melox.core.download.MeloXProviderDownloadStore
 import com.lladlam.melox.core.library.NeteaseLibraryClient
 import com.lladlam.melox.core.library.NeteaseLibrarySnapshot
 import com.lladlam.melox.core.library.NeteasePlaylistSummary
@@ -174,9 +175,13 @@ internal fun SonifyLibraryHost(
 
     val likedSongs = snapshot?.likedSongs.orEmpty()
     val downloadStore = remember(appContext) { MeloXDownloadStore.get(appContext) }
+    val providerDownloads = remember(appContext) { MeloXProviderDownloadStore.get(appContext) }
     val downloadedSongs = downloadStore.downloads.map { it.song }
     val downloadedPlaylists = downloadStore.downloadedPlaylists
-    val activeDownloadCount = downloadStore.activeDownloads.size + downloadStore.pausedDownloads.size
+    val activeDownloadCount = downloadStore.activeDownloads.size +
+        downloadStore.pausedDownloads.size +
+        providerDownloads.activeDownloads.size +
+        providerDownloads.downloadErrors.size
     val localAlbums = remember(downloadedSongs) { buildSonifyLocalAlbums(downloadedSongs) }
     val localArtists = remember(downloadedSongs) { buildSonifyLocalArtists(downloadedSongs) }
     val unifiedFavoriteTracks = remember(MeloXUnifiedFavorites.revision, appContext) {
@@ -554,6 +559,7 @@ internal fun SonifyLibraryHost(
 
         SonifyLibraryRoute.DownloadProgress -> SonifyDownloadProgressPage(
             downloads = downloadStore,
+            providerDownloads = providerDownloads,
             onBack = { pop() },
         )
 

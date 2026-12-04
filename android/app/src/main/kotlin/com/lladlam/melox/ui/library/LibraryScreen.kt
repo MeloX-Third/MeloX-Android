@@ -128,6 +128,7 @@ import com.lladlam.melox.core.audio.MusicQualityPreferences
 import com.lladlam.melox.core.download.MeloXDownloadStore
 import com.lladlam.melox.core.download.MeloXDownloadPlaylistRef
 import com.lladlam.melox.core.download.MeloXProviderDownloadStore
+import com.lladlam.melox.core.download.formatDownloadProgressDetail
 import com.lladlam.melox.core.library.NeteaseLibraryClient
 import com.lladlam.melox.core.library.NeteaseLibraryCache
 import com.lladlam.melox.core.library.NeteaseLibrarySnapshot
@@ -182,6 +183,7 @@ import com.lladlam.melox.ui.glass.MeloXActionIcon
 import com.lladlam.melox.ui.glass.MeloXSwipeAction
 import com.lladlam.melox.ui.glass.MeloXSwipeActionRow
 import com.lladlam.melox.ui.glass.MeloXSymbol
+import com.lladlam.melox.ui.glass.MeloXThinProgressBar
 import com.lladlam.melox.ui.glass.MeloXShapes
 import com.lladlam.melox.ui.glass.MeloXTypography
 import com.lladlam.melox.ui.glass.meloXContentSurface
@@ -1033,11 +1035,30 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
   items(providerAttempts.entries.toList(), key = { "provider-attempt:${it.key}" }) { (key, attempt) ->
       val failure = providerDownloads.downloadErrors[key]
       val running = providerDownloads.activeDownloads[key] == true
+      val progress = providerDownloads.progressFor(attempt.track.id)
+      val preparingLabel = stringResource(R.string.library_preparing)
       Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
           Text(attempt.track.title, style = MaterialTheme.typography.titleSmall)
           Text(attempt.track.id.sourceId.value, style = MaterialTheme.typography.bodySmall)
-          Text(failure ?: if (running) "下载中或等待下载" else "正在完成任务",
-              color = if (failure != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+          val statusText = when {
+              failure != null -> failure
+              running && progress != null -> {
+                  val pct = progress.fractionCompleted?.let { "${(it * 100).toInt()}%" } ?: preparingLabel
+                  "$pct · ${formatDownloadProgressDetail(progress.receivedByteCount, progress.expectedByteCount, progress.bytesPerSecond, preparingLabel)}"
+              }
+              running -> stringResource(R.string.player_downloading)
+              else -> "正在完成任务"
+          }
+          Text(
+              statusText,
+              color = if (failure != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          if (running) {
+              MeloXThinProgressBar(
+                  fraction = progress?.fractionCompleted,
+                  modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+              )
+          }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               if (running) TextButton(onClick = { providerDownloads.cancel(attempt.track.id) }) { Text("取消下载") }
               else if (failure != null) {
@@ -1293,24 +1314,30 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
       )
   }
   items(active, key = { "active-${it.song.id}" }) { item ->
-      Row(Modifier.fillMaxWidth().height(66.dp), verticalAlignment = Alignment.CenterVertically) {
-          AsyncImage(
-              model = item.song.artworkUrl,
-              contentDescription = null,
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
-          )
-          Column(Modifier.weight(1f).padding(start = 12.dp)) {
-              Text(item.song.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-              val progress = item.fractionCompleted?.let { "${(it * 100).toInt()}%" } ?: stringResource(R.string.library_preparing)
-              Text(
-                  "$progress · ${formatDownloadSpeed(item.bytesPerSecond)} · ${item.quality.title}",
-                  color = MaterialTheme.colorScheme.onBackground.copy(alpha = .48f),
-                  fontSize = 12.sp,
+      Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+              AsyncImage(
+                  model = item.song.artworkUrl,
+                  contentDescription = null,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
               )
+              Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                  Text(item.song.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                  val progress = item.fractionCompleted?.let { "${(it * 100).toInt()}%" } ?: stringResource(R.string.library_preparing)
+                  Text(
+                      "$progress · ${formatDownloadSpeed(item.bytesPerSecond)} · ${item.quality.title}",
+                      color = MaterialTheme.colorScheme.onBackground.copy(alpha = .48f),
+                      fontSize = 12.sp,
+                  )
+              }
+              Text(stringResource(R.string.action_pause), color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { downloads.pause(item.song.id) }.padding(10.dp))
+              Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable { downloads.cancel(item.song.id) }.padding(10.dp))
           }
-          Text(stringResource(R.string.action_pause), color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { downloads.pause(item.song.id) }.padding(10.dp))
-          Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable { downloads.cancel(item.song.id) }.padding(10.dp))
+          MeloXThinProgressBar(
+              fraction = item.fractionCompleted,
+              modifier = Modifier.padding(start = 60.dp, top = 6.dp),
+          )
       }
   }
   if (paused.isNotEmpty()) {
@@ -1323,24 +1350,31 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore) {
           )
       }
       items(paused, key = { "paused-${it.song.id}" }) { item ->
-          Row(Modifier.fillMaxWidth().height(66.dp), verticalAlignment = Alignment.CenterVertically) {
-              AsyncImage(
-                  model = item.song.artworkUrl,
-                  contentDescription = null,
-                  contentScale = ContentScale.Crop,
-                  modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
-              )
-              Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                  Text(item.song.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                  val progress = item.fractionCompleted?.let { "${(it * 100).toInt()}%" } ?: stringResource(R.string.library_preparing)
-                  Text(
-                      "$progress · ${item.quality.title}",
-                      color = MaterialTheme.colorScheme.onBackground.copy(alpha = .48f),
-                      fontSize = 12.sp,
+          Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+              Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                  AsyncImage(
+                      model = item.song.artworkUrl,
+                      contentDescription = null,
+                      contentScale = ContentScale.Crop,
+                      modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
                   )
+                  Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                      Text(item.song.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                      val progress = item.fractionCompleted?.let { "${(it * 100).toInt()}%" } ?: stringResource(R.string.library_preparing)
+                      Text(
+                          "$progress · ${item.quality.title}",
+                          color = MaterialTheme.colorScheme.onBackground.copy(alpha = .48f),
+                          fontSize = 12.sp,
+                      )
+                  }
+                  Text(stringResource(R.string.action_resume), color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { downloads.resume(item.song.id) }.padding(10.dp))
+                  Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable { downloads.cancel(item.song.id) }.padding(10.dp))
               }
-              Text(stringResource(R.string.action_resume), color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { downloads.resume(item.song.id) }.padding(10.dp))
-              Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.error, modifier = Modifier.clickable { downloads.cancel(item.song.id) }.padding(10.dp))
+              MeloXThinProgressBar(
+                  fraction = item.fractionCompleted,
+                  paused = true,
+                  modifier = Modifier.padding(start = 60.dp, top = 6.dp),
+              )
           }
       }
   }

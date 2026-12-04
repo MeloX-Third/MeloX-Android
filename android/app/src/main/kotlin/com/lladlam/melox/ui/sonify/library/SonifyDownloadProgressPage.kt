@@ -38,6 +38,9 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.lladlam.melox.core.download.MeloXActiveDownload
 import com.lladlam.melox.core.download.MeloXDownloadStore
+import com.lladlam.melox.core.download.MeloXProviderActiveDownload
+import com.lladlam.melox.core.download.MeloXProviderDownloadStore
+import com.lladlam.melox.core.download.formatDownloadProgressDetail
 import com.lladlam.melox.ui.MeloXBottomContentClearance
 import com.lladlam.melox.ui.glass.MeloXIosGroupedList
 import com.lladlam.melox.ui.glass.MeloXPinnedListPage
@@ -49,17 +52,23 @@ import com.lladlam.melox.ui.glass.MeloXPinnedListPage
 @Composable
 internal fun SonifyDownloadProgressPage(
     downloads: MeloXDownloadStore,
+    providerDownloads: MeloXProviderDownloadStore? = null,
     onBack: () -> Unit,
 ) {
     val active = downloads.activeDownloads.values.toList()
     val paused = downloads.pausedDownloads.values.toList()
+    val providerAttempts = providerDownloads?.attempts?.entries?.toList().orEmpty()
+    val providerRunning = providerAttempts.filter { providerDownloads?.activeDownloads?.get(it.key) == true }
+    val providerFailed = providerAttempts.filter {
+        providerDownloads?.activeDownloads?.get(it.key) != true && providerDownloads?.downloadErrors?.get(it.key) != null
+    }
     MeloXPinnedListPage(
         title = "下载",
         onNavigateBack = onBack,
         bottomPadding = MeloXBottomContentClearance,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (active.isEmpty() && paused.isEmpty()) {
+        if (active.isEmpty() && paused.isEmpty() && providerRunning.isEmpty() && providerFailed.isEmpty()) {
             item("empty") {
                 MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surface) {
                     Text(
@@ -72,9 +81,10 @@ internal fun SonifyDownloadProgressPage(
             }
             return@MeloXPinnedListPage
         }
-        if (active.isNotEmpty()) {
+        val totalActive = active.size + providerRunning.size
+        if (totalActive > 0) {
             item("active-header") {
-                SectionLabel("正在下载 · ${active.size} 首")
+                SectionLabel("正在下载 · $totalActive 首")
             }
             item("active-group") {
                 MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surface) {
@@ -86,6 +96,38 @@ internal fun SonifyDownloadProgressPage(
                             onPause = { downloads.pause(item.song.id) },
                             onResume = null,
                             onCancel = { downloads.cancel(item.song.id) },
+                        )
+                    }
+                    providerRunning.forEachIndexed { index, (key, attempt) ->
+                        val progress = providerDownloads?.activeProgress?.get(key)
+                        ProviderDownloadProgressSection(
+                            title = attempt.track.title,
+                            subtitle = attempt.track.artistText.ifBlank { attempt.track.id.sourceId.displayName },
+                            artworkUrl = attempt.track.artworkUrl,
+                            progress = progress,
+                            error = null,
+                            showSeparator = active.isNotEmpty() || index > 0,
+                            onRetry = null,
+                            onCancel = { providerDownloads?.cancel(attempt.track.id) },
+                        )
+                    }
+                }
+            }
+        }
+        if (providerFailed.isNotEmpty() && providerDownloads != null) {
+            item("provider-failed-header") { SectionLabel("下载失败 · ${providerFailed.size} 首") }
+            item("provider-failed-group") {
+                MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surface) {
+                    providerFailed.forEachIndexed { index, (key, attempt) ->
+                        ProviderDownloadProgressSection(
+                            title = attempt.track.title,
+                            subtitle = attempt.track.artistText.ifBlank { attempt.track.id.sourceId.displayName },
+                            artworkUrl = attempt.track.artworkUrl,
+                            progress = null,
+                            error = providerDownloads.downloadErrors[key],
+                            showSeparator = index > 0,
+                            onRetry = { providerDownloads.retry(attempt.track.id) },
+                            onCancel = { providerDownloads.dismissError(attempt.track.id) },
                         )
                     }
                 }
@@ -197,6 +239,88 @@ private fun DownloadProgressSection(
             if (onPause != null) ActionText(if (paused) "继续" else "暂停", MaterialTheme.colorScheme.primary, onPause)
             if (onResume != null) ActionText("继续", MaterialTheme.colorScheme.primary, onResume)
             ActionText("取消", MaterialTheme.colorScheme.error, onCancel)
+        }
+    }
+}
+
+@Composable
+private fun ProviderDownloadProgressSection(
+    title: String,
+    subtitle: String,
+    artworkUrl: String?,
+    progress: MeloXProviderActiveDownload?,
+    error: String?,
+    showSeparator: Boolean,
+    onRetry: (() -> Unit)?,
+    onCancel: () -> Unit,
+) {
+    val separator = MaterialTheme.colorScheme.onSurface.copy(alpha = .10f)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (showSeparator) Modifier.drawTopSeparator(separator) else Modifier,
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(
+                model = artworkUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(7.dp)),
+            )
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(
+                    title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    error ?: subtitle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = .5f),
+                    fontSize = 12.sp,
+                )
+            }
+            if (error == null) {
+                val fraction = progress?.fractionCompleted
+                Text(
+                    if (fraction == null) "…" else "${(fraction * 100).toInt()}%",
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+        if (error == null) {
+            AppleProgressBar(
+                fraction = progress?.fractionCompleted,
+                paused = false,
+                modifier = Modifier.padding(start = 58.dp, end = 1.dp, top = 9.dp),
+            )
+        }
+        Row(
+            Modifier.padding(start = 58.dp, top = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (error != null) "" else formatDownloadProgressDetail(
+                    progress?.receivedByteCount ?: 0L,
+                    progress?.expectedByteCount,
+                    progress?.bytesPerSecond ?: 0L,
+                    "准备中",
+                ),
+                modifier = Modifier.weight(1f),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .4f),
+                fontSize = 10.sp,
+            )
+            if (onRetry != null) ActionText("重试", MaterialTheme.colorScheme.primary, onRetry)
+            ActionText(if (error != null) "移除" else "取消", MaterialTheme.colorScheme.error, onCancel)
         }
     }
 }
