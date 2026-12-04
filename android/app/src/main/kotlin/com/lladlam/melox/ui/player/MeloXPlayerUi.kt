@@ -16,6 +16,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
@@ -221,6 +222,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         private set
     var positionMs by mutableLongStateOf(0L)
         private set
+    private var pendingSeek: MeloXPendingSeek? = null
     var durationMs by mutableLongStateOf(0L)
         private set
     var hasPrevious by mutableStateOf(false)
@@ -448,7 +450,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
             null
         }
         isPlaying = player.isPlaybackActiveForUi()
-        positionMs = player.currentPosition.coerceAtLeast(0L)
+        positionMs = reconcilePosition(item.mediaId, player.currentPosition)
         durationMs = player.duration
             .takeUnless { it == C.TIME_UNSET || it < 0L }
             ?: 0L
@@ -520,7 +522,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         val player = controller ?: return
         if (player.currentMediaItem == null) return
         isPlaying = player.isPlaybackActiveForUi()
-        positionMs = player.currentPosition.coerceAtLeast(0L)
+        positionMs = reconcilePosition(player.currentMediaItem?.mediaId, player.currentPosition)
         durationMs = player.duration
             .takeUnless { it == C.TIME_UNSET || it < 0L }
             ?: 0L
@@ -621,6 +623,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         nextArtworkUrl = null
         isPlaying = false
         positionMs = 0L
+        pendingSeek = null
         durationMs = 0L
         hasPrevious = false
         hasNext = false
@@ -683,14 +686,27 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
 
     fun seekTo(positionMs: Long) {
         if (DlnaSession.active) { DlnaSession.seek(positionMs); return }
-        controller?.seekTo(positionMs.coerceIn(0L, durationMs.coerceAtLeast(0L)))
+        val player = controller ?: return
+        val target = positionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+        player.seekTo(target)
+        pendingSeek = MeloXPendingSeek(player.currentMediaItem?.mediaId, target, SystemClock.elapsedRealtime())
+        this.positionMs = target
+    }
+
+    // MediaController keeps reporting the pre-seek clock for a few hundred ms
+    // after seekTo(); adopting that stale value snaps the progress bar back.
+    private fun reconcilePosition(itemMediaId: String?, reportedMs: Long): Long {
+        val seek = pendingSeek
+        val resolved = resolveSeekAwarePositionMs(seek, itemMediaId, reportedMs, SystemClock.elapsedRealtime())
+        if (seek != null && resolved.settled) pendingSeek = null
+        return resolved.positionMs
     }
 
     fun previous() {
         if (DlnaSession.active) { DlnaSession.previous(); return }
         controller?.let { player ->
-            if (MeloXSettingsRuntime.previousRestartsAfterFiveSeconds && player.currentPosition >= 5_000L) {
-                player.seekTo(0L)
+            if (MeloXSettingsRuntime.previousRestartsAfterFiveSeconds && positionMs >= 5_000L) {
+                seekTo(0L)
             } else {
                 player.seekToPreviousMediaItem()
             }
