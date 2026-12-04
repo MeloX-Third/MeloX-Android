@@ -303,7 +303,8 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
             }
             "playable" -> {
                 val url = result.getString("url")
-                validateMediaUrl(url, allowExternalMedia)
+                val hasCredentialRef = result.has("credential")
+                validateMediaUrl(url, allowExternalMedia, allowMediaSuffix = !hasCredentialRef)
                 val rawHeaders = result.optJSONObject("headers")
                 require(!result.has("headers") || rawHeaders != null) { "media headers must be an object" }
                 require(rawHeaders == null || rawHeaders.length() <= 32) { "too many media headers" }
@@ -328,7 +329,7 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
                     }, bitrate = optionalNumber(result, "bitrate", Int.MAX_VALUE.toLong())?.toInt(),
                     format = format, expiresAtEpochMs = expires, credentialReference = if (result.has("credential")) {
                         require(!allowExternalMedia) { "resolver media cannot use host credentials" }
-                        require(result.opt("credential") == "active" && (manifest.usesLan || manifest.authentication?.type in setOf("apiToken", "oauth2Pkce"))) { "invalid media credential reference" }
+                        require(result.opt("credential") == "active" && (manifest.usesLan || manifest.authentication?.type in setOf("apiToken", "oauth2Pkce", "session"))) { "invalid media credential reference" }
                         "active"
                     } else null)
             }
@@ -395,7 +396,7 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
     }
 
     private fun checkTrack(track: MusicTrack) { require(track.id.sourceId == sourceId) { "track belongs to another source" } }
-    private fun validateMediaUrl(url: String, allowExternalMedia: Boolean) {
+    private fun validateMediaUrl(url: String, allowExternalMedia: Boolean, allowMediaSuffix: Boolean = true) {
         PluginResultValidator.validateUrlSyntax(url)
         val uri = java.net.URI(url)
         if (allowExternalMedia) {
@@ -403,7 +404,13 @@ class PluginMusicProvider(val manifest: PluginManifest, private val runtime: Plu
         } else if (manifest.usesLan) {
             require(PluginLan.matches(lanOrigin(), url.toHttpUrl())) { "media permission denied" }
         } else {
-            require(uri.scheme == "https" && uri.host in manifest.networkDomains && uri.port in setOf(-1, 443)) { "media permission denied" }
+            val host = uri.host.orEmpty()
+            val allowedHost = if (allowMediaSuffix) {
+                PluginPublicDns.matches(host, manifest.networkDomains, manifest.mediaDomainSuffixes)
+            } else {
+                host in manifest.networkDomains
+            }
+            require(uri.scheme == "https" && allowedHost && uri.port in setOf(-1, 443)) { "media permission denied" }
         }
     }
     private fun trackJson(track: MusicTrack) = JSONObject().put("id", track.id.value).put("title", track.title)

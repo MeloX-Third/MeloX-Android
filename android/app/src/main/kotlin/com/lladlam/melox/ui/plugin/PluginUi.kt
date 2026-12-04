@@ -17,6 +17,7 @@ import com.lladlam.melox.playback.ProviderPlaybackCommands
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -28,6 +29,7 @@ import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.plugin.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -70,14 +72,14 @@ internal fun PluginUiEntries(
         }.sortedBy { (state, entry) -> state.manifest.name + entry.title }
     }
     if (entries.isEmpty()) return
-    var opened by remember(slot, resource, owner) { mutableStateOf<Pair<PluginManager.State, PluginUiEntry>?>(null) }
+    var opened by remember(slot, resource, owner) { mutableStateOf<Pair<SourceId, PluginUiEntry>?>(null) }
     var choose by remember(slot, resource, owner) { mutableStateOf(false) }
     if (compact) {
         TextButton(modifier = modifier, onClick = { choose = true }) { Text(entryLabel) }
     } else {
         Column(modifier) {
             entries.forEach { (state, entry) ->
-                TextButton(onClick = { opened = state to entry }) { Text("${entry.title} · ${state.manifest.name}") }
+                TextButton(onClick = { opened = state.manifest.sourceId to entry }) { Text("${entry.title} · ${state.manifest.name}") }
             }
         }
     }
@@ -87,15 +89,16 @@ internal fun PluginUiEntries(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 entries.forEach { (state, entry) ->
-                    TextButton(onClick = { choose = false; opened = state to entry }) { Text("${entry.title} · ${state.manifest.name}") }
+                    TextButton(onClick = { choose = false; opened = state.manifest.sourceId to entry }) { Text("${entry.title} · ${state.manifest.name}") }
                 }
             }
         },
         confirmButton = { TextButton(onClick = { choose = false }) { Text("关闭") } },
     )
-    opened?.let { (state, entry) ->
-        if (states[state.manifest.sourceId] === state) key(state, entry.id, resource) {
-            PluginUiDialog(manager, state, entry, resource, initialQuery.take(1024)) { opened = null }
+    opened?.let { (sourceId, entry) ->
+        val currentState = states[sourceId]?.takeIf { it.status == PluginManager.Status.Enabled }
+        if (currentState != null) key(sourceId, entry.id, resource) {
+            PluginUiDialog(manager, sourceId, currentState, entry, resource, initialQuery.take(1024)) { opened = null }
         }
     }
 }
@@ -103,13 +106,16 @@ internal fun PluginUiEntries(
 @Composable
 private fun PluginUiDialog(
     manager: PluginManager,
-    state: PluginManager.State,
+    sourceId: SourceId,
+    initialState: PluginManager.State,
     entry: PluginUiEntry,
     resource: MusicResourceId?,
     initialQuery: String,
     close: () -> Unit,
 ) {
     val context = LocalContext.current
+    val states by manager.plugins.collectAsState()
+    val state = states[sourceId]?.takeIf { it.status == PluginManager.Status.Enabled } ?: initialState
     var stack by remember { mutableStateOf(listOf(entry.id)) }
     var index by remember { mutableIntStateOf(1) }
     var query by remember { mutableStateOf(initialQuery) }
@@ -124,18 +130,48 @@ private fun PluginUiDialog(
         if (resource != null) put("scope", JSONObject().put("type", entry.slot.contextType).put("id", resource.value))
     }
     LaunchedEffect(stack, index, query, revision) {
-        content = null
-        loadError = null
+        if (content == null) loadError = null
         try {
-            val page = manager.invokeUi(state, "uiPage", request())
-            val codec = PluginCatalogCodec(state.manifest) { PluginLan(context, state.manifest).origin() }
+            val activeState = manager.plugins.value[sourceId]?.takeIf { it.status == PluginManager.Status.Enabled } ?: state
+            val page = manager.invokeUi(activeState, "uiPage", request())
+            val codec = PluginCatalogCodec(activeState.manifest) { PluginLan(context, activeState.manifest).origin() }
             tracks = page.optJSONArray("tracks")?.let { items ->
                 List(items.length()) { codec.track(items.getJSONObject(it)) }
             }.orEmpty()
+            loadError = null
             content = page
         }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { loadError = PluginErrors.describe(failure) }
+        catch (failure: Exception) {
+            content = null
+            loadError = PluginErrors.describe(failure)
+        }
+    }
+    LaunchedEffect(content, stack, working) {
+        val page = content ?: return@LaunchedEffect
+        val pollMs = page.optInt("pollIntervalMs", 0)
+        if (pollMs !in 1500..10000 || working) return@LaunchedEffect
+        val pollControl = page.optString("pollControl").takeIf { it.isNotBlank() }
+        delay(pollMs.toLong())
+        if (working) return@LaunchedEffect
+        if (pollControl == null) {
+            revision++
+        } else {
+            val activeState = manager.plugins.value[sourceId]?.takeIf { it.status == PluginManager.Status.Enabled } ?: return@LaunchedEffect
+            working = true
+            try {
+                val action = request().put("control", pollControl)
+                val result = manager.invokeUi(activeState, "uiAction", action)
+                result.optString("message").takeIf(String::isNotBlank)?.let { message = it }
+                if (result.optBoolean("refresh", true)) revision++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                message = PluginErrors.describe(failure)
+            } finally {
+                working = false
+            }
+        }
     }
     fun back() {
         if (stack.size == 1) close() else {
@@ -170,7 +206,13 @@ private fun PluginUiDialog(
                     tracks.forEach { track ->
                         TextButton(enabled = playbackSupported && track in playableTracks && !working, onClick = {
                             ProviderPlaybackCommands.playQueue(context, playableTracks, track.id)
-                        }) { Text(track.title) }
+                        }) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(track.artistText, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                     val rows = page.getJSONArray("controls")
                     repeat(rows.length()) { item ->
@@ -181,16 +223,18 @@ private fun PluginUiDialog(
                                     content = null
                                     stack = stack + it
                                     index = 1
+                                    message = null
                                 }
                             }) { value ->
                                 if (!working) {
+                                    val activeState = manager.plugins.value[sourceId]?.takeIf { it.status == PluginManager.Status.Enabled } ?: return@PluginUiControl
                                     working = true
                                     message = null
                                     val action = request().put("control", row.getString("id"))
                                     if (value != null) action.put("value", value)
                                     scope.launch {
                                         try {
-                                            val result = manager.invokeUi(state, "uiAction", action)
+                                            val result = manager.invokeUi(activeState, "uiAction", action)
                                             message = result.optString("message").takeIf(String::isNotBlank)
                                             if (result.optBoolean("refresh", true)) revision++
                                         } catch (cancelled: CancellationException) { throw cancelled }

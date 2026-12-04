@@ -20,6 +20,7 @@ data class PluginManifest(
     val contributions: List<PluginUiEntry> = emptyList(),
     val lanCookie: String? = null,
     val lanTokenHeader: String? = null,
+    val mediaDomainSuffixes: Set<String> = emptySet(),
 ) {
     /**
      * Resolver-only plugins participate in the third-party playback stage and
@@ -38,7 +39,17 @@ data class PluginManifest(
         }
 }
 
-data class PluginAuthentication(val type: String, val header: String = "Authorization", val prefix: String = "Bearer ", val domains: Set<String> = emptySet(), val oauth: PluginOAuthConfiguration? = null)
+data class PluginAuthentication(
+    val type: String,
+    val header: String = "Authorization",
+    val prefix: String = "Bearer ",
+    val domains: Set<String> = emptySet(),
+    val oauth: PluginOAuthConfiguration? = null,
+    val fields: List<String> = emptyList(),
+    val loginDomains: Set<String> = emptySet(),
+    val cookieHeader: String? = null,
+    val cookieImport: Boolean = false,
+)
 
 data class PluginOAuthConfiguration(val authorizationEndpoint: String, val tokenEndpoint: String, val clientId: String, val scopes: List<String>)
 
@@ -120,6 +131,25 @@ object PluginManifestParser {
                 require(add(normalized)) { "duplicate network domain" }
             }
         }
+        val mediaSuffixesRaw = value.optJSONArray("mediaDomainSuffixes")
+        require(!value.has("mediaDomainSuffixes") || mediaSuffixesRaw != null) { "mediaDomainSuffixes must be an array" }
+        require(mediaSuffixesRaw == null || mediaSuffixesRaw.length() <= 8) { "too many media domain suffixes" }
+        val mediaDomainSuffixes = buildSet {
+            if (mediaSuffixesRaw != null) for (index in 0 until mediaSuffixesRaw.length()) {
+                require(mediaSuffixesRaw.opt(index) is String) { "media domain suffix must be a string" }
+                val suffix = mediaSuffixesRaw.getString(index)
+                val normalized = runCatching { IDN.toASCII(suffix, IDN.USE_STD3_ASCII_RULES) }
+                    .getOrElse { throw IllegalArgumentException("invalid media domain suffix") }
+                    .lowercase(Locale.ROOT)
+                val labels = normalized.split('.')
+                val secondLevelPublic = labels.size == 2 && labels[1].length == 2 &&
+                    labels[0] in setOf("com", "net", "org", "gov", "edu", "ac", "co")
+                require(suffix == normalized && normalized.length <= 128 && labels.size >= 2 && !secondLevelPublic &&
+                    labels.all { it.isNotEmpty() && it.length <= 63 } && normalized.any { it in 'a'..'z' }
+                ) { "invalid media domain suffix" }
+                require(add(normalized)) { "duplicate media domain suffix" }
+            }
+        }
         val authentication = if (value.has("authentication")) {
             require(PluginCapability.Authentication in capabilities) { "authentication capability is required" }
             val auth = value.getJSONObject("authentication")
@@ -167,6 +197,45 @@ object PluginManifestParser {
                     } else null
                     PluginAuthentication(if (oauthMode) "oauth2Pkce" else "apiToken", header, prefix, domains, oauth)
                 }
+                "session" -> {
+                    val requested = auth.getJSONArray("domains")
+                    require(requested.length() in 1..32)
+                    val domains = (0 until requested.length()).map { require(requested.opt(it) is String); requested.getString(it) }.toSet()
+                    require(domains.size == requested.length() && domains.all { it in networkDomains }) { "credential domain permission denied" }
+                    val loginDomains = if (auth.has("loginDomains")) {
+                        val rawLogin = auth.getJSONArray("loginDomains")
+                        require(rawLogin.length() <= 32)
+                        val set = (0 until rawLogin.length()).map { require(rawLogin.opt(it) is String); rawLogin.getString(it) }.toSet()
+                        require(set.size == rawLogin.length() && set.all { it in networkDomains }) { "login domain permission denied" }
+                        set
+                    } else emptySet()
+                    val rawFields = auth.getJSONArray("fields")
+                    require(rawFields.length() in 1..16) { "session fields required" }
+                    val fields = (0 until rawFields.length()).map { index ->
+                        require(rawFields.opt(index) is String)
+                        rawFields.getString(index).also { require(it.matches(Regex("[A-Za-z0-9_.-]{1,64}"))) { "invalid session field" } }
+                    }.also { require(it.distinct().size == it.size) { "duplicate session field" } }
+                    val cookieHeader = if (auth.has("cookieHeader")) {
+                        require(auth.opt("cookieHeader") is String) { "cookieHeader must be a string" }
+                        auth.getString("cookieHeader").also { tpl ->
+                            require(tpl.isNotBlank() && tpl.length <= 1024 && tpl.all { it.code in 32..126 }) { "invalid cookieHeader" }
+                        }
+                    } else null
+                    val cookieImport = if (auth.has("cookieImport")) {
+                        require(auth.opt("cookieImport") is Boolean) { "cookieImport must be a boolean" }
+                        auth.getBoolean("cookieImport")
+                    } else false
+                    PluginAuthentication(
+                        type = "session",
+                        header = if (cookieHeader != null) "Cookie" else "Authorization",
+                        prefix = "",
+                        domains = domains,
+                        fields = fields,
+                        loginDomains = loginDomains,
+                        cookieHeader = cookieHeader,
+                        cookieImport = cookieImport,
+                    )
+                }
                 else -> error("unsupported authentication mode")
             }
         } else null
@@ -197,11 +266,16 @@ object PluginManifestParser {
                 setOf("host", "cookie", "connection", "content-length", "transfer-encoding", "proxy-authorization", "proxy-connection", "upgrade"))
             header
         } else null
+        if (lanCookie != null || lanTokenHeader != null) {
+            require(mediaDomainSuffixes.isEmpty()) { "LAN plugins cannot use public media domain suffixes" }
+        }
         if (PluginCapability.LocalMedia in capabilities) {
-            require(networkDomains.isEmpty() && authentication == null && lanCookie == null && lanTokenHeader == null &&
-                PluginCapability.Resolver !in capabilities) { "local media plugins cannot use network access" }
+            require(networkDomains.isEmpty() && mediaDomainSuffixes.isEmpty() && authentication == null &&
+                lanCookie == null && lanTokenHeader == null && PluginCapability.Resolver !in capabilities) {
+                "local media plugins cannot use network access"
+            }
         }
         return PluginManifest(sourceId, name, version, apiVersion, entry, capabilities, networkDomains,
-            authentication, author, homepage, contributions, lanCookie, lanTokenHeader)
+            authentication, author, homepage, contributions, lanCookie, lanTokenHeader, mediaDomainSuffixes)
     }
 }

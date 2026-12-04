@@ -32,6 +32,11 @@ internal object PluginUiContract {
         require(text(value, "template", 32) in templates)
         text(value, "title", 120)
         if (value.has("hasMore")) require(value.opt("hasMore") is Boolean)
+        if (value.has("pollIntervalMs")) {
+            val poll = number(value, "pollIntervalMs")
+            require(poll in 1500.0..10000.0 && poll == kotlin.math.floor(poll))
+        }
+        if (value.has("pollControl")) id(value, "pollControl")
         val rows = value.getJSONArray("controls")
         require(rows.length() <= 50)
         val ids = mutableSetOf<String>()

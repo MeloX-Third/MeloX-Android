@@ -54,13 +54,19 @@ export interface LyricLine {
 }
 export interface LyricsResult { lines: LyricLine[]; isUnsynchronized?: boolean }
 
+export type HttpBinding =
+  | { name: string; op: "concat"; parts: string[] }
+  | { name: string; op: "md5_hex" | "md5_hex_upper" | "sha1_hex" | "sha256_hex" | "url_encode" | "json_escape"; input: string }
+  | { name: string; op: "djb2_hash33"; input: string; seed?: number }
+  | { name: string; op: "aes_128_ecb_hex_upper"; input: string; key: string };
+
 export interface HttpResponse { status: number; headers: Record<string, string>; body: string }
 export interface HostContext {
   readonly apiVersion: 1;
   readonly platform: "android" | "windows" | "web";
   /** Opaque host account identity. No raw credentials are exposed. */
-  readonly account: AccountSummary | null;
-  http: { request(request: { url: string; method?: "GET" | "POST" | "PUT" | "DELETE"; headers?: Record<string, string>; body?: string; maxResponseBytes?: number; credential?: "active" }): Promise<HttpResponse> };
+  readonly account: (AccountSummary & { accountId?: string }) | null;
+  http: { request(request: { url: string; method?: "GET" | "POST" | "PUT" | "DELETE"; headers?: Record<string, string>; body?: string; maxResponseBytes?: number; responseEncoding?: "utf8" | "base64"; credential?: "active"; jar?: "login"; bindings?: HttpBinding[] }): Promise<HttpResponse> };
   /** Anonymous, permission-checked progressive media metadata during resolvePlayback. */
   localMedia?: {
     search(query: string, page: number, pageSize: number): Promise<MusicPage<MusicTrack>>;
@@ -69,6 +75,15 @@ export interface HostContext {
     setFavorite(id: string, favorite: boolean): Promise<null>;
     /** Execute the current playlist request against the host index using its original arguments. */
     playlist(): Promise<MusicPage<PlaylistSummary> | PlaylistSummary | PlaylistDetail | null>;
+    albums?(): Promise<MusicPage<AlbumSummary> | CollectionDetail<AlbumSummary>>;
+    artists?(): Promise<MusicPage<ArtistSummary> | CollectionDetail<ArtistSummary>>;
+    scan?(): Promise<{ total: number; added: number; updated: number; removed: number }>;
+    recognize?(id: string): Promise<{ matched: boolean; title?: string; artists?: string; album?: string }>;
+  };
+  auth?: {
+    commitSession(spec: { displayName: string; accountId?: string; fields?: Record<string, string>; jarFields?: Record<string, string> }): Promise<null>;
+    signOut(): Promise<null>;
+    clearJar(): Promise<null>;
   };
   media?: { durationMs(url: string): Promise<number | null> };
   lan?: { origin(): Promise<string | null>; signedIn(): Promise<boolean>; sha256(value: string): Promise<string>; signIn(token: string): Promise<null>; signOut(): Promise<null> };

@@ -32,6 +32,8 @@ export interface UiPage {
   controls: UiControl[];
   tracks?: MusicTrack[];
   hasMore?: boolean;
+  pollIntervalMs?: number;
+  pollControl?: string;
 }
 export interface PluginUiMethods {
   uiPage?(request: UiRequest, context: HostContext): Promise<UiPage>;

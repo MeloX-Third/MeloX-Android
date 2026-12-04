@@ -4,6 +4,7 @@ package com.lladlam.melox.core.plugin
 object PluginPermissions {
     fun expands(previous: PluginManifest, next: PluginManifest): Boolean =
         !previous.networkDomains.containsAll(next.networkDomains) ||
+            !previous.mediaDomainSuffixes.containsAll(next.mediaDomainSuffixes) ||
             !previous.capabilities.containsAll(next.capabilities) ||
             previous.authentication != next.authentication || previous.lanCookie != next.lanCookie ||
             previous.lanTokenHeader != next.lanTokenHeader ||
@@ -13,6 +14,9 @@ object PluginPermissions {
         append("API ").append(manifest.apiVersion)
         append("\n能力：").append(manifest.capabilities.joinToString { it.wireName }.ifEmpty { "无" })
         append("\n网络域名：").append(manifest.networkDomains.sorted().joinToString().ifEmpty { "无网络权限" })
+        if (manifest.mediaDomainSuffixes.isNotEmpty()) {
+            append("\n媒体域名后缀（仅匿名 HTTPS 音流）：").append(manifest.mediaDomainSuffixes.sorted().joinToString { "*.$it" })
+        }
         if (PluginCapability.PlaylistWrite in manifest.capabilities) {
             append("\n歌单写入：可向当前账号的可编辑歌单添加歌曲")
         }
@@ -37,7 +41,9 @@ object PluginPermissions {
         manifest.authentication?.let {
             append("\n认证：").append(it.type)
             append("\n凭据域名：").append(it.domains.sorted().joinToString().ifEmpty { "无" })
-            if (it.domains.isNotEmpty()) append("\n凭据请求头：").append(it.header)
+            if (it.loginDomains.isNotEmpty()) append("\n登录域名：").append(it.loginDomains.sorted().joinToString())
+            if (it.fields.isNotEmpty()) append("\n会话字段：").append(it.fields.joinToString())
+            if (it.domains.isNotEmpty() && it.type != "session") append("\n凭据请求头：").append(it.header)
             it.oauth?.let { oauth ->
                 append("\n授权端点：").append(oauth.authorizationEndpoint)
                 append("\nToken 端点：").append(oauth.tokenEndpoint)

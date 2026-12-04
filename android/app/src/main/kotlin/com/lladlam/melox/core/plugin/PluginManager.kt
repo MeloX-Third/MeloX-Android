@@ -54,6 +54,9 @@ class PluginManager(
         val raw = runtime.invoke(method, org.json.JSONArray().put(request))
         PluginWireContract.check(method, raw)
         synchronized(lock) { check(loaded[source] === target && state.value[source] === expected) }
+        if ((runtime as? PluginRuntime)?.consumeAccountRefresh() == true) {
+            accountChanged(source)
+        }
         return org.json.JSONObject(raw)
     }
 

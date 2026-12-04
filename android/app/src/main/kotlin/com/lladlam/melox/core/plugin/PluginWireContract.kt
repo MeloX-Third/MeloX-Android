@@ -69,6 +69,16 @@ internal object PluginWireContract {
                     text(line, "text", 4096, blank = true)
                     optional(line, "durationMs") { number(line, it, 0, 86_400_000) }
                     listOf("translation", "romanization").forEach { key -> optional(line, key) { text(line, it, 4096, blank = true) } }
+                    optional(line, "syllables") { key ->
+                        val syllables = line.getJSONArray(key)
+                        require(syllables.length() <= 512) { "too many syllables" }
+                        for (sIndex in 0 until syllables.length()) {
+                            val syllable = syllables.getJSONObject(sIndex)
+                            text(syllable, "text", 4096, blank = true)
+                            number(syllable, "startTimeMs", 0, 86_400_000)
+                            number(syllable, "endTimeMs", 1, 86_400_000)
+                        }
+                    }
                 }
             }
             else -> error("unsupported plugin contract method")

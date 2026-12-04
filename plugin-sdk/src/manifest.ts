@@ -17,8 +17,13 @@ export interface PluginManifest {
   contributions?: UiEntry[];
   /** Exact lowercase ASCII hostnames. Android permits public HTTPS targets on port 443 only. */
   networkDomains?: string[];
+  /** Optional multi-label suffixes permitted strictly for anonymous progressive media streams. */
+  mediaDomainSuffixes?: string[];
   author?: string;
   homepage?: string;
-  authentication?: { type: "none" } | { type: "apiToken"; header: string; prefix: string; domains: string[] } |
-    { type: "oauth2Pkce"; authorizationEndpoint: string; tokenEndpoint: string; clientId: string; scopes: string[]; domains: string[] };
+  authentication?:
+    | { type: "none" }
+    | { type: "apiToken"; header: string; prefix: string; domains: string[] }
+    | { type: "oauth2Pkce"; authorizationEndpoint: string; tokenEndpoint: string; clientId: string; scopes: string[]; domains: string[] }
+    | { type: "session"; domains: string[]; loginDomains?: string[]; fields: string[]; cookieHeader?: string; cookieImport?: boolean };
 }

@@ -183,7 +183,7 @@ internal fun MeloXProviderSongActionsOverlay(
     }
     val downloaded = downloadStore.isDownloaded(identity)
     val downloading = downloadStore.isDownloading(identity)
-    val bilibiliOffsetState = if (identity.sourceId.builtIn == MusicSource.Bilibili) {
+    val bilibiliOffsetState = if (identity.sourceId.builtIn == MusicSource.Bilibili || identity.sourceId.builtIn == null) {
         BilibiliLyricOffsetStore.state(context, identity.value)
     } else null
 
@@ -254,7 +254,9 @@ internal fun MeloXProviderSongActionsOverlay(
                                         onDismiss()
                                     }
                                 }
-                                if (identity.sourceId.builtIn == MusicSource.Local) {
+                                if (identity.sourceId.builtIn == MusicSource.Local ||
+                                    (provider is com.lladlam.melox.core.plugin.PluginMusicProvider &&
+                                        com.lladlam.melox.core.plugin.PluginCapability.LocalMedia in provider.manifest.capabilities)) {
                                     ProviderActionItem(
                                         title = if (recognitionWorking) stringResource(R.string.player_recognizing) else stringResource(R.string.player_recognize),
                                         symbol = "⌁",
