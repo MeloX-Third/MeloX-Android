@@ -38,9 +38,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -53,8 +51,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.lladlam.melox.ui.meloXHaptic
+import com.lladlam.melox.ui.meloXSelectionHaptic
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -139,6 +140,7 @@ fun MeloXSongActionsOverlay(
     onShowSkyline: (() -> Unit)? = null,
     onEditPlaylistTrack: (() -> Unit)? = null,
     onCollapsePlayer: (() -> Unit)? = null,
+    onAnimationActiveChanged: (Boolean) -> Unit = {},
 ) {
     song.providerTrack?.let { track ->
         MeloXProviderSongActionsOverlay(
@@ -150,10 +152,12 @@ fun MeloXSongActionsOverlay(
             onNavigateSearch = onNavigateSearch,
             onShowSkyline = onShowSkyline,
             onEditPlaylistTrack = onEditPlaylistTrack,
+            onAnimationActiveChanged = onAnimationActiveChanged,
         )
         return
     }
     val context = LocalContext.current
+    val haptic = meloXHaptic()
     val app = context.applicationContext
     val scope = rememberCoroutineScope()
     val cookieProvider = remember(app) { { NeteaseSessionStore.readCookie(app) } }
@@ -267,24 +271,14 @@ fun MeloXSongActionsOverlay(
         }
     }
 
-    if (visible) ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp),
-        dragHandle = {
-            Box(
-                Modifier.fillMaxWidth().height(18.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier.size(width = 58.dp, height = 4.dp)
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .24f), RoundedCornerShape(99.dp)),
-                )
-            }
-        },
+    MeloXGlassSongActionsContainer(
+        visible = visible,
+        inPlayer = playbackState != null,
+        compactAnchored = page == SongActionPage.Main,
+        onDismiss = onDismiss,
+        onAnimationActiveChanged = onAnimationActiveChanged,
     ) {
+        val compactMenu = playbackState != null && page == SongActionPage.Main
         AnimatedContent(
                     targetState = page,
                     transitionSpec = {
@@ -297,7 +291,10 @@ fun MeloXSongActionsOverlay(
                         Modifier
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 18.dp, vertical = 18.dp),
+                            .padding(
+                                horizontal = if (compactMenu) 14.dp else 18.dp,
+                                vertical = if (compactMenu) 14.dp else 18.dp,
+                            ),
                     ) {
                         ActionHeader(
                             song,
@@ -325,7 +322,9 @@ fun MeloXSongActionsOverlay(
 
                         when (target) {
                             SongActionPage.Main -> {
-                                Text(stringResource(R.string.player_more_actions), Modifier.padding(bottom = 10.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                if (!compactMenu) {
+                                    Text(stringResource(R.string.player_more_actions), Modifier.padding(bottom = 10.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                }
                                 val activeDownload = downloads.activeDownloads[song.id]
                                 val pausedDownload = downloads.pausedDownloads[song.id]
                                 val downloaded = downloads.contains(song.id)
@@ -424,6 +423,7 @@ fun MeloXSongActionsOverlay(
                                         scope.launch { loadOwnedPlaylists() }
                                     },
                                     MeloXMoreAction(if (liked == true) stringResource(R.string.player_unlike) else stringResource(R.string.player_like), MeloXSymbol.Heart) {
+                                        haptic(HapticFeedbackType.Confirm)
                                         val desired = liked != true
                                         if (unifiedFavoritesEnabled) {
                                             // 本地歌单与网易云必须同时改：只写本地的话，下一次
@@ -523,7 +523,7 @@ fun MeloXSongActionsOverlay(
                                 if (song.artists.isNotBlank() && onNavigateSearch != null) {
                                     ActionItem(stringResource(R.string.player_go_artist, song.artists), "♬") { onDismiss(); onNavigateSearch(song.artists.substringBefore(" / "), MeloXSearchKind.Artists) }
                                 }
-                                MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                                MeloXIosGroupedList(surfaceColor = if (playbackState != null) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceContainerHigh) {
                                     actions.forEachIndexed { index, action ->
                                         Column {
                                             MeloXIosListRow(
@@ -532,7 +532,10 @@ fun MeloXSongActionsOverlay(
                                                 leading = { MeloXSymbolIcon(action.symbol, Modifier.size(22.dp), MaterialTheme.colorScheme.onSurface, iconSize = 21.sp) },
                                                 trailing = action.trailing,
                                                 showTopSeparator = index > 0,
-                                                onClick = action.onClick,
+                                                onClick = {
+                                                    meloXSelectionHaptic(haptic)
+                                                    action.onClick()
+                                                },
                                             )
                                             if (action.showProgress) {
                                                 MeloXThinProgressBar(
@@ -694,7 +697,7 @@ fun MeloXSongActionsOverlay(
                             }
                             SongActionPage.ShareContacts -> {
                                 if (busy && shareContacts.isEmpty()) LoadingRow(stringResource(R.string.player_loading_contacts))
-                                LazyColumn(Modifier.fillMaxWidth().height(350.dp)) { items(shareContacts, key = { "share-${it.id}" }) { contact -> Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { busy = true; scope.launch { runCatching { social.sendSongToUser(song.id, contact.id) }.onSuccess { message = context.getString(R.string.player_sent_to, contact.name); page = SongActionPage.Main }.onFailure { message = it.message ?: context.getString(R.string.player_send_failed) }; busy = false } }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { AsyncImage(contact.avatarUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp)); Column(Modifier.weight(1f).padding(start = 10.dp)) { Text(contact.name, color = Color.White); if (contact.signature.isNotBlank()) Text(contact.signature, color = Color.White.copy(alpha = .45f), fontSize = 11.sp, maxLines = 1) } } } }
+                                LazyColumn(Modifier.fillMaxWidth().height(350.dp)) { items(shareContacts, key = { "share-${it.id}" }) { contact -> Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { busy = true; scope.launch { runCatching { social.sendSongToUser(song.id, contact.id) }.onSuccess { message = context.getString(R.string.player_sent_to, contact.name); page = SongActionPage.Main }.onFailure { message = it.message ?: context.getString(R.string.player_send_failed) }; busy = false } }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { AsyncImage(contact.avatarUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp)); Column(Modifier.weight(1f).padding(start = 10.dp)) { Text(contact.name, color = MaterialTheme.colorScheme.onSurface); if (contact.signature.isNotBlank()) Text(contact.signature, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f), fontSize = 11.sp, maxLines = 1) } } } }
                                 ActionItem(stringResource(R.string.player_back), "‹") { page = SongActionPage.Main }
                             }
                             SongActionPage.CommentReplies -> {
@@ -887,11 +890,9 @@ fun MeloXSongActionsOverlay(
                                 ActionItem(stringResource(R.string.player_back), "‹") { page = SongActionPage.Main }
                             }
                         }
+                    }
         }
     }
-
-}
-
 }
 
 @Composable
@@ -912,8 +913,12 @@ private fun ActionHeader(song: SearchSong, title: String) {
 @Composable
 private fun ActionItem(title: String, symbol: String, onClick: () -> Unit) {
     val foreground = MaterialTheme.colorScheme.onSurface
+    val haptic = meloXHaptic()
     Row(
-        Modifier.fillMaxWidth().height(46.dp).clickable(onClick = onClick).padding(horizontal = 6.dp),
+        Modifier.fillMaxWidth().height(46.dp).clickable(onClick = {
+            meloXSelectionHaptic(haptic)
+            onClick()
+        }).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

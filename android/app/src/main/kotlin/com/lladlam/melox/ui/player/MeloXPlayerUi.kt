@@ -108,6 +108,9 @@ import com.lladlam.melox.ui.animation.meloXContentExit
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.MeloXSymbolVariant
+import com.lladlam.melox.ui.glass.meloXScenePageDisc
+import com.lladlam.melox.ui.meloXHaptic
+import com.lladlam.melox.ui.meloXSelectionHaptic
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -1788,6 +1791,7 @@ private fun MeloXPageSelector(
     page: MeloXNowPlayingPage,
     onPageSelected: (MeloXNowPlayingPage) -> Unit,
 ) {
+    val haptic = meloXHaptic()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1805,7 +1809,10 @@ private fun MeloXPageSelector(
         MeloXPageButton(
             symbol = MeloXSymbol.Lyrics,
             selected = page == MeloXNowPlayingPage.Lyrics,
-            onClick = { onPageSelected(MeloXNowPlayingPage.Lyrics) },
+            onClick = {
+                meloXSelectionHaptic(haptic)
+                onPageSelected(MeloXNowPlayingPage.Lyrics)
+            },
         )
 
         MeloXPageButton(
@@ -1819,7 +1826,10 @@ private fun MeloXPageSelector(
             MeloXPageButton(
                 symbol = MeloXSymbol.Queue,
                 selected = page == MeloXNowPlayingPage.Queue,
-                onClick = { onPageSelected(MeloXNowPlayingPage.Queue) },
+                onClick = {
+                    meloXSelectionHaptic(haptic)
+                    onPageSelected(MeloXNowPlayingPage.Queue)
+                },
             )
             if (page != MeloXNowPlayingPage.Queue && (state.shuffleEnabled || state.repeatMode != Player.REPEAT_MODE_OFF)) {
                 Box(
@@ -1858,7 +1868,13 @@ private fun MeloXPageButton(
         modifier = Modifier
             .size(44.dp)
             .clip(CircleShape)
-            .background(if (selected) Color.White.copy(alpha = 0.68f) else Color.Transparent)
+            .then(
+                if (selected) {
+                    Modifier.meloXScenePageDisc(surfaceColor = Color.White.copy(alpha = 0.22f))
+                } else {
+                    Modifier
+                },
+            )
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1868,7 +1884,7 @@ private fun MeloXPageButton(
                 modifier = Modifier.size(22.dp),
                 color = when {
                     !enabled -> Color.White.copy(alpha = 0.26f)
-                    selected -> Color.Black.copy(alpha = 0.68f)
+                    selected -> Color.White.copy(alpha = 0.96f)
                     else -> Color.White.copy(alpha = 0.72f)
                 },
                 iconSize = 20.sp,
@@ -1877,7 +1893,7 @@ private fun MeloXPageButton(
             text = label.orEmpty(),
             color = when {
                 !enabled -> Color.White.copy(alpha = 0.26f)
-                selected -> Color.Black.copy(alpha = 0.68f)
+                selected -> Color.White.copy(alpha = 0.96f)
                 else -> Color.White.copy(alpha = 0.72f)
             },
             fontSize = 19.sp,

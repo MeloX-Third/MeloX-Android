@@ -1278,6 +1278,7 @@ private fun MeloXHomeLayout(
                 verticalArrangement = Arrangement.spacedBy(if (sonifyAppearance) 26.dp else 22.dp),
             ) {
                 item {
+                    val greeting = rememberHomeGreeting()
                     if (sonifyAppearance) {
                         Row(
                             modifier = Modifier
@@ -1286,7 +1287,7 @@ private fun MeloXHomeLayout(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = stringResource(R.string.tab_home),
+                                text = greeting,
                                 fontSize = 40.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-1.2).sp,
@@ -1296,21 +1297,11 @@ private fun MeloXHomeLayout(
                         }
                     } else {
                         MeloXIosTopBar(
-                            title = stringResource(R.string.tab_home),
+                            title = greeting,
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             actions = {
                                 account?.let { HomeAccountButton(it) }
                             },
-                        )
-                    }
-                }
-                if (!sonifyAppearance) {
-                    item {
-                        Text(
-                            text = stringResource(R.string.home_greeting),
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                            style = MeloXTypography.headline,
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.58f),
                         )
                     }
                 }

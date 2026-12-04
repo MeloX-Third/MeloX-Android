@@ -16,6 +16,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -107,6 +108,8 @@ import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.meloXIconDrawingScale
 import com.lladlam.melox.platform.MeloXVolumeKeyBridge
+import com.lladlam.melox.ui.meloXHaptic
+import com.lladlam.melox.ui.meloXSelectionHaptic
 import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
 import com.lladlam.melox.ui.settings.MeloXVolumeControlMode
 import kotlinx.coroutines.Dispatchers
@@ -513,6 +516,7 @@ private fun SceneQualityChip(
         }
     }
 
+    val haptic = meloXHaptic()
     val qualityTitle = when {
         downloadedQuality != null -> downloadedQuality.title
         identity?.sourceId?.builtIn == MusicSource.Netease -> (neteaseActual ?: selected).title
@@ -548,7 +552,10 @@ private fun SceneQualityChip(
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
-                ) { onShowQuality() }
+                ) {
+                    meloXSelectionHaptic(haptic)
+                    onShowQuality()
+                }
                 .padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1952,6 +1959,7 @@ internal fun ScenePageSelector(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val haptic = meloXHaptic()
     val rowHeight = if (compact) 42.dp else 50.dp
     val hPadding = if (compact) MeloXCompactPageSelectorHPadding else 32.dp
     Row(
@@ -1974,16 +1982,22 @@ internal fun ScenePageSelector(
             enabled = true,
             compact = compact,
             useVectorGlyphs = useVectorGlyphs,
-            onClick = { onPageSelected(MeloXNowPlayingPage.Lyrics) },
+            onClick = {
+                meloXSelectionHaptic(haptic)
+                onPageSelected(MeloXNowPlayingPage.Lyrics)
+            },
         )
 
         ScenePageButton(
             kind = SceneGlyphKind.AirPlay,
-            selected = false,
+            selected = state.showOutputPicker,
             enabled = true,
             compact = compact,
             useVectorGlyphs = useVectorGlyphs,
-            onClick = { state.showOutputPicker = true },
+            onClick = {
+                meloXSelectionHaptic(haptic)
+                state.showOutputPicker = true
+            },
         )
 
         Box {
@@ -1993,7 +2007,10 @@ internal fun ScenePageSelector(
                 enabled = true,
                 compact = compact,
                 useVectorGlyphs = useVectorGlyphs,
-                onClick = { onPageSelected(MeloXNowPlayingPage.Queue) },
+                onClick = {
+                    meloXSelectionHaptic(haptic)
+                    onPageSelected(MeloXNowPlayingPage.Queue)
+                },
             )
 
             // ★ 右上角徽标：本体图标 + 当前「歌单播放形式」（2026-09-30 用户要求）——
@@ -2161,100 +2178,27 @@ private fun ScenePageButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // ★★ 选中态「白色高斯模糊圆盘 + 镂空图标」（2026-10-04 用户要求，2026-10-05 扩到 Queue）：
-        //   圆盘 = 白色高斯模糊玻璃（kyant0 vibrancy + blur），深浅主题统一白色盘。
-        //   歌词按钮选中态：用 SF 字形轮廓（quote.bubble，U+10032E）在白色纱上挖洞
-        //   （ClipOp.Difference），洞形状 = 原歌词图标，透出其下模糊背景 ⇒ 真镂空、
-        //   且图标形状与原字形逐像素一致（用户要求「图标跟原来一样」）。
-        //   队列（歌单列表，最右按钮）选中态：用与矢量 Queue 字形完全一致的几何挖洞，
-        //   同样真镂空（2026-10-05 用户要求「最右按钮也镂空」）。
-        //   其余按钮（AirPlay 等不可选中）选中态：白盘 + 深色反色图标（保证在白盘上可见）。
-        val context = LocalContext.current
-        val density = LocalDensity.current
-        val lyricsHolePath = remember(context, density, glyphSize, discSize) {
-            // 2026-10-14 卡顿修复：改走进程级缓存（MeloSfTypefaceCache），
-            // 播放页展开首帧不再重复同步加载 sf_pro_subset。
-            val tf = MeloSfTypefaceCache.obtain(context, android.graphics.Typeface.NORMAL)
-            if (tf == null) {
-                null
-            } else {
-                val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                    typeface = tf
-                    textSize = with(density) { glyphSize.toPx() }
-                    textAlign = android.graphics.Paint.Align.LEFT
-                    // ⚠ 同 rememberSfChevronSpec：ss16 在完整 sf_pro_vf 上是
-                    //   「+1 放大变体」（×1.28），会让镂空图标的墨迹与
-                    //   SceneCupertinoGlyph 的 24.sp 矢量几何对不上。
-                }
-                val g = String(Character.toChars(0x10032E))
-                val b = android.graphics.Rect()
-                p.getTextBounds(g, 0, g.length, b)
-                val discPx = with(density) { discSize.toPx() }
-                val cx = discPx / 2f - (b.left + b.right) / 2f
-                val base = discPx / 2f - (b.top + b.bottom) / 2f
-                val ap = android.graphics.Path()
-                p.getTextPath(g, 0, g.length, cx, base, ap)
-                ap.asComposePath()
-            }
-        }
-        // 队列（歌单列表，最右按钮）选中态「镂空图标」：用与 [SceneCupertinoGlyph]
-        // 中 Queue 矢量字形**完全相同**的归一化几何（圆点 + 粗圆头横线，list.bullet
-        // 样式）在白色纱上挖洞，透出模糊背景 ⇒ 与歌词按钮一致的「真镂空」
-        // （2026-10-05 用户要求）。holePath 须位于圆盘坐标系（0..discPx）、与字形
-        // 同心，否则镂空位置会与未选中时的实色字形错位。
-        val queueHolePath = remember(density, glyphSize, discSize) {
-            val glyphPx = with(density) { glyphSize.toPx() }
-            val discPx = with(density) { discSize.toPx() }
-            val off = (discPx - glyphPx) / 2f
-            val lineStroke = 0.11f * glyphPx
-            val dotR = lineStroke * 0.62f
-            val halfStroke = lineStroke / 2f
-            val barX1 = off + 0.30f * glyphPx
-            val barX2 = off + 0.92f * glyphPx
-            val p = Path()
-            listOf(0.22f, 0.50f, 0.78f).forEach { yn ->
-                val cy = off + yn * glyphPx
-                p.addOval(
-                    Rect(
-                        left = off + 0.10f * glyphPx - dotR,
-                        top = cy - dotR,
-                        right = off + 0.10f * glyphPx + dotR,
-                        bottom = cy + dotR,
-                    ),
-                )
-                p.addRect(Rect(left = barX1, top = cy - halfStroke, right = barX2, bottom = cy + halfStroke))
-                p.addOval(Rect(left = barX1 - halfStroke, top = cy - halfStroke, right = barX1 + halfStroke, bottom = cy + halfStroke))
-                p.addOval(Rect(left = barX2 - halfStroke, top = cy - halfStroke, right = barX2 + halfStroke, bottom = cy + halfStroke))
-            }
-            p
-        }
         if (selected) {
             Box(
                 Modifier
                     .size(discSize)
                     .meloXScenePageDisc(
-                        surfaceColor = Color.White.copy(alpha = 0.85f),
-                        holePath = when (kind) {
-                            SceneGlyphKind.Lyrics -> lyricsHolePath
-                            SceneGlyphKind.Queue -> queueHolePath
-                            else -> null
-                        },
-                    ),
+                        surfaceColor = Color.White.copy(alpha = 0.22f),
+                    )
+                    .border(0.6.dp, Color.White.copy(alpha = 0.22f), CircleShape),
             )
         }
-        if (!(selected && (kind == SceneGlyphKind.Lyrics || kind == SceneGlyphKind.Queue))) {
-            SceneCupertinoGlyph(
-                kind = kind,
-                useVectorGlyphs = useVectorGlyphs,
-                compact = compact,
-                modifier = Modifier.size(glyphSize),
-                color = when {
-                    !enabled -> Color.White.copy(alpha = 0.26f)
-                    selected -> Color.Black.copy(alpha = 0.82f) // 白盘上深色图标
-                    else -> Color.White.copy(alpha = 0.72f)
-                },
-            )
-        }
+        SceneCupertinoGlyph(
+            kind = kind,
+            useVectorGlyphs = useVectorGlyphs,
+            compact = compact,
+            modifier = Modifier.size(glyphSize),
+            color = when {
+                !enabled -> Color.White.copy(alpha = 0.26f)
+                selected -> Color.White.copy(alpha = 0.96f)
+                else -> Color.White.copy(alpha = 0.72f)
+            },
+        )
     }
 }
 

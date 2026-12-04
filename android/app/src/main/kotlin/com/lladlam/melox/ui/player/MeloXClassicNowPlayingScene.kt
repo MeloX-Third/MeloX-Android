@@ -27,6 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lladlam.melox.ui.glass.MeloXGlassIconButton
 import com.lladlam.melox.ui.glass.MeloXSymbol
+import com.lladlam.melox.ui.meloXHaptic
+import com.lladlam.melox.ui.meloXSelectionHaptic
 import com.lladlam.melox.ui.layout.MeloXWindowWidthClass
 import com.lladlam.melox.ui.layout.rememberMeloXWindowInfo
 import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
@@ -50,6 +55,7 @@ internal fun MeloXClassicNowPlayingScene(
     onShowQuality: () -> Unit,
 ) {
     val window = rememberMeloXWindowInfo()
+    val haptic = meloXHaptic()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = window.isLandscape || window.widthClass != MeloXWindowWidthClass.Compact
         val tabletPortrait = window.widthClass != MeloXWindowWidthClass.Compact && !window.isLandscape
@@ -68,7 +74,15 @@ internal fun MeloXClassicNowPlayingScene(
             ) {
                 MeloXGlassIconButton(MeloXSymbol.Xmark, onDismiss, contentDescription = "收起播放器")
                 Text("正在播放", color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                MeloXGlassIconButton(MeloXSymbol.Ellipsis, onShowActions, contentDescription = "播放操作")
+                val anchorState = LocalMeloXSongActionsAnchor.current
+                val actionCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                Box(Modifier.onGloballyPositioned { actionCoords[0] = it }) {
+                    MeloXGlassIconButton(MeloXSymbol.Ellipsis, {
+                        anchorState?.value = actionCoords[0]?.takeIf { it.isAttached }?.boundsInWindow()
+                        meloXSelectionHaptic(haptic)
+                        onShowActions()
+                    }, contentDescription = "播放操作")
+                }
             }
             if (page == MeloXNowPlayingPage.Artwork && wide) {
                 Row(

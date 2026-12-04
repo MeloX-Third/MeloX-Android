@@ -63,6 +63,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -80,6 +82,9 @@ import com.lladlam.melox.core.audio.SongAudioAvailability
 import com.lladlam.melox.ui.glass.meloXLiquidButton
 import com.lladlam.melox.ui.glass.MeloXGlassMaterial
 import com.lladlam.melox.ui.glass.meloXGlassSurface
+import com.lladlam.melox.ui.glass.meloXScenePageDisc
+import com.lladlam.melox.ui.meloXHaptic
+import com.lladlam.melox.ui.meloXSelectionHaptic
 import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
 import com.lladlam.melox.ui.settings.MeloXPlayerBackgroundMode
 import com.lladlam.melox.ui.animation.MeloXMotion
@@ -405,11 +410,19 @@ private fun MeloXArtworkPageV3(
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
+                val v2Haptic = meloXHaptic()
+                val anchorState = LocalMeloXSongActionsAnchor.current
+                val actionCoords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
                 Box(
                     modifier = Modifier
                         .size(40.dp)
+                        .onGloballyPositioned { actionCoords[0] = it }
                         .clip(CircleShape)
-                        .clickable(onClick = onMore),
+                        .clickable {
+                            anchorState?.value = actionCoords[0]?.takeIf { it.isAttached }?.boundsInWindow()
+                            meloXSelectionHaptic(v2Haptic)
+                            onMore()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -924,6 +937,7 @@ private fun MeloXPageSelectorV3(
     page: MeloXNowPlayingPage,
     onPageSelected: (MeloXNowPlayingPage) -> Unit,
 ) {
+    val haptic = meloXHaptic()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -942,7 +956,10 @@ private fun MeloXPageSelectorV3(
             kind = CupertinoGlyphKind.Lyrics,
             selected = page == MeloXNowPlayingPage.Lyrics,
             enabled = true,
-            onClick = { onPageSelected(MeloXNowPlayingPage.Lyrics) },
+            onClick = {
+                meloXSelectionHaptic(haptic)
+                onPageSelected(MeloXNowPlayingPage.Lyrics)
+            },
         )
 
         CupertinoPageButton(
@@ -957,7 +974,10 @@ private fun MeloXPageSelectorV3(
                 kind = CupertinoGlyphKind.Queue,
                 selected = page == MeloXNowPlayingPage.Queue,
                 enabled = true,
-                onClick = { onPageSelected(MeloXNowPlayingPage.Queue) },
+                onClick = {
+                    meloXSelectionHaptic(haptic)
+                    onPageSelected(MeloXNowPlayingPage.Queue)
+                },
             )
 
             if (
@@ -1028,7 +1048,15 @@ private fun CupertinoPageButton(
                 scaleY = s
             }
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = backgroundAlpha * 0.16f))
+            .then(
+                if (selected) {
+                    Modifier.meloXScenePageDisc(
+                        surfaceColor = Color.White.copy(alpha = backgroundAlpha * 0.32f),
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .semantics {
                 contentDescription = when (kind) {
                     CupertinoGlyphKind.Lyrics -> "歌词"
@@ -1050,7 +1078,7 @@ private fun CupertinoPageButton(
             modifier = Modifier.size(22.dp),
             color = when {
                 !enabled -> Color.White.copy(alpha = 0.26f)
-                selected -> Color.Black.copy(alpha = 0.68f)
+                selected -> Color.White.copy(alpha = 0.96f)
                 else -> Color.White.copy(alpha = 0.72f)
             },
         )

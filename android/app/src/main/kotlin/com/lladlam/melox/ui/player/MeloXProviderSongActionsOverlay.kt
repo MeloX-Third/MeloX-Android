@@ -35,8 +35,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -49,8 +47,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.lladlam.melox.ui.meloXHaptic
+import com.lladlam.melox.ui.meloXSelectionHaptic
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,8 +121,10 @@ internal fun MeloXProviderSongActionsOverlay(
     track: MusicTrack? = null,
     onEditPlaylistTrack: (() -> Unit)? = null,
     pluginSlot: PluginUiSlot = PluginUiSlot.SongMenu,
+    onAnimationActiveChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val haptic = meloXHaptic()
     val scope = rememberCoroutineScope()
     val registry = remember(context) { MeloXMusicProviders.create(context) }
     val generation by registry.changes.collectAsState()
@@ -200,21 +203,14 @@ internal fun MeloXProviderSongActionsOverlay(
         if (page == ProviderSongActionPage.Main) onDismiss() else page = ProviderSongActionPage.Main
     }
 
-    if (visible) ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(topStart = 38.dp, topEnd = 38.dp),
-        dragHandle = {
-            Box(Modifier.fillMaxWidth().height(18.dp), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier.size(width = 58.dp, height = 4.dp)
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .24f), RoundedCornerShape(99.dp)),
-                )
-            }
-        },
+    MeloXGlassSongActionsContainer(
+        visible = visible,
+        inPlayer = state != null,
+        compactAnchored = page == ProviderSongActionPage.Main,
+        onDismiss = onDismiss,
+        onAnimationActiveChanged = onAnimationActiveChanged,
     ) {
+        val compactMenu = state != null && page == ProviderSongActionPage.Main
         AnimatedContent(
                     targetState = page,
                     transitionSpec = {
@@ -227,7 +223,10 @@ internal fun MeloXProviderSongActionsOverlay(
                         Modifier
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 18.dp, vertical = 18.dp),
+                            .padding(
+                                horizontal = if (compactMenu) 14.dp else 18.dp,
+                                vertical = if (compactMenu) 14.dp else 18.dp,
+                            ),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         if (target == ProviderSongActionPage.Main) {
@@ -242,7 +241,7 @@ internal fun MeloXProviderSongActionsOverlay(
                             },
                         )
 
-                        MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        MeloXIosGroupedList(surfaceColor = if (state != null) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceContainerHigh) {
                         when (target) {
                             ProviderSongActionPage.Main -> {
                                 // ★ 平板双栏专属：⋯ 里补一条进「天际歌词」的通道（2026-10-07）。
@@ -295,6 +294,7 @@ internal fun MeloXProviderSongActionsOverlay(
                                         enabled = !favoriteWorking && (unifiedFavoritesEnabled ||
                                             (providerLoggedIn && (favoriteCapability !is FavoriteStateCapability || favoriteKnownState != null))),
                                     ) {
+                                        haptic(HapticFeedbackType.Confirm)
                                         val targetFavorite = favoriteKnownState != true
                                         if (unifiedFavoritesEnabled) {
                                             favoriteKnownState = MeloXUnifiedFavorites.toggle(context, actionTrack)
@@ -366,24 +366,25 @@ internal fun MeloXProviderSongActionsOverlay(
                                     } else {
                                         null
                                     }
+                                    val cancelTrailing: (@Composable () -> Unit)? = if (downloading) {
+                                        {
+                                            Text(
+                                                stringResource(R.string.action_cancel),
+                                                color = Color(0xFFFF6B72),
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.clickable { downloadStore.cancel(identity) }.padding(vertical = 4.dp),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    }
                                     ProviderActionItem(
                                         title = downloadTitle,
                                         subtitle = downloadSubtitle,
                                         symbol = if (downloaded) "✓" else "↓",
                                         enabled = !downloading,
-                                        trailing = if (downloading) {
-                                            {
-                                                Text(
-                                                    stringResource(R.string.action_cancel),
-                                                    color = Color(0xFFFF6B72),
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    modifier = Modifier.clickable { downloadStore.cancel(identity) }.padding(vertical = 4.dp),
-                                                )
-                                            }
-                                        } else {
-                                            null
-                                        },
+                                        trailing = cancelTrailing,
                                     ) {
                                         if (downloaded) downloadStore.remove(identity) else {
                                             downloadStore.start(actionTrack)
@@ -642,10 +643,9 @@ internal fun MeloXProviderSongActionsOverlay(
                                 },
                             )
                         }
+                    }
         }
     }
-}
-
 }
 
 @Composable
@@ -723,6 +723,7 @@ private fun ProviderActionItem(
     onClick: () -> Unit,
 ) {
     val foreground = MaterialTheme.colorScheme.onSurface
+    val haptic = meloXHaptic()
     MeloXIosListRow(
         title = title,
         subtitle = subtitle,
@@ -735,7 +736,12 @@ private fun ProviderActionItem(
             )
         },
         trailing = trailing,
-        onClick = if (enabled) onClick else null,
+        onClick = if (enabled) {
+            {
+                meloXSelectionHaptic(haptic)
+                onClick()
+            }
+        } else null,
         showTopSeparator = true,
     )
 }

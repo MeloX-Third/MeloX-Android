@@ -84,6 +84,8 @@ class MeloXCollectionDetailActivity : ComponentActivity() {
         private const val EXTRA_CREATOR = "creator"
         fun launch(context: Context, item: MeloXSearchMediaItem) = launch(context, item.id, item.kind)
         fun launchAlbum(context: Context, a: MeloXAlbumSummary) = launch(context, a.id, MeloXSearchKind.Albums)
+        fun launchAlbum(context: Context, id: Long) = launch(context, id, MeloXSearchKind.Albums)
+        fun launchArtist(context: Context, id: Long) = launch(context, id, MeloXSearchKind.Artists)
         fun launchPodcast(context: Context, id: Long) = launch(context, id, MeloXSearchKind.Podcasts)
         fun launchPodcastProgram(context: Context, id: Long) {
             val intent = Intent(context, MeloXCollectionDetailActivity::class.java).putExtra(EXTRA_ID, id).putExtra(EXTRA_PROGRAM, true).apply { if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }

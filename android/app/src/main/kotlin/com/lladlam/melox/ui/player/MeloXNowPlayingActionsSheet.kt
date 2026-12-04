@@ -61,7 +61,8 @@ fun MeloXNowPlayingActionsSheet(
     }
     val togetherState by MeloXListenTogetherCoordinator.state(context).collectAsState()
     var openedFromTogetherBadge by remember { mutableStateOf(false) }
-    val effectiveVisible = visible || (neteaseId != null && openedFromTogetherBadge)
+    var glassOverlayAlive by remember { mutableStateOf(false) }
+    val effectiveVisible = visible || (neteaseId != null && openedFromTogetherBadge) || glassOverlayAlive
     // 可见性变化上报宿主（背板捕获门控用）。LaunchedEffect 而非组合期回调：
     // 不在 composition 里写外部状态，避免多余重组环。
     LaunchedEffect(effectiveVisible) { onEffectiveVisibleChange(effectiveVisible) }
@@ -116,7 +117,7 @@ fun MeloXNowPlayingActionsSheet(
             MeloXSongActionsOverlay(
                 song = song,
                 queue = queue,
-                visible = effectiveVisible,
+                visible = visible || (neteaseId != null && openedFromTogetherBadge),
                 onDismiss = {
                     if (openedFromTogetherBadge) openedFromTogetherBadge = false
                     if (visible) onDismiss()
@@ -125,6 +126,7 @@ fun MeloXNowPlayingActionsSheet(
                 onNavigateSearch = onNavigateSearch,
                 onShowSkyline = onShowSkyline,
                 onCollapsePlayer = onCollapsePlayer,
+                onAnimationActiveChanged = { glassOverlayAlive = it },
             )
         } else if (identity != null) {
             MeloXProviderSongActionsOverlay(
@@ -136,6 +138,7 @@ fun MeloXNowPlayingActionsSheet(
                 onNavigateSearch = onNavigateSearch,
                 onLocalMetadataChanged = onLocalMetadataChanged,
                 onShowSkyline = onShowSkyline,
+                onAnimationActiveChanged = { glassOverlayAlive = it },
             )
         }
     }

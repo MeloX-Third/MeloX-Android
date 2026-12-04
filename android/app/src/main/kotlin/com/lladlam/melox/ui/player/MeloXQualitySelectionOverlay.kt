@@ -35,7 +35,8 @@ import com.lladlam.melox.playback.ProviderPlaybackQualityRuntime
 import com.lladlam.melox.core.music.provider.PlaybackAccountStore
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
+import com.lladlam.melox.ui.meloXHaptic
+import com.lladlam.melox.ui.meloXSelectionHaptic
 import kotlinx.coroutines.delay
 
 /** Reports the active audio quality; changing the preference belongs to Settings. */
@@ -56,7 +57,6 @@ internal fun MeloXQualitySelectionOverlay(
     val identity = remember(state.mediaId) { state.mediaId?.let(PlaybackTrackIdentity::decode) }
     val sourceId = identity?.sourceId ?: SourceId.fromBuiltIn(MusicSource.Netease)
     val source = sourceId.builtIn
-    val foreground = MaterialTheme.colorScheme.onSurface
     val songId = identity
         ?.takeIf { it.sourceId.builtIn == MusicSource.Netease }
         ?.value
@@ -130,46 +130,53 @@ internal fun MeloXQualitySelectionOverlay(
         downloaded = downloadedQuality != null,
     )
 
-    MeloXGlassDialog(
+    val haptic = meloXHaptic()
+    val panelForeground = androidx.compose.ui.graphics.Color.White
+    MeloXGlassCenterOverlay(
         visible = visible,
         onDismiss = onDismiss,
     ) {
-        Text(stringResource(R.string.player_quality_title), style = MaterialTheme.typography.titleLarge)
+        Text(
+            stringResource(R.string.player_quality_title),
+            style = MaterialTheme.typography.titleLarge,
+            color = panelForeground,
+        )
         Text(
             text = stringResource(R.string.player_quality_current, actualQuality.title),
             modifier = Modifier.padding(top = 9.dp),
-            color = foreground.copy(alpha = 0.68f),
+            color = panelForeground.copy(alpha = 0.78f),
             fontSize = 14.sp,
         )
         Text(
             text = details,
             modifier = Modifier.padding(top = 4.dp),
-            color = foreground.copy(alpha = 0.68f),
+            color = panelForeground.copy(alpha = 0.72f),
             fontSize = 14.sp,
         )
         Text(
             text = sourceLabel,
             modifier = Modifier.padding(top = 4.dp),
-            color = foreground.copy(alpha = 0.54f),
+            color = panelForeground.copy(alpha = 0.56f),
             fontSize = 12.sp,
         )
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             MeloXGlassButton(
                 onClick = {
+                    meloXSelectionHaptic(haptic)
                     onDismiss()
                     onOpenPlaybackSettings()
                 },
                 modifier = Modifier.weight(1f),
-                // Plain renders a fully transparent pill, which read as a broken /
-                // washed-out button next to the filled confirm. Keep the secondary
-                // button on the normal glass surface instead.
                 style = MeloXGlassButtonStyle.Bordered,
             ) { Text(stringResource(R.string.player_quality_settings)) }
             MeloXGlassButton(
-                onClick = onDismiss,
+                onClick = {
+                    meloXSelectionHaptic(haptic)
+                    onDismiss()
+                },
                 modifier = Modifier.weight(1f),
                 style = MeloXGlassButtonStyle.BorderedProminent,
             ) { Text(stringResource(R.string.player_quality_confirm)) }

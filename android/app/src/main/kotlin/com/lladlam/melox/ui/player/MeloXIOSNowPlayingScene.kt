@@ -73,7 +73,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -91,6 +95,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.lladlam.melox.ui.MeloXUiMotionRuntime
+import com.lladlam.melox.ui.meloXHaptic
+import com.lladlam.melox.ui.meloXSelectionHaptic
 import com.lladlam.melox.ui.glass.meloXBackdropBlur
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
@@ -783,14 +789,14 @@ internal fun MeloXIOSNowPlayingScene(
                     artistLineHeight = 22.sp,
                     showHeartModeLabel = true,
                 )
-                MeloXCircleIconButton(onClick = favorite.toggle) {
+                MeloXCircleIconButton(onClick = favorite.toggle, hapticOnClick = false) {
                     MeloXAnimatedFavoriteStar(
                         liked = favorite.liked == true,
                         modifier = Modifier.size(18.dp),
                         color = Color.White,
                     )
                 }
-                MeloXCircleIconButton(onClick = onShowActions) {
+                MeloXCircleIconButton(onClick = onShowActions, recordAnchor = true) {
                     MeloXSymbolIcon(
                         MeloXSymbol.Ellipsis,
                         modifier = Modifier.size(18.dp),
@@ -1571,14 +1577,14 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                     artistSize = 20.sp,
                                     artistLineHeight = 24.sp,
                                 )
-                                MeloXCircleIconButton(onClick = favorite.toggle) {
+                                MeloXCircleIconButton(onClick = favorite.toggle, hapticOnClick = false) {
                                     MeloXAnimatedFavoriteStar(
                                         liked = favorite.liked == true,
                                         modifier = Modifier.size(18.dp),
                                         color = Color.White,
                                     )
                                 }
-                                MeloXCircleIconButton(onClick = onShowActions) {
+                                MeloXCircleIconButton(onClick = onShowActions, recordAnchor = true) {
                                     MeloXSymbolIcon(
                                         MeloXSymbol.Ellipsis,
                                         Modifier.size(18.dp),
@@ -2004,14 +2010,14 @@ private fun TabletLandscapePlayerColumn(
                 artistSize = 20.sp,
                 artistLineHeight = 24.sp,
             )
-            MeloXCircleIconButton(onClick = favorite.toggle) {
+            MeloXCircleIconButton(onClick = favorite.toggle, hapticOnClick = false) {
                 MeloXAnimatedFavoriteStar(
                     liked = favorite.liked == true,
                     modifier = Modifier.size(18.dp),
                     color = Color.White,
                 )
             }
-            MeloXCircleIconButton(onClick = onShowActions) {
+            MeloXCircleIconButton(onClick = onShowActions, recordAnchor = true) {
                 MeloXSymbolIcon(MeloXSymbol.Ellipsis, Modifier.size(18.dp), Color.White, iconSize = 16.sp)
             }
         }
@@ -2156,8 +2162,10 @@ private fun rememberTrackFavorite(state: MeloXPlaybackUiState): MeloXTrackFavori
         }
     }
 
-    val toggle = remember(mediaId, track, unifiedFavoritesEnabled, scope) {
+    val haptic = meloXHaptic()
+    val toggle = remember(mediaId, track, unifiedFavoritesEnabled, scope, haptic) {
         {
+            haptic(HapticFeedbackType.Confirm)
             if (unifiedFavoritesEnabled) {
                 // 本地统一歌单与所属音源必须同时改：只写本地的话，下一次资料库刷新
                 // 会以服务端值覆盖，红心视觉上就掉了。
@@ -2206,14 +2214,32 @@ private fun MeloXCircleIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    recordAnchor: Boolean = false,
+    hapticOnClick: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val haptic = meloXHaptic()
+    val anchorState = if (recordAnchor) LocalMeloXSongActionsAnchor.current else null
+    val coordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Box(
         modifier = modifier
             .size(30.dp)
+            .then(
+                if (recordAnchor) {
+                    Modifier.onGloballyPositioned { coordsHolder[0] = it }
+                } else {
+                    Modifier
+                },
+            )
             .background(Color.White.copy(alpha = 0.10f), CircleShape)
             .clip(CircleShape)
-            .clickable(enabled = enabled, onClick = onClick),
+            .clickable(enabled = enabled, onClick = {
+                if (recordAnchor) {
+                    anchorState?.value = coordsHolder[0]?.takeIf { it.isAttached }?.boundsInWindow()
+                }
+                if (hapticOnClick) meloXSelectionHaptic(haptic)
+                onClick()
+            }),
         contentAlignment = Alignment.Center,
     ) {
         content()
@@ -2506,7 +2532,7 @@ private fun LandscapeSongHeader(
             showHeartModeLabel = true,
         )
         Spacer(Modifier.width(14.dp))
-        MeloXCircleIconButton(onClick = favorite.toggle) {
+        MeloXCircleIconButton(onClick = favorite.toggle, hapticOnClick = false) {
             MeloXAnimatedFavoriteStar(
                 liked = favorite.liked == true,
                 modifier = Modifier.size(18.dp),
@@ -2540,7 +2566,7 @@ private fun LandscapeSongHeader(
             }
         }
         Spacer(Modifier.width(14.dp))
-        MeloXCircleIconButton(onClick = onShowActions) {
+        MeloXCircleIconButton(onClick = onShowActions, recordAnchor = true) {
             MeloXSymbolIcon(MeloXSymbol.Ellipsis, Modifier.size(18.dp), Color.White, iconSize = 16.sp)
         }
     }
@@ -2632,14 +2658,14 @@ private fun ArtworkDetailsWithoutArtwork(
                     artistSize = 20.sp,
                     artistLineHeight = 24.sp,
                 )
-                MeloXCircleIconButton(onClick = favorite.toggle) {
+                MeloXCircleIconButton(onClick = favorite.toggle, hapticOnClick = false) {
                     MeloXAnimatedFavoriteStar(
                         liked = favorite.liked == true,
                         modifier = Modifier.size(18.dp),
                         color = Color.White,
                     )
                 }
-                MeloXCircleIconButton(onClick = onShowActions) {
+                MeloXCircleIconButton(onClick = onShowActions, recordAnchor = true) {
                     MeloXSymbolIcon(MeloXSymbol.Ellipsis, Modifier.size(18.dp), Color.White, iconSize = 16.sp)
                 }
             }

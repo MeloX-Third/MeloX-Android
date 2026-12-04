@@ -812,6 +812,13 @@ fun MeloXApp(
             selectedTab = visibleRootTabs.first()
         }
     }
+    val pendingSearchRequest = MeloXSearchLaunchBus.request
+    LaunchedEffect(pendingSearchRequest) {
+        if (pendingSearchRequest != null && selectedTab != AppTab.Search) {
+            detailPaneState.clearPages()
+            selectedTab = AppTab.Search
+        }
+    }
 
     Box(
         modifier = Modifier

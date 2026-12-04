@@ -775,27 +775,21 @@ fun Modifier.meloXScenePageDisc(
 ): Modifier {
     val backdrop = meloXGlassBackdrop()
     if (backdrop == null) {
-        // 无 backdrop 时退化成一层稳定的半透明圆（避免整枚按钮凭空消失）。
-        return background(
-            surfaceColor.compositeOver(MaterialTheme.colorScheme.background),
-            CircleShape,
-        )
+        // 无 backdrop 时保持与播放页底色协调的半透明磨砂圆，不再压成实白。
+        return background(surfaceColor, CircleShape)
     }
     return drawBackdrop(
         backdrop = backdrop,
         shape = { CircleShape },
         effects = {
             vibrancy()
-            blur(6.dp.toPx())
+            blur(16.dp.toPx())
         },
         highlight = null,
         shadow = null,
         innerShadow = null,
         onDrawSurface = {
             if (holePath != null) {
-                // ★ 选中态「镂空图标」：用 ClipOp.Difference 把图标形状从白色纱上
-                //   挖掉，露出其下的模糊背景（专辑封面），形成真正的镂空而非反色实心。
-                //   holePath 必须位于圆盘坐标系（0..size），由调用方按 SF 字形轮廓生成。
                 clipPath(holePath, ClipOp.Difference) {
                     drawRect(surfaceColor)
                 }

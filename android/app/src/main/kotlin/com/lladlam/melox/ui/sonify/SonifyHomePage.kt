@@ -95,6 +95,7 @@ import coil3.toBitmap
 import com.lladlam.melox.R
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.music.model.MusicTrack
+import com.lladlam.melox.ui.discovery.rememberHomeGreeting
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import kotlinx.coroutines.Dispatchers
@@ -135,7 +136,7 @@ internal fun SonifyHomePage(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "主页",
+                        text = rememberHomeGreeting(),
                         fontSize = 40.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-1.2).sp,
@@ -323,6 +324,18 @@ private fun SonifyRecommendCard(
             lineHeight = 20.sp,
             modifier = Modifier.padding(horizontal = 20.dp),
         )
+        if (subtitle.isNotEmpty()) {
+            Text(
+                text = subtitle,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier
+                    .padding(horizontal = 20.dp, vertical = 4.dp)
+                    .alpha(0.6f),
+            )
+        } else {
+            Spacer(Modifier.height(6.dp))
+        }
         HorizontalPager(
             state = pagerState,
             pageSize = PageSize.Fixed(278.dp),
@@ -332,7 +345,6 @@ private fun SonifyRecommendCard(
         ) { page ->
             val music = musicList[page]
             SonifyRecommendCardItem(
-                subTitle = subtitle,
                 music = music,
                 onClick = { scope.launch { onPlay(music, musicList) } },
             )
@@ -342,7 +354,6 @@ private fun SonifyRecommendCard(
 
 @Composable
 private fun SonifyRecommendCardItem(
-    subTitle: String,
     music: MusicTrack,
     onClick: () -> Unit,
 ) {
@@ -369,21 +380,12 @@ private fun SonifyRecommendCardItem(
             }
         }
 
-        if (subTitle.isNotEmpty()) {
-            Text(
-                text = subTitle,
-                fontSize = 15.sp,
-                lineHeight = 15.sp,
-                modifier = Modifier.alpha(0.6f),
-            )
-        }
-
         val shape = SonifyRoundedCornerShape(14.dp)
         val density = LocalDensity.current
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(top = if (subTitle.isNotEmpty()) 14.dp else 0.dp)
+                .padding(top = 6.dp)
                 .height(354.dp)
                 .graphicsLayer {
                     compositingStrategy = CompositingStrategy.Offscreen

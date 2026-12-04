@@ -190,6 +190,7 @@ fun MeloXIOSNowPlayingSharedHost(
     }
     var showActions by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var showQuality by remember { mutableStateOf(false) }
+    val songActionsAnchor = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     // ⋯ 菜单「一起听徽标」打开路径（`openedFromTogetherBadge`）不经 `showActions`，
     // 其可见性由菜单回调上报（见 `MeloXNowPlayingActionsSheet` 的
     // `onEffectiveVisibleChange`）。宿主据此判断整屏背板捕获有没有消费者。
@@ -586,91 +587,7 @@ fun MeloXIOSNowPlayingSharedHost(
     //   的说明）：否则手势越阈值时实例被重建、回弹丢失。
     val isHostExiting = closingIntent
     val hostExitingState = rememberUpdatedState(isHostExiting)
-    // ★★ 2026-10-31（接 v13 后续）：黑兜底淡出**只在「收起方向」生效**，展开/已展开方向恒不透明。
-    //   背景：v13 把 `drawRect(Black)` 的 alpha 改成双向 `smoothStep(p, 0.34→0.82)`——
-    //     收起方向确实让黑在 p<0.34 淡没、不再沿迷你胶囊轮廓露一圈（修原 bug）；
-    //     但**打开方向**也跟着被这条曲线削了：p∈(0.34,0.82) 期间黑以中段 alpha 提前半透，
-    //     首页从外壳圆角处漏进来，被读成「展开态多余的弧线闪烁」（用户 v13 后新报障）。
-    //   ⇒ 展开/已展开方向恒 = 不透明黑（正是 v13 之前、也对齐上游 `.dev.up`「盖住首页防漏」语义），
-    //     只让**收起方向**沿用隔离曲线淡出。一次只动这一处，黑兜底的职责不变、流光/封面不受影响。
-    //   `hostExitingState` 是 `closingIntent` 的 live State（每次组合更新 `.value`），在 draw 期读取即
-    //   当前方向，且不引入重组；lambda 用 `remember(expansionProgressState, hostExitingState)` 持有引用，
-    //   读 `.value` 永远取最新方向。
-    // ★★★ 2026-11-02（第二次）：上界 0.82 → **0.44**，修「四个角都有动态背景颜色的弧线在闪」。
-    //
-    //   真因是**两层同时变透明的空窗**，不是形状不匹配：
-    //     · 迷你玻璃 `alpha = 1 - smoothStep(p, 0.44, 0.52)`（见 `miniSurfaceAlphaProvider`）
-    //     · 本层黑兜底 `alpha = smoothStep(p, 0.34, 0.82)`
-    //   原窗口下 p=0.44 时：玻璃 ≈1.0（好）但黑兜底只有 `smoothStep(0.44,0.34,0.82)≈0.15`；
-    //   p=0.48 玻璃 ≈0.5、黑兜底 ≈0.23 ⇒ 合成不透明度 ≈0.62，剩下 38% 是**主页动态背景**。
-    //   玻璃轮廓的四角曲率最大，透出来的背景在那里最扎眼 ⇒ 用户报的
-    //   「四个角都有动态背景颜色的弧线在圆角那闪」。
-    //   （这也解释了为什么它从"两个底角"变成"四个角"：以前只有下沉段两底角错位，
-    //     现在是整条轮廓一圈都在漏。）
-    //
-    //   ⇒ 把上界压到 0.44：`p ≥ 0.44` 时黑兜底**恒不透明**，正好完整覆盖玻璃的淡出区间；
-    //     `p < 0.44` 时玻璃 alpha 恒 1（不淡出）⇒ 任意时刻至少有一层完全不透明，
-    //     结构上不存在"背景透出来"的时刻。
-    //   ⚠ 零观感代价：`p ≥ 0.44` 这一段外壳内部被彩色背景层（`backdropAlpha` 恒 1）
-    //     完整盖住，黑兜底透不透明都看不见；而"不再沿迷你胶囊轮廓露黑"的原始目的
-    //     只需要 `p < 0.44` 时黑=0（玻璃此时不透明地盖着它），语义不变。
-    // ★★★ 2026-11-03（第十九轮）：**淡出窗口从 (0.34,0.44) 拉宽到 (0.02,0.34)**。
-    //
-    //   现场（正常速度退出录屏 `_exit/v18.mp4`，1080x2376，逐帧像素实证）：
-    //     · 帧 8 → 帧 9：屏幕上部采样点 (540,300) **一帧之内**从 `0,0,0`（播放页纯黑）
-    //       跳到 `199,198,201`（主界面白）⇒ 整块外壳在同一帧内变透明；
-    //     · 整屏均值 34.9 → 81.9 → 97.9 → **178.3**，其中 97.9→178.3 这一跳（+80，
-    //       同段其它帧只有 +6~8）就是用户报的「从播放页退出时闪一下」。
-    //   真因：本层是 fork 2026-10-31 为「收起后半段黑体不贴迷你胶囊」加的黑兜底，
-    //   但窗口只有 `p ∈ [0.34, 0.44]`（10% 进度）。退出时 p 从 1 掉到 0，这段在缓动
-    //   尾部只占 1~2 帧 ⇒ 黑 alpha 在 1~2 帧内从 1 掉到 0，而外壳此刻仍是大矩形
-    //   （播放页内容还在原地）⇒ 整块面板一帧内变透明、露出主界面 = 「闪」。
-    //   ⇒ 下界压到 0.02、上界压到 0.34：不透明段延长到 p=0.34（外壳已明显收缩），
-    //     淡出段拉宽到 32% 进度（≈10 帧@60fps），任意一帧都不会「整块突透明」。
-    //   ⚠ 下界 0.02 与迷你玻璃 `1 - smoothStep(p, 0.02, 0.48)` 的下界**同值**：
-    //     p<0.02 时玻璃 alpha 已 =1，黑正好在该点消失，交接不留空窗。
-    //
-    // ★★★ 2026-11-03 02:0x：**保持 (0.02, 0.34)，不要再往前推**。
-    //   本轮试过 (0.50, 0.78)，方向错：那一区间外壳还是全屏，黑兜底一淡，暂停态整屏会
-    //   从纯黑变成模糊封面 ⇒ 关闭前段「中途变亮」。
-    //   「四角露播放页底色」已由外壳末段让位（`MeloXShellGeom.tailAlpha` + 内容层
-    //   `graphicsLayer`）从根上解决：暂停黑与播放彩色一视同仁，那圈镶边整体让给迷你栏。
-    val blackFallbackAlphaProvider = remember(expansionProgressState, hostExitingState) {
-        {
-            if (hostExitingState.value) {
-                smoothStep(expansionProgressState.value, 0.02f, 0.34f)
-            } else {
-                1f
-            }
-        }
-    }
-    /**
-     * **播放页彩色背景层（流光 / 模糊封面 / 歌词封面）的 alpha** —— 恒 `1f`。
-     *
-     * 🔴🔴 2026-11-02 最终定案：**不再按进度淡出**。曾经为了掩盖「迷你栏玻璃换源跳色」
-     *   把它做成 `smoothStep(p, 0.02, 0.42)`（后来压到 `0.00 → 0.14`），用户两次否决：
-     *   「渐隐的效果很差」「这种显隐对观感的牺牲太大了」。
-     *
-     *   ### 为什么淡出是错的方向
-     *   换色的真正原因是**采样对象不是同一个 Backdrop**：
-     *   · 稳态迷你栏在底栏子树里，`MeloXApp` 把 `LocalMeloXBackdrop` 显式 provide 成
-     *     `bottomChromeBackdrop`（录的是主页 recede 页）；
-     *   · 转场期迷你栏那一份被渲进**共享元素 overlay**（`SharedTransitionLayout` 下的
-     *     独立 subcomposition）⇒ `LocalMeloXBackdrop` 退回外层 `pageBackdrop`
-     *     ⇒ 转场一结束就换源，实测一帧内 ΔR≈86。
-     *   ⇒ 拿「整页背景按进度变透明」去补一个**对象不统一**的缺陷，代价是整段收起的观感，
-     *     属于用错药。
-     *
-     *   ### 现在的解
-     *   `MeloXIOSMiniPlayer(glassBackdrop = bottomChromeBackdrop)` 直接把稳态那份背板喂进
-     *   玻璃材质（见 `meloXLiquidBottomBar(backdropOverride = …)`）：overlay 副本与稳态
-     *   节点是同一次 composable 调用，参数天然一致 ⇒ 逐帧采同一份内容，
-     *   **「换源」这个事件在结构上不存在**，所以本层回到恒 `1f`、画面与从未改过时逐像素一致。
-     *
-     *   ⛔ 别再把它改成任何形式的进度淡出 —— 也不会再需要：跳色已在上游（背板对象）解决。
-     *   ⛔ 也别删掉本字段：`.graphicsLayer { alpha = backdropAlpha }` 的离屏合成是既有
-     *     绘制结构的一部分，改动会牵动背景层的混合结果。
-     */
+    val transitionTargetOpenState = rememberUpdatedState(transitionTargetOpen)
     val backdropAlpha = 1f
     val sinkBoundsTransform = remember(sinkPeakPx) {
         // ★ 2026-10-29 修复：宿主侧的外壳 morph（另一端是迷你栏）。与迷你栏侧一起构成
@@ -1158,65 +1075,26 @@ fun MeloXIOSNowPlayingSharedHost(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            // Keep the opaque fallback inside the shared
-                            // surface. Putting it on the sharedBounds node
-                            // makes the black fallback itself participate in
-                            // the capsule-to-screen transform, which exposes
-                            // four dark corners during expansion.
-                            // ⚠ 2026-10-22：原来是
-                            //     `if (isolationAlpha > 0f) Modifier.background(Color.Black.copy(alpha = …))`
-                            //   —— 判据和颜色都在**组合期**求值，于是隔离透明度这条曲线
-                            //   又把整棵宿主拖着每帧重组。改成语义等价的
-                            //   `drawBehind { drawRect(…) }`（`background(color)` 的实现本来
-                            //   就是 `drawBehind { drawRect(color) }`，绘制顺序完全一致；
-                            //   alpha=0 时 drawRect 是空操作，所以不再需要那个 `if`）。
+                            // Fade the entire background composite (black backing + artwork/flowing light)
+                            // as one layer during collapse so transparency increases smoothly without
+                            // exposing the dark backing underneath or leaving a dark block near the mini bar.
+                            .graphicsLayer {
+                                val collapsing = hostExitingState.value || !transitionTargetOpenState.value
+                                alpha = collapseBackdropAlpha(
+                                    expansionProgress = expansionProgressState.value,
+                                    collapsing = collapsing,
+                                    tailAlpha = MeloXShellGeom.tailAlpha,
+                                ) * backdropAlpha
+                            }
                             .drawBehind {
-                                // ★ 2026-10-24 修「转屏 / 塌缩时下半区漏出首页」：内容层底层
-                                //   **恒铺一层不透明深色**。正常态被模糊背景完全盖住、零观感差异；
-                                //   一旦转屏约束滞后 1 帧（内容层比窗口矮一截）、或背景模糊未就绪、
-                                //   或隔离黑还没到阈值，这一层兜底，保证外壳内容**永远不透出背后**。
-                                // ★★ 2026-10-31 兜底黑改随收起进度淡出（见 `blackFallbackAlphaProvider`，
-                                //   **只在 closing 方向生效**）：防止收回后半段这层不透明黑沿迷你胶囊轮廓
-                                //   露出一圈（“黑体不够贴合”）；展开/已展开方向恒不透明（对齐上游「盖住首页
-                                //   防漏」）。`drawRect` 仍无条件保留，alpha=0 时空操作；流光/封面由
-                                //   `backdropAlpha` 恒 1 不出问题。
-                                // ★ 2026-11-01 **定案：黑兜底恒跟随外壳裁剪（`drawRect`），不做任何
-                                //   逐方向的角补偿**。B 方案（关闭方向裁 24dp）已彻底废弃：它让黑层
-                                //   比外壳小一圈，外壳 46dp 区域反而在黑层之外裸露。
-                                //   ⚠ 之前记录的根因（「外壳角 vs recede 页角不一致」）**是错的**：
-                                //   recede 页圆角恒 = 系统屏角，比外壳更早切角 ⇒ 永远躲在外壳轮廓之内，
-                                //   不存在「露出 recede 弧」。收起后半段那两条斜上方弧线真因是
-                                //   **迷你玻璃 `Capsule()`（半径 = morph 矩形高/2，每帧在变）与外壳
-                                //   24dp 圆角不相等** ⇒ 外壳在两上角斜对角探出玻璃轮廓。
-                                //   ⇒ 修在同形的另一端（`MeloXIOSMiniPlayer.miniGlassShape`），本层不动。
-                                //   保留 v14 的 alpha gate：closing 方向随进度淡出，展开方向恒满（防首页漏）。
-                                drawRect(
-                                    Color.Black,
-                                    alpha = blackFallbackAlphaProvider(),
-                                )
+                                drawRect(Color.Black)
                                 val isolationAlpha = isolationAlphaProvider()
                                 if (isolationAlpha > 0f) {
                                     drawRect(Color.Black, alpha = isolationAlpha)
                                 }
                             }
-                            .layerBackdrop(playerControlBackdrop)
-                            // ★★ 2026-11-02：恢复恒 1f。换源跳色已改在**背板对象**上解决
-                            //   （迷你栏玻璃显式采 `bottomChromeBackdrop`，见 `backdropAlpha`
-                            //   的说明），不再需要拿整页渐隐去掩盖。
-                            .graphicsLayer {
-                                // ★★★ 2026-11-03 02:0x（第 20 轮，真机照片定案）：
-                                //   关闭末段整块让位给迷你栏。
-                                //   根因：外壳高 48dp、内容层 42dp、圆钮 40dp ⇒ 圆钮外那圈
-                                //   4dp 镶边在静止态是白玻璃，关闭末段填的却是**外壳自己的
-                                //   底色**（暂停黑 / 播放态封面彩色，用户两次指出「颜色跟播放
-                                //   页背景一样」）。改黑兜底只能治暂停态，播放态照样露。
-                                //   ⇒ 外壳高度进入「距终点 ≤25%」（48dp→60dp）这一段时，
-                                //     整块 alpha 收敛到 0，把那圈交还给迷你栏白玻璃。
-                                //   `tailAlpha` 与 bounds 严格同源（`MeloXShellGeom.record`），
-                                //   不是另一条进度曲线 ⇒ 不会与几何错拍。
-                                alpha = backdropAlpha * MeloXShellGeom.tailAlpha
-                            },
-                ) {
+                            .layerBackdrop(playerControlBackdrop),
+                    ) {
                     // 🔴🔴 2026-10-28 14:0x：**「流光背景被额外往下拉」不在这里做**。
                     //   13:5x 曾在本层加 `graphicsLayer{ scaleY = 1+0.35·sf; origin=TopCenter }`，
                     //   用户装上后判「观感上还是想要 0.6.5 那种被额外往下拉的效果」。
@@ -1293,6 +1171,7 @@ fun MeloXIOSNowPlayingSharedHost(
 
                 CompositionLocalProvider(
                     LocalMeloXBackdrop provides playerControlBackdrop,
+                    LocalMeloXSongActionsAnchor provides songActionsAnchor,
                     // ⚠⚠ 过渡进行中把**场景内全部控件**（暂停 / 上一首 / 下一首 / 音量条…）
                     //   显式禁用（用户报障「下拉返回的缩小播放器里的按钮还能被点击」）。
                     //   与根节点的 `PointerEventPass.Initial` 拦截器**双保险**。
@@ -1410,7 +1289,10 @@ fun MeloXIOSNowPlayingSharedHost(
                 )
         }
 
-        CompositionLocalProvider(LocalMeloXBackdrop provides actionsBackdrop) {
+        CompositionLocalProvider(
+            LocalMeloXBackdrop provides actionsBackdrop,
+            LocalMeloXSongActionsAnchor provides songActionsAnchor,
+        ) {
             MeloXNowPlayingActionsSheet(
                 state = state,
                 visible = showActions,
@@ -2597,6 +2479,15 @@ private const val MeloXArtworkShadowDecodePx = 384
  * 玻璃面板仍在采样这块背板 ⇒ 必须等退场画完再摘，否则退场中的玻璃会 sampled 到
  * 空背板（丢模糊、可见跳变）。
  */
+internal fun collapseBackdropAlpha(
+    expansionProgress: Float,
+    collapsing: Boolean,
+    tailAlpha: Float,
+): Float {
+    val base = if (collapsing) smoothStep(expansionProgress, 0.04f, 0.62f) else 1f
+    return (base * tailAlpha).coerceIn(0f, 1f)
+}
+
 private const val ACTIONS_BACKDROP_EXIT_GRACE_MS = 450L
 
 /**

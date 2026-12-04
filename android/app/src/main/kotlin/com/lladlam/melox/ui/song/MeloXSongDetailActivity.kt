@@ -26,8 +26,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.lladlam.melox.ui.meloXHaptic
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,6 +125,7 @@ internal fun MeloXSongDetailScreen(song: SearchSong, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext
     val scope = rememberCoroutineScope()
+    val haptic = meloXHaptic()
     val operations = remember(app) {
         NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) })
     }
@@ -214,6 +217,7 @@ internal fun MeloXSongDetailScreen(song: SearchSong, onBack: () -> Unit) {
                 MeloXGlassButton(
                     onClick = {
                         if (busy) return@MeloXGlassButton
+                        haptic(HapticFeedbackType.Confirm)
                         busy = true
                         val target = liked != true
                         if (unifiedFavoritesEnabled) {
