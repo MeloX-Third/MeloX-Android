@@ -100,6 +100,24 @@ class LyricTimelineProcessorTest {
     }
 
     @Test
+    fun accompanimentCanStartBeforeLeadAndLastAcrossTheNextLine() {
+        val backing = LyricAccompaniment(900L, 2_400L, "Back", listOf(LyricSyllable("Back", 1_000L, 3_500L)))
+        val document = LyricTimelineProcessor.process(LyricsDocument(listOf(
+            LyricLine(900L, 2_600L, "Lead", listOf(LyricSyllable("Lead", 1_400L, 2_000L)),
+                accompaniment = listOf(backing)),
+            LyricLine(2_000L, 2_000L, "Next"),
+        )))
+
+        assertTrue(!LyricTimelineProcessor.accompanimentIsActive(backing, 999L))
+        assertTrue(LyricTimelineProcessor.accompanimentIsActive(backing, 1_000L))
+        assertEquals(emptySet<Int>(), LyricTimelineProcessor.activeTimedLineIndexes(document, 1_000L))
+        assertEquals(setOf(0), LyricTimelineProcessor.activeTimedLineIndexes(document, 1_400L))
+        assertEquals(setOf(1), LyricTimelineProcessor.activeTimedLineIndexes(document, 2_000L))
+        assertTrue(LyricTimelineProcessor.accompanimentIsActive(backing, 3_499L))
+        assertTrue(!LyricTimelineProcessor.accompanimentIsActive(backing, 3_500L))
+    }
+
+    @Test
     fun nextEventReturnsNextLineOrWordBoundary() {
         val document = LyricsDocument(
             lines = listOf(

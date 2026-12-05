@@ -33,7 +33,7 @@ internal object LyricTranslationPolicy {
      */
     private const val MAX_TRANSLATION_OFFSET_MS = 1_500L
 
-    private val kana = Regex("[\\u3040-\\u30FF]")
+    private val kana = Regex("[\\u3041-\\u3096\\u30A1-\\u30FA]")
     private val hangul = Regex("[\\uAC00-\\uD7AF\\u1100-\\u11FF]")
     private val han = Regex("[\\u4E00-\\u9FFF\\u3400-\\u4DBF]")
     private val latin = Regex("[A-Za-z]")
@@ -51,10 +51,9 @@ internal object LyricTranslationPolicy {
         val hangulCount = hangul.findAll(joined).count()
         val hanCount = han.findAll(joined).count()
         val latinCount = latin.findAll(joined).count()
-        val cjkTotal = kanaCount + hanCount
-        // Japanese almost always carries kana; a kanji-only line is treated as
-        // Chinese unless kana is meaningfully present.
-        if (kanaCount >= 2 && kanaCount * 4 >= cjkTotal) return "ja"
+        // One kana letter can distinguish a short Japanese line from Chinese.
+        // The regex excludes punctuation shared by both languages.
+        if (kanaCount > 0) return "ja"
         if (hangulCount >= 2 && hangulCount >= latinCount) return "ko"
         if (hanCount >= 2) return "zh"
         if (latinCount >= 3) return "en"
@@ -71,14 +70,16 @@ internal object LyricTranslationPolicy {
     }
 
     fun filterTranslations(document: LyricsDocument, target: MeloXLyricPreference): LyricsDocument {
-        fun usable(text: String, translation: String?): String? = translation?.takeIf {
-            needsTranslation(text, target) && translationMatches(listOf(it), target)
+        fun usable(text: String, translation: String?, language: String?): String? = translation?.takeIf {
+            if (it.isBlank() || !needsTranslation(text, target)) return@takeIf false
+            val declared = language?.substringBefore('-')?.let { if (it == "cmn") "zh" else it }
+            if (declared != null) declared == targetLanguage(target) else translationMatches(listOf(it), target)
         }
         return document.copy(lines = document.lines.map { line ->
             line.copy(
-                translation = usable(line.text, line.translation),
+                translation = usable(line.text, line.translation, line.translationLanguage),
                 accompaniment = line.accompaniment.map { vocal ->
-                    vocal.copy(translation = usable(vocal.text, vocal.translation))
+                    vocal.copy(translation = usable(vocal.text, vocal.translation, vocal.translationLanguage))
                 },
             )
         })
@@ -180,7 +181,11 @@ internal object LyricTranslationPolicy {
             }
             val text = partner.translation ?: return@map line
             filled++
-            line.copy(translation = text, adaptTranslation = alternative.source != LyricSource.AmlL || partner.adaptTranslation)
+            line.copy(
+                translation = text,
+                translationLanguage = partner.translationLanguage,
+                adaptTranslation = alternative.source != LyricSource.AmlL || partner.adaptTranslation,
+            )
         }
         if (filled == 0) return null
         // The ratio is measured against the lines that actually needed a

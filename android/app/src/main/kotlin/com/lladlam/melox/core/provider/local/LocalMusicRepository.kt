@@ -226,10 +226,12 @@ internal object LocalLyricsCodec {
                 .put("timeMs", line.timeMs).put("durationMs", line.durationMs).put("text", line.text)
                 .put("translation", line.translation).put("romanization", line.romanization)
                 .put("adaptTranslation", line.adaptTranslation)
+                .put("translationLanguage", line.translationLanguage)
                 .put("agent", line.agent?.let(::encodeAgent))
                 .put("accompaniment", JSONArray().apply { line.accompaniment.forEach { backing ->
                     put(JSONObject().put("timeMs", backing.timeMs).put("durationMs", backing.durationMs)
                         .put("text", backing.text).put("translation", backing.translation)
+                        .put("translationLanguage", backing.translationLanguage)
                         .put("romanization", backing.romanization).put("agent", backing.agent?.let(::encodeAgent))
                         .put("timingKind", backing.timingKind.name)
                         .put("syllables", JSONArray().apply { backing.syllables.forEach { put(encodeSyllable(it)) } }))
@@ -254,6 +256,7 @@ internal object LocalLyricsCodec {
                     translation = line.optString("translation").takeIf(String::isNotBlank),
                     romanization = line.optString("romanization").takeIf(String::isNotBlank),
                     adaptTranslation = line.optBoolean("adaptTranslation", false),
+                    translationLanguage = line.optString("translationLanguage").takeIf(String::isNotBlank),
                     agent = line.optJSONObject("agent")?.let(::decodeAgent),
                     accompaniment = buildList {
                         val backing = line.optJSONArray("accompaniment") ?: return@buildList
@@ -264,6 +267,7 @@ internal object LocalLyricsCodec {
                                 durationMs = item.optLong("durationMs").takeIf { !item.isNull("durationMs") },
                                 text = item.optString("text"),
                                 translation = item.optString("translation").takeIf(String::isNotBlank),
+                                translationLanguage = item.optString("translationLanguage").takeIf(String::isNotBlank),
                                 romanization = item.optString("romanization").takeIf(String::isNotBlank),
                                 agent = item.optJSONObject("agent")?.let(::decodeAgent),
                                 syllables = decodeSyllables(item.optJSONArray("syllables")),

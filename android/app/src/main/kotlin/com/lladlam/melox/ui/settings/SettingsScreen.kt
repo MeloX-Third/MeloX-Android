@@ -2352,9 +2352,9 @@ private fun LyricsSettings(context: android.content.Context, source: MusicSource
     PreferenceFloatSlider(context, stringResource(R.string.settings_chase_gradient), "lyrics_cascade_chase_gradient", .70f, 0f..1f, 99) { "${(it * 100).toInt()}%" }
     PreferenceFloatSlider(context, stringResource(R.string.settings_cascade_duration), "lyrics_cascade_duration_ms", 740f, 200f..1_200f, 99) { "%.2f 秒".format(it / 1_000f) }
 
-    // Group 11: 瞬移阈值
+    // Group 11: 最短滚动时长
     Spacer(Modifier.height(10.dp))
-    PreferenceFloatSlider(context, stringResource(R.string.settings_snap_threshold), "lyrics_snap_threshold_ms", 260f, 50f..500f, 89) { "${it.toInt()} ms" }
+    PreferenceFloatSlider(context, stringResource(R.string.settings_minimum_lyric_scroll_duration), "lyrics_snap_threshold_ms", 260f, 50f..500f, 89) { "${it.toInt()} ms" }
 
     // Group 12: 系统歌词显示、悬浮窗歌词入口
     Spacer(Modifier.height(10.dp))

@@ -1554,7 +1554,7 @@
     <string name="settings_chase_gradient">Catch-up speed falloff</string>
     <string name="settings_cascade_duration">Position settle time</string>
     <string name="settings_seconds_2f">%1$.2f seconds</string>
-    <string name="settings_snap_threshold">Snap threshold</string>
+    <string name="settings_minimum_lyric_scroll_duration">Minimum lyric scroll duration</string>
     <string name="home_cat_for_you_short">For You</string>
     <string name="home_cat_charts">Charts</string>
     <string name="home_cat_picks_short">Picks</string>

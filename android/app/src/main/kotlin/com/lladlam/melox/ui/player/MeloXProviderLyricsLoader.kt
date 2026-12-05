@@ -1323,6 +1323,7 @@ internal object MeloXProviderLyricsLoader {
                 "source=$source elapsed=${SystemClock.elapsedRealtime() - startedAt}ms " +
                 "lines=${resolved.document.lines.size} " +
                 "wordLines=${resolved.document.lines.count { it.syllables.isNotEmpty() }} " +
+                "translationLines=${resolved.document.lines.count { !it.translation.isNullOrBlank() }} " +
                 "timeout=${resolved.document.lines.isEmpty() && SystemClock.elapsedRealtime() - startedAt >= timeoutMs}",
         )
         return resolved
@@ -1793,7 +1794,7 @@ internal fun lyricCacheKey(
     }
     if (isBilibiliSource(resourceId.sourceId)) append(":alignment:").append(bilibiliAlignment)
     binding?.let { append(":bound:").append(it.stableKey()) }
-    append(":translation-v2:").append(preference.cacheKey())
+    append(":translation-v4:").append(preference.cacheKey())
 }
 
 private fun isLocalSource(sourceId: com.lladlam.melox.core.music.model.SourceId): Boolean =

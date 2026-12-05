@@ -49,6 +49,7 @@ internal object LegacyLocalPlugin {
                 decoded.romanization.orEmpty() != cached.romanization.orEmpty()) return null
             decoded.copy(
                 translation = cached.translation,
+                translationLanguage = cached.translationLanguage,
                 romanization = cached.romanization,
                 romanizationSyllables = cached.romanizationSyllables,
                 adaptTranslation = cached.adaptTranslation,

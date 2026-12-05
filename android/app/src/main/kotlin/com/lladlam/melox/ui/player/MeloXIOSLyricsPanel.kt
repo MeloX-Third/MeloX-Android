@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -94,6 +95,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -113,10 +115,12 @@ import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.LayoutDirection
+import com.lladlam.melox.core.lyrics.LyricAccompaniment
 import com.lladlam.melox.core.lyrics.LyricHighlightStrategy
 import com.lladlam.melox.core.lyrics.LyricLine
 import com.lladlam.melox.core.lyrics.LyricSyllable
@@ -792,7 +796,9 @@ private fun MeloXAppleMusicLyricsPanel(
         // ceiling even when a migrated preference contains 90/120 Hz.
         MeloXLyricsRenderingQuality.High -> min(MeloXSettingsRuntime.lyricRefreshRate, 60)
     }
-    val interludes = remember(lines) { sourceLyricInterludes(lines) }
+    val interludeMotionMs = if (MeloXSettingsRuntime.lyricReduceMotion) 0L
+        else MeloXSettingsRuntime.lyricCascadeDurationMs.roundToInt().toLong()
+    val interludes = remember(lines, interludeMotionMs) { sourceLyricInterludes(lines, interludeMotionMs) }
     val interludeByLyricIndex = remember(interludes) { interludes.associateBy { it.followingLyricIndex } }
     var activeInterludeIndex by remember(document) { mutableIntStateOf(-1) }
 
@@ -875,7 +881,7 @@ private fun MeloXAppleMusicLyricsPanel(
             val nextIndex = if (
                 MeloXSettingsRuntime.lyricInterludeCountdownEnabled &&
                 activeInterlude != null &&
-                position >= activeInterlude.startTimeMs &&
+                position >= activeInterlude.startTimeMs + interludeMotionMs &&
                 position < activeInterlude.followingLyricTimeMs
             ) {
                 activeInterlude.followingLyricIndex
@@ -900,7 +906,9 @@ private fun MeloXAppleMusicLyricsPanel(
                     ?.minus(effectivePosition)
                 val timedWait = LyricTimelineProcessor.nextEventTimeMs(renderedDocument, timedPosition)
                     ?.minus(timedPosition)
-                val waitMs = listOfNotNull(lineWait, timedWait).minOrNull()?.coerceIn(16L, 500L) ?: 250L
+                val openingWait = activeInterlude?.let { it.startTimeMs + interludeMotionMs - position }
+                    ?.takeIf { it > 0L }
+                val waitMs = listOfNotNull(lineWait, timedWait, openingWait).minOrNull()?.coerceIn(16L, 500L) ?: 250L
                 withTimeoutOrNull(waitMs) { lineIndexSeekSignal.receive() }
                 if (!state.isPlaying) delay(200L)
             }
@@ -1394,40 +1402,28 @@ private fun MeloXAppleMusicLyricsPanel(
                         sourceLineActivationTimeMs(lines[index]) <= 280L
                 }
             val isAdjacentForward = previousIndex < nextIndex && (skippedLineCount == 1 || overlappingStep)
+            val continuesCascade = previousIndex < nextIndex && cascadeInitialOffsets.isNotEmpty()
             val effectivePosition = renderedPositionState.longValue + lyricAdvanceMs
             val remainingMs = sourceRemainingFocusDurationMs(nextIndex, effectivePosition, lines)
 
             val fullCascadeMs = max(baseDurationMs.toFloat(), MeloXSettingsRuntime.lyricCascadeDurationMs)
-            val availableMs = remainingMs?.coerceAtLeast(0f)
-            val cascadeDurationMs = if (availableMs == null) {
-                fullCascadeMs
-            } else {
-                if (availableMs < MeloXSettingsRuntime.lyricSnapThresholdMs) 0f
-                else min(fullCascadeMs, availableMs)
-            }
+            val cascadeDurationMs = lyricFollowDurationMs(
+                fullCascadeMs, remainingMs, MeloXSettingsRuntime.lyricMinimumScrollDurationMs,
+            )
 
             val desiredTop = -targetOffset.toFloat()
             val targetItem = listState.layoutInfo.visibleItemsInfo
                 .firstOrNull { it.index == nextIndex + 1 }
-            if (cascadeDurationMs <= 0f || targetItem == null) {
+            if (targetItem == null) {
                 clearCascadePresentation(nextIndex)
                 coroutineScope {
                     launch { handOffFocusScale(previousIndex, nextIndex) }
-                    launch {
-                        if (cascadeDurationMs <= 0f) {
-                            listState.scrollToItem(nextIndex + 1, targetOffset)
-                        } else {
-                            listState.animateScrollToItem(
-                                nextIndex + 1,
-                                targetOffset,
-                            )
-                        }
-                    }
+                    launch { listState.animateScrollToItem(nextIndex + 1, targetOffset) }
                 }
                 return@LaunchedEffect
             }
 
-            if (!isAdjacentForward) {
+            if (!isAdjacentForward && !continuesCascade) {
                 // Keep all intervening lyric rows visible; only move the list
                 // to the new focus anchor when several cues were skipped.
                 clearCascadePresentation(nextIndex)
@@ -1479,7 +1475,7 @@ private fun MeloXAppleMusicLyricsPanel(
                             targetValue = 1f,
                             animationSpec = tween(
                                 durationMillis = cascadeDurationMs.roundToInt(),
-                                easing = SourceSmoothStepEasing,
+                                easing = LyricScrollEaseOut,
                             ),
                         ) {
                             val delta = (value - previousScrollProgress) * movementDistance
@@ -1504,7 +1500,7 @@ private fun MeloXAppleMusicLyricsPanel(
                             targetValue = 1f,
                             animationSpec = tween(
                                 durationMillis = max(duration, 1f).roundToInt(),
-                                easing = SourceSpringEasing(bounce),
+                                easing = if (bounce <= 0.0001f) LyricScrollEaseOut else SourceSpringEasing(bounce),
                             ),
                         )
                     }
@@ -1615,14 +1611,8 @@ private fun MeloXAppleMusicLyricsPanel(
                     ) { index, line ->
                         // Lyric rows remain visible as the active cue changes.
                         val interlude = interludeByLyricIndex[index]
-                        // Reserve the interlude's space as soon as the document
-                        // is laid out.  Inserting it only after playback reaches
-                        // the gap makes the countdown pop in and fight the lyric
-                        // scroll animation.
-                        val showsInterlude = MeloXSettingsRuntime.lyricInterludeCountdownEnabled &&
-                            interlude != null
-                        val interludeHeightPx = if (showsInterlude) with(density) { 56.dp.toPx() } else 0f
-                        val height = estimatedHeight(index) + interludeHeightPx
+                        val showsInterlude = MeloXSettingsRuntime.lyricInterludeCountdownEnabled && interlude != null
+                        val height = estimatedHeight(index)
                         val cascadeOffset = currentMovementOffset(index)
                         // 拖动预览时把级联绘制位移一并压平：定位已由 `scrollToItem` 即时完成，
                         // 再叠一段旧级联位移会让行位置和手指对不上。
@@ -1744,12 +1734,11 @@ private fun MeloXAppleMusicLyricsPanel(
                         if (showsInterlude) {
                             MeloXLyricInterludeCountdown(
                                 interlude = checkNotNull(interlude),
+                                motionMs = interludeMotionMs,
                                 playbackTimeProvider = { renderedPositionState.longValue },
                                 reduceMotion = MeloXSettingsRuntime.lyricReduceMotion,
                                 visualScale = quantizedScale,
                                 visualOffsetPx = visualOffset,
-                                rowAlpha = quantizedRowAlpha,
-                                modifier = Modifier.padding(bottom = 8.dp),
                             )
                         }
 
@@ -1977,6 +1966,7 @@ private fun MeloXUpstreamLyricLine(
         line.accompaniment.partition { it.precedesLead(line) }
     }
 
+    val leadOpacity = if (line.accompaniment.isEmpty()) Modifier else Modifier.graphicsLayer { alpha = rowAlpha }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1985,7 +1975,7 @@ private fun MeloXUpstreamLyricLine(
                 translationY = visualOffsetPx
                 scaleX = visualScale
                 scaleY = visualScale
-                alpha = rowAlpha
+                alpha = if (line.accompaniment.isEmpty()) rowAlpha else 1f
                 transformOrigin = TransformOrigin(if (flipped) 1f else 0f, 0f)
             }
             .combinedClickable(
@@ -2014,7 +2004,7 @@ private fun MeloXUpstreamLyricLine(
                 renderingQuality = renderingQuality,
                 softBlurDp = quantizedBlur,
                 showRuby = showRomanization,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = leadOpacity.fillMaxWidth(),
             )
         } else {
             MeloXGlyphLyricText(
@@ -2030,7 +2020,7 @@ private fun MeloXUpstreamLyricLine(
                 unplayedAlpha = timedUnplayedAlpha,
                 renderingQuality = renderingQuality,
                 softBlurDp = quantizedBlur,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = leadOpacity.fillMaxWidth(),
             )
         }
 
@@ -2040,7 +2030,7 @@ private fun MeloXUpstreamLyricLine(
 
         val translationSize = max(UpstreamLyrics.FONT_SIZE_SP * fontScale * MeloXSettingsRuntime.lyricTranslationFontScale, 13f)
         if (showTranslation) {
-            MeloXLyricTranslationText(line.translation.orEmpty(), lineTextAlign, translationSize, quantizedBlur)
+            MeloXLyricTranslationText(line.translation.orEmpty(), lineTextAlign, translationSize, quantizedBlur, modifier = leadOpacity)
         } else if (reserveTranslation) {
             val translationHeight = with(LocalDensity.current) { (translationSize * 1.2f).sp.toDp() }
             Spacer(Modifier.height(translationHeight + UpstreamLyrics.ANNOTATION_SPACING_DP.dp))
@@ -2055,10 +2045,11 @@ private fun MeloXLyricTranslationText(
     size: Float,
     blurDp: Float,
     spacing: Dp = UpstreamLyrics.ANNOTATION_SPACING_DP.dp,
+    modifier: Modifier = Modifier,
 ) {
     Text(
         text = text,
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
             .blur(blurDp.dp)
             .padding(top = spacing),
         color = Color.White.copy(alpha = MeloXSettingsRuntime.lyricTranslationOpacity),
@@ -2080,23 +2071,33 @@ private fun MeloXLyricTranslationText(
 
 @Composable
 private fun MeloXTimedAccompaniment(
-    vocal: com.lladlam.melox.core.lyrics.LyricAccompaniment,
+    vocal: LyricAccompaniment,
     playbackTimeProvider: () -> Long,
     fontScale: Float,
     reduceMotion: Boolean,
     renderingQuality: MeloXLyricsRenderingQuality,
     softBlurDp: Float,
 ) {
-    val end = vocal.durationMs?.let { vocal.timeMs + it }
-        ?: vocal.syllables.maxOfOrNull { it.endTimeMs }
-        ?: vocal.timeMs
-    val visible = playbackTimeProvider() in (vocal.timeMs - 600L)..(end + 600L)
+    val end = remember(vocal) { LyricTimelineProcessor.accompanimentEndMs(vocal) }
+    val visible by remember(vocal, playbackTimeProvider, end) {
+        derivedStateOf { playbackTimeProvider() in (vocal.timeMs - 600L)..(end + 600L) }
+    }
+    val active by remember(vocal, playbackTimeProvider) {
+        derivedStateOf { LyricTimelineProcessor.accompanimentIsActive(vocal, playbackTimeProvider()) }
+    }
+    val focus by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = tween(if (reduceMotion) 0 else UpstreamLyrics.FOCUS_COLOR_DURATION_MS),
+        label = "accompanimentFocus",
+    )
+    val dimmedOpacity = sourceEmphasis(0f, MeloXSettingsRuntime.lyricDimAmount)
+    val vocalBlur = softBlurDp * (1f - focus)
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(tween(600)) + slideInVertically(tween(600)) { it / 2 } + expandVertically(tween(600)),
         exit = fadeOut(tween(600)) + slideOutVertically(tween(600)) { it / 2 } + shrinkVertically(tween(600)),
     ) {
-        Column {
+        Column(Modifier.graphicsLayer { alpha = dimmedOpacity + (1f - dimmedOpacity) * focus }) {
             val vocalSyllables = vocal.syllables.withoutOuterBrackets()
             val vocalLine = LyricLine(
                 vocal.timeMs,
@@ -2116,14 +2117,14 @@ private fun MeloXTimedAccompaniment(
                 timingEffectsStrength = 1f,
                 followOwnTiming = true,
                 renderingQuality = renderingQuality,
-                softBlurDp = softBlurDp,
+                softBlurDp = vocalBlur,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).graphicsLayer { alpha = .72f },
             )
             val translation = vocal.translation
             if (MeloXSettingsRuntime.showLyricTranslation && !translation.isNullOrBlank()) {
                 val textAlign = if (vocal.agent?.alignment == com.lladlam.melox.core.lyrics.LyricAgentAlignment.Flipped) TextAlign.End else TextAlign.Start
                 val size = max(UpstreamLyrics.FONT_SIZE_SP * fontScale * .68f * MeloXSettingsRuntime.lyricTranslationFontScale, 13f)
-                MeloXLyricTranslationText(translation, textAlign, size, softBlurDp, spacing = 0.dp)
+                MeloXLyricTranslationText(translation, textAlign, size, vocalBlur, spacing = 0.dp)
             }
         }
     }
@@ -2484,7 +2485,7 @@ private data class MeloXLyricInterlude(
     val followingLyricIndex: Int,
 )
 
-private fun sourceLyricInterludes(lines: List<LyricLine>): List<MeloXLyricInterlude> = buildList {
+private fun sourceLyricInterludes(lines: List<LyricLine>, motionMs: Long): List<MeloXLyricInterlude> = buildList {
     lines.forEachIndexed { index, line ->
         val start = if (index == 0) {
             0L
@@ -2497,7 +2498,8 @@ private fun sourceLyricInterludes(lines: List<LyricLine>): List<MeloXLyricInterl
         }
         val countdownEnd = (line.timeMs - 250L).coerceAtLeast(start)
         if (countdownEnd - start >= 4_000L) {
-            add(MeloXLyricInterlude(start, countdownEnd, line.timeMs, index))
+            val closingStart = line.timeMs - maxOf(250L, motionMs)
+            add(MeloXLyricInterlude(start, closingStart, line.timeMs, index))
         }
     }
 }
@@ -2505,46 +2507,52 @@ private fun sourceLyricInterludes(lines: List<LyricLine>): List<MeloXLyricInterl
 @Composable
 private fun MeloXLyricInterludeCountdown(
     interlude: MeloXLyricInterlude,
+    motionMs: Long,
     playbackTimeProvider: () -> Long,
     reduceMotion: Boolean,
     visualScale: Float,
     visualOffsetPx: Float,
-    rowAlpha: Float,
-    modifier: Modifier = Modifier,
 ) {
+    val gapProgress = remember(interlude, motionMs, playbackTimeProvider) {
+        derivedStateOf {
+            lyricInterludeGapProgress(
+                playbackTimeProvider(), interlude.startTimeMs, interlude.countdownEndTimeMs,
+                interlude.followingLyricTimeMs, motionMs,
+            )
+        }
+    }
     Canvas(
-        modifier
+        Modifier
             .fillMaxWidth(0.28f)
+            .layout { measurable, constraints ->
+                val height = constraints.constrainHeight((56.dp.toPx() * gapProgress.value).roundToInt())
+                val dots = measurable.measure(constraints.copy(minHeight = 0, maxHeight = min(height, 48.dp.roundToPx())))
+                layout(dots.width, height) { if (height > 0) dots.placeRelative(0, 0) }
+            }
             .height(48.dp)
             .graphicsLayer {
                 translationY = visualOffsetPx
                 scaleX = visualScale
                 scaleY = visualScale
-                alpha = rowAlpha
                 transformOrigin = TransformOrigin(0f, 0f)
             },
     ) {
         val now = playbackTimeProvider()
-        if (now < interlude.startTimeMs) return@Canvas
+        // The layout and the dots use the same progress, including on seeks.
+        val opacity = gapProgress.value
+        if (opacity <= 0f || (reduceMotion && now >= interlude.countdownEndTimeMs)) return@Canvas
+        val elapsed = (now - interlude.startTimeMs).coerceAtLeast(0L)
         val duration = (interlude.countdownEndTimeMs - interlude.startTimeMs).coerceAtLeast(1L)
-        val elapsed = (now - interlude.startTimeMs).coerceIn(0L, duration)
-        val remaining = interlude.countdownEndTimeMs - now
-        if (remaining <= 0L) return@Canvas
-        val durationFloat = duration.toFloat()
-        val elapsedFloat = elapsed.toFloat()
-        val baseRadius = 5.dp.toPx()
+        val progress = elapsed.toFloat() / duration
+        val radius = min(5.dp.toPx(), size.height / 2.48f)
         val gap = 18.dp.toPx()
-        val centerY = size.height / 2f
+        val breathing = lyricInterludeBreathingScale(elapsed, reduceMotion)
         repeat(3) { index ->
-            val segmentStart = durationFloat * index / 3f
-            val progress = ((elapsedFloat - segmentStart) / (durationFloat / 3f)).coerceIn(0.25f, 1f)
-            val fadeOut = (remaining / 375f).coerceIn(0f, 1f)
-            val breathe = if (reduceMotion) 1f else 1f +
-                sin(elapsed.toDouble() / 1_500.0 * 2.0 * Math.PI).toFloat() * 0.05f
+            val brightness = lyricInterludeDotBrightness(progress, index)
             drawCircle(
-                color = Color.White.copy(alpha = progress * fadeOut),
-                radius = baseRadius * breathe * if (index == 2) (1f + progress * 0.18f) else 1f,
-                center = Offset(baseRadius + index * gap, centerY),
+                color = lerp(Color(0xFF999999), Color.White, brightness).copy(alpha = opacity),
+                radius = radius * breathing * (if (!reduceMotion && index == 2) 1f + brightness * .18f else 1f),
+                center = Offset(6.2.dp.toPx() + index * gap, size.height / 2f),
             )
         }
     }
@@ -3511,10 +3519,14 @@ private fun sourceSmootherStep(value: Float): Float {
     return p * p * p * (p * (p * 6f - 15f) + 10f)
 }
 
+private object LyricScrollEaseOut : Easing {
+    override fun transform(fraction: Float): Float = lyricScrollEasing(fraction)
+}
+
 private object SourceSmoothStepEasing : Easing {
     override fun transform(fraction: Float): Float {
-        val p = fraction.coerceIn(0f, 1f)
-        return p * p * (3f - 2f * p)
+        val progress = fraction.coerceIn(0f, 1f)
+        return progress * progress * (3f - 2f * progress)
     }
 }
 
