@@ -215,6 +215,25 @@ object MeloXAutoMixEnvelope {
         }
     }
 
+    fun contentDuration(durationMs: Long, start: Float, end: Float, progress: Double = 1.0): Double {
+        val p = progress.coerceIn(0.0, 1.0)
+        val integral = p * p * p * (1 - p / 2)
+        return durationMs * (start * p + (end - start) * integral)
+    }
+
+    fun progress(contentMs: Long, durationMs: Long, start: Float, end: Float): Double {
+        if (contentMs <= 0) return 0.0
+        if (contentMs >= contentDuration(durationMs, start, end)) return 1.0
+        if (start == end) return contentMs / (durationMs.toDouble() * start)
+        var low = 0.0
+        var high = 1.0
+        repeat(18) {
+            val middle = (low + high) / 2
+            if (contentDuration(durationMs, start, end, middle) < contentMs) low = middle else high = middle
+        }
+        return (low + high) / 2
+    }
+
     fun rate(start: Float, end: Float, progress: Double): Float {
         val p = progress.coerceIn(0.0, 1.0)
         val smooth = p * p * (3.0 - 2.0 * p)

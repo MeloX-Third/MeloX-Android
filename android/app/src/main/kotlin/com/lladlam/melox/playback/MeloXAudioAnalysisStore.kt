@@ -60,6 +60,7 @@ class MeloXAudioAnalysisStore(context: Context) {
 }
 
 private fun MeloXAutoMixTrackAnalysis.toJson(): JSONObject = JSONObject().apply {
+    put("durationMs", durationMs)
     put("bpm", bpm)
     put("confidence", confidence)
     put("firstAudibleMs", firstAudibleMs)
@@ -76,6 +77,7 @@ private fun MeloXAutoMixTrackAnalysis.toJson(): JSONObject = JSONObject().apply 
             put("highRatio", frame.highRatio)
             put("novelty", frame.novelty)
             put("onset", frame.onset)
+            put("loudnessDb", frame.loudnessDb)
         }
     }))
 }
@@ -95,6 +97,7 @@ private fun JSONObject.toAnalysis(): MeloXAutoMixTrackAnalysis {
             highRatio = item.optDouble("highRatio").toFloat(),
             novelty = item.optDouble("novelty").toFloat(),
             onset = item.optDouble("onset").toFloat(),
+            loudnessDb = item.optDouble("loudnessDb", -120.0).toFloat(),
         )
     }
     return MeloXAutoMixTrackAnalysis(
@@ -106,5 +109,6 @@ private fun JSONObject.toAnalysis(): MeloXAutoMixTrackAnalysis {
         downbeatTimesMs = longArray("downbeatTimesMs"),
         phraseBoundariesMs = longArray("phraseBoundariesMs"),
         frames = frames,
+        durationMs = optLong("durationMs", optLong("lastAudibleMs")),
     )
 }

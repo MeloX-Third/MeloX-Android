@@ -358,9 +358,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var updatingSystemLyricsMetadata = false
     private var mixAnalysisJob: Job? = null
     private var mixAnalysisSourceId: String? = null
+    private var mixAnalysisTargetId: String? = null
     private var analyzedMixPlan: MeloXAutoMixPlan? = null
     private var preparedMixSourceId: String? = null
     private var preparedMixTargetId: String? = null
+    private var preparedMixSeekMs = 0L
     private var autoMixRetrySourceId: String? = null
     private var autoMixRetryAfterRealtimeMs = 0L
     private var mixStartedAt = 0L
@@ -393,7 +395,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var cachedAutoMixSettings = MeloXAutoMixSettings()
     private var cachedAutoMixSettingsAt = 0L
     private var mixPlan = MeloXAutoMixPlan(0L, 0L)
-    private val mixEqualizerEnvelope = MeloXAutoMixEqualizerEnvelope()
+    private val mixEqualizers = java.util.WeakHashMap<ExoPlayer, MeloXAutoMixEqualizerProcessor>()
     private var lastMaintenanceRealtimeMs = 0L
     private var lastQueuePositionPersistRealtimeMs = 0L
     private var appliedAudioFocusPolicy: Boolean? = null
@@ -791,8 +793,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     active.currentMediaItem?.let(::ensureBackgroundAnalysisScheduled)
                     active.currentMediaItem?.mediaId?.let(::scheduleSmartQueueNext)
                     maybePrepareAutoplay(active)
-                    maybeRunAutoMix(active)
                     syncAudioOffloadPolicy(active)
+                    maybeRunAutoMix(active)
                     if (!uiTransitionActive && screenInteractive) {
                         maybeUpdateSystemLyrics(active)
                         updateAudioReactiveVisuals(active)
@@ -1226,6 +1228,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private fun scheduleBackgroundAnalysis(item: MediaItem) {
         if (!MeloXPlaybackModePreferences.autoMix(this) && !MeloXPlaybackModePreferences.smartQueue(this)) return
         if (!MeloXAudioAnalysisPreferences.persistentEnabled(this)) return
+        if (!currentAutoMixSettings().analyzeStreaming && !autoMixLocalSource(item)) return
         backgroundAnalysisScheduledId = item.mediaId
         Log.i(TAG, "Background audio analysis scheduled: ${item.mediaId}")
         backgroundAnalysisJob?.cancel()
@@ -1310,6 +1313,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val window = (current..end)
             .map(active::getMediaItemAt)
             .distinctBy(MediaItem::mediaId)
+            .filter { currentAutoMixSettings().analyzeStreaming || autoMixLocalSource(it) }
             .filter { MeloXSmartQueueBuilder.needsAnalysis(generation, it.mediaId) }
         if (window.isEmpty()) return
         smartQueueJobGeneration = generation
@@ -1455,13 +1459,14 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         managesAudioFocus: Boolean,
         observesSession: Boolean = managesAudioFocus,
     ): ExoPlayer {
+        val mixEqualizer = MeloXAutoMixEqualizerProcessor()
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink = DefaultAudioSink.Builder(context)
-                .setAudioProcessors(arrayOf(MeloXCastAudioProcessor(tapAudio = observesSession)))
+                .setAudioProcessors(arrayOf(MeloXCastAudioProcessor(tapAudio = observesSession), mixEqualizer))
                 // Media3's float sink bypasses the custom PCM processor chain.
                 .setEnableFloatOutput(false)
                 .setEnableAudioTrackPlaybackParams(false)
@@ -1517,6 +1522,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
             .apply {
+                mixEqualizers[this] = mixEqualizer
                 setAudioAttributes(audioAttributes, managesAudioFocus)
                 setHandleAudioBecomingNoisy(managesAudioFocus)
                 // Issue #130: 恢复上次的播放顺序
@@ -1546,11 +1552,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             }
     }
 
-    /** 仅在未启用局域网投屏、未启用 USB 独占、未进行 AutoMix 淡入淡出且当前曲目未触发 Offload 兜底时允许硬件音频直通。 */
+    /** AutoMix 预加载和播放都使用 PCM，确保调速和 EQ 在淡化开始前可用。 */
     private fun shouldAllowAudioOffload(): Boolean {
         val currentId = player?.currentMediaItem?.mediaId
         val bypassed = currentId != null && currentId == offloadBypassedMediaId
-        return !bypassed && !MeloXCastAudioTap.needsPcmPipeline() && mixStartedAt == 0L
+        return !bypassed && !MeloXCastAudioTap.needsPcmPipeline() && !MeloXPlaybackModePreferences.autoMix(this)
     }
 
     private fun scheduleStallWatchdog() {
@@ -1643,10 +1649,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val allow = shouldAllowAudioOffload()
         if (audioOffloadAllowed == allow) return
         applyAudioOffloadPolicy(target, allow)
+        audioOffloadAllowed = allow
     }
 
     private fun applyAudioOffloadPolicy(target: ExoPlayer, allowOffload: Boolean) {
-        audioOffloadAllowed = allowOffload
         val offloadPrefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
             .setAudioOffloadMode(
                 if (allowOffload) {
@@ -2196,6 +2202,15 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             autoMixRetryAfterRealtimeMs = 0L
         }
         val settings = currentAutoMixSettings()
+        val nextId = active.currentMediaItemIndex.plus(1)
+            .takeIf { it in 0 until active.mediaItemCount }?.let(active::getMediaItemAt)?.mediaId
+        if (mixStartedAt == 0L && (mixAnalysisTargetId != nextId || mixAnalysisSourceId != sourceId)) {
+            mixAnalysisJob?.cancel()
+            mixAnalysisJob = null
+            mixAnalysisSourceId = null
+            mixAnalysisTargetId = null
+            analyzedMixPlan = null
+        }
         Log.d(TAG, "AutoMix evaluate: source=$sourceId, remaining=$remaining, preload=${settings.preloadLeadMs}, prepared=$preparedMixSourceId")
         if (settings.mode == MeloXAutoMixMode.Smart &&
             mixAnalysisSourceId != sourceId &&
@@ -2245,6 +2260,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             Log.d(TAG, "AutoMix candidate performs no transition")
             return
         }
+        // Seek while muted and wait for the seek buffer before fading either deck.
+        if (mixStartedAt == 0L && preparedMixSeekMs != candidate.incomingStartMs) {
+            preparedMixSeekMs = candidate.incomingStartMs
+            incoming.seekTo(candidate.incomingStartMs)
+            return
+        }
         val reachedTransitionPoint = if (candidate.usedSmartAnalysis) {
             active.currentPosition >= candidate.outgoingStartMs
         } else {
@@ -2262,38 +2283,33 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             // analyser still owns a MediaCodec instance. Cancellation is
             // cooperative; the next 100 ms monitor tick starts the mix after
             // the codec's finally block has released the native resource.
-            val activeAnalysis = listOfNotNull(mixAnalysisJob)
-                .filter(Job::isActive)
-            if (activeAnalysis.isNotEmpty()) {
-                activeAnalysis.forEach(Job::cancel)
+            val activeAnalysis = mixAnalysisJob
+            if (activeAnalysis != null && !activeAnalysis.isCompleted) {
+                activeAnalysis.cancel()
                 Log.d(TAG, "AutoMix cancelling active analysis before start")
                 return
             }
             val actualDuration = minOf(
                 candidate.durationMs,
-                remaining - candidate.outgoingEndOffsetMs,
+                ((remaining - candidate.outgoingEndOffsetMs) /
+                    ((candidate.outgoingStartRate + candidate.outgoingEndRate) / 2.0)).toLong(),
             )
             if (actualDuration < MeloXAutoMixPlanner.MIN_DURATION_MS) {
                 Log.d(TAG, "AutoMix actual duration too small: $actualDuration")
                 return
             }
-            Log.i(TAG, "AutoMix starting transition: source=$sourceId, duration=$actualDuration, incomingStart=${candidate.incomingStartMs}")
+            Log.i(TAG, "AutoMix starting transition: source=$sourceId, smart=${candidate.usedSmartAnalysis}, duration=$actualDuration, incomingStart=${candidate.incomingStartMs}, outgoingRate=${candidate.outgoingEndRate}, incomingRate=${candidate.incomingStartRate}")
             runCatching {
                 synchronized(autoMixStateLock) {
                     mixSettings = settings
                     mixPlan = candidate.copy(durationMs = actualDuration)
                     mixBaseVolume = active.volume.coerceIn(0f, 1f)
                     mixDurationMs = actualDuration
-                    if (candidate.incomingStartMs > 0L) incoming.seekTo(candidate.incomingStartMs)
                     active.setPlaybackSpeed(candidate.outgoingStartRate)
                     incoming.setPlaybackSpeed(candidate.incomingStartRate)
                     incoming.volume = 0f
+                    applyAutoMixEqualizer(active, incoming, 0.0)
                     incoming.play()
-                    if (supportsStableDeckEqualizers()) {
-                        mixEqualizerEnvelope.attach(active.audioSessionId, incoming.audioSessionId)
-                    } else {
-                        mixEqualizerEnvelope.release()
-                    }
                     mixStartedAt = SystemClock.elapsedRealtime()
                     mixOutgoingStartPositionMs = active.currentPosition.coerceAtLeast(0L)
                     mixIncomingStartPositionMs = incoming.currentPosition.coerceAtLeast(0L)
@@ -2318,12 +2334,14 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         return cachedAutoMixSettings
     }
 
-    private fun supportsStableDeckEqualizers(): Boolean {
-        return MeloXAutoMixEqualizerEnvelope.supportsDeckEqualizers(
-            manufacturer = Build.MANUFACTURER,
-            brand = Build.BRAND,
-            userEqualizerEnabled = MeloXSettingsPreferences.boolean(this, "equalizer_enabled", false),
-        )
+    private fun applyAutoMixEqualizer(outgoing: ExoPlayer, incoming: ExoPlayer, progress: Double) {
+        val (outgoingGains, incomingGains) = MeloXAutoMixEqualizerEnvelope.gains(progress)
+        mixEqualizers[outgoing]?.gains = outgoingGains
+        mixEqualizers[incoming]?.gains = incomingGains
+    }
+
+    private fun resetAutoMixEqualizers() {
+        mixEqualizers.values.forEach { it.gains = MeloXAutoMixEqualizerEnvelope.Gains.Flat }
     }
 
     private fun recoverAutoMixFailure() {
@@ -2646,12 +2664,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         // Drive the envelope from both decks' rendered media clocks, matching
         // upstream MeloX. This prevents the fade from running ahead while the
         // incoming decoder is technically READY but has not advanced audio yet.
-        val outgoingProgress =
-            (active.currentPosition - mixOutgoingStartPositionMs).coerceAtLeast(0L).toDouble() /
-                durationMs.toDouble()
-        val incomingProgress =
-            (incoming.currentPosition - mixIncomingStartPositionMs).coerceAtLeast(0L).toDouble() /
-                durationMs.toDouble()
+        val outgoingProgress = MeloXAutoMixEnvelope.progress(active.currentPosition - mixOutgoingStartPositionMs,
+            durationMs, mixPlan.outgoingStartRate, mixPlan.outgoingEndRate)
+        val incomingProgress = MeloXAutoMixEnvelope.progress(incoming.currentPosition - mixIncomingStartPositionMs,
+            durationMs, mixPlan.incomingStartRate, mixPlan.incomingEndRate)
         val progress = maxOf(
             mixLastProgress,
             minOf(outgoingProgress, incomingProgress),
@@ -2672,7 +2688,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         incoming.setPlaybackSpeed(
             MeloXAutoMixEnvelope.rate(mixPlan.incomingStartRate, mixPlan.incomingEndRate, progress),
         )
-        mixEqualizerEnvelope.apply(progress)
+        applyAutoMixEqualizer(active, incoming, progress)
 
         if (progress >= 1.0 ||
             remaining <= mixPlan.outgoingEndOffsetMs + MeloXAutoMixPlanner.HANDOFF_GUARD_MS
@@ -2688,10 +2704,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             Log.d(TAG, "AutoMix prepareIncoming: nextIndex out of range")
             return
         }
-        val nextSongId = active.getMediaItemAt(nextIndex).mediaId.toLongOrNull()
-        if (!MeloXNetworkAvailability.isOnline(this) &&
-            (nextSongId == null || !downloadStore.contains(nextSongId))
-        ) {
+        if (!MeloXNetworkAvailability.isOnline(this) && !autoMixLocalSource(active.getMediaItemAt(nextIndex))) {
             Log.d(TAG, "AutoMix prepareIncoming: offline and next not downloaded")
             return
         }
@@ -2702,6 +2715,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             observesSession = false,
         )
         incoming.stop()
+        applyAudioOffloadPolicy(incoming, allowOffload = false)
         incoming.clearMediaItems()
         incoming.setAudioAttributes(audioAttributes, false)
         incoming.setHandleAudioBecomingNoisy(false)
@@ -2712,8 +2726,16 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         incomingPlayer = incoming
         preparedMixSourceId = sourceId
         preparedMixTargetId = active.getMediaItemAt(nextIndex).mediaId
+        preparedMixSeekMs = 0L
         mixStartedAt = 0L
         Log.i(TAG, "AutoMix prepareIncoming done: nextIndex=$nextIndex, nextId=${preparedMixTargetId}")
+    }
+
+    private fun autoMixLocalSource(item: MediaItem): Boolean {
+        if (item.localConfiguration?.uri?.scheme in setOf("file", "content")) return true
+        val id = PlaybackTrackIdentity.fromMediaItem(item) ?: return false
+        return id.sourceId.builtIn == MusicSource.Local || providerDownloadStore.isDownloaded(id) ||
+            (PlaybackTrackIdentity.neteaseNumericId(item)?.let(downloadStore::contains) == true)
     }
 
     private fun startAutoMixAnalysis(
@@ -2726,16 +2748,23 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         if (currentIndex !in 0 until active.mediaItemCount || nextIndex !in 0 until active.mediaItemCount) return
         val outgoingItem = active.getMediaItemAt(currentIndex)
         val incomingItem = active.getMediaItemAt(nextIndex)
-        val outgoingAnalysisItem = outgoingItem.copyWithStandardAnalysisUri()
-        val incomingAnalysisItem = incomingItem.copyWithStandardAnalysisUri()
-        val outgoingId = outgoingItem.mediaId.toLongOrNull() ?: return
-        val incomingId = incomingItem.mediaId.toLongOrNull() ?: return
+        val outgoingAnalysisItem = if (autoMixLocalSource(outgoingItem)) outgoingItem else outgoingItem.copyWithStandardAnalysisUri()
+        val incomingAnalysisItem = if (autoMixLocalSource(incomingItem)) incomingItem else incomingItem.copyWithStandardAnalysisUri()
+        val outgoingId = outgoingItem.analysisSongId()
+        val incomingId = incomingItem.analysisSongId()
         mixAnalysisSourceId = sourceId
+        val targetId = incomingItem.mediaId
+        mixAnalysisTargetId = targetId
         analyzedMixPlan = null
+        if (!settings.analyzeStreaming && (!autoMixLocalSource(outgoingItem) ||
+                !autoMixLocalSource(incomingItem))) {
+            Log.i(TAG, "AutoMix streaming analysis disabled for $sourceId -> $targetId")
+            return
+        }
         mixAnalysisJob = serviceScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    withTimeout(20_000L) {
+                    withTimeout(settings.preloadLeadMs) {
                         val (outgoing, incomingAnalysis) = coroutineScope {
                             val outgoingDeferred = async { analyzeFullTrack(outgoingAnalysisItem, outgoingId) }
                             val incomingDeferred = async { analyzeFullTrack(incomingAnalysisItem, incomingId) }
@@ -2751,23 +2780,24 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                             )
                         Triple(plan, outgoing, incomingAnalysis)
                     }
+                }
             }
-            }
-            val analysisState = "prepared=$preparedMixSourceId, analysisSource=$mixAnalysisSourceId, current=$sourceId"
-            result.onSuccess { (plan, outgoing, _) ->
-                if (mixAnalysisSourceId == sourceId) {
+            if (mixAnalysisJob != coroutineContext[Job]) return@launch
+            val analysisState = "prepared=$preparedMixSourceId, pair=$sourceId->$targetId"
+            result.onSuccess { (plan, outgoing, incoming) ->
+                if (mixAnalysisSourceId == sourceId && mixAnalysisTargetId == targetId) {
                     MeloXAudioReactiveRuntime.attach(sourceId, outgoing)
                     analyzedMixPlan = plan
                     Log.i(
                         TAG,
                         "AutoMix analysis ready: source=$sourceId, start=${plan.outgoingStartMs}, " +
-                            "incoming=${plan.incomingStartMs}, duration=${plan.durationMs}",
+                            "incoming=${plan.incomingStartMs}, duration=${plan.durationMs}, bpm=${outgoing.bpm}/${incoming.bpm}, rates=${plan.outgoingEndRate}/${plan.incomingStartRate}",
                     )
                 } else {
                     Log.w(TAG, "AutoMix analysis result discarded: $analysisState")
                 }
             }.onFailure { error ->
-                if (mixAnalysisSourceId == sourceId) {
+                if (mixAnalysisSourceId == sourceId && mixAnalysisTargetId == targetId) {
                     analyzedMixPlan = null
                     Log.w(TAG, "AutoMix smart analysis unavailable for $sourceId: ${error.message}")
                 } else {
@@ -2785,7 +2815,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
      */
     private fun completeAutoMix(old: ExoPlayer, incoming: ExoPlayer) {
         handler.removeCallbacks(mixEnvelope)
-        mixEqualizerEnvelope.release()
+        resetAutoMixEqualizers()
         old.volume = 0f
         incoming.volume = mixBaseVolume
         incoming.setPlaybackSpeed(1f)
@@ -2810,6 +2840,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             mixAnalysisJob?.cancel()
             mixAnalysisJob = null
             mixAnalysisSourceId = null
+            mixAnalysisTargetId = null
             analyzedMixPlan = null
             mixStartedAt = 0L
             mixDurationMs = 0L
@@ -2956,10 +2987,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         }
         try {
             handler.removeCallbacks(mixEnvelope)
-            mixEqualizerEnvelope.release()
+            resetAutoMixEqualizers()
             mixAnalysisJob?.cancel()
             mixAnalysisJob = null
             mixAnalysisSourceId = null
+            mixAnalysisTargetId = null
             analyzedMixPlan = null
             val active = player
             val incoming = incomingPlayer

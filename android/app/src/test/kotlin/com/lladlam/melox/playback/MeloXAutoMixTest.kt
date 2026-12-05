@@ -120,9 +120,9 @@ class MeloXAutoMixTest {
         assertTrue(plan.durationMs in 3_000L..32_000L)
         assertTrue(plan.outgoingStartMs > 90_000L)
         assertTrue(plan.incomingStartMs in 0L..45_000L)
-        assertTrue(plan.outgoingStartMs >= 135_000L)
         assertTrue(plan.outgoingStartRate in .90f..1.10f)
-        assertTrue(plan.incomingStartRate in .90f..1.10f)
+        assertEquals(120f / 122, plan.incomingStartRate, .0001f)
+        assertEquals(122f / 120, plan.outgoingEndRate, .0001f)
     }
 
     @Test
@@ -141,39 +141,59 @@ class MeloXAutoMixTest {
     }
 
     @Test
-    fun deckEqualizerPolicySkipsUnstableXiaomiFamilyEffects() {
-        assertTrue(
-            !MeloXAutoMixEqualizerEnvelope.supportsDeckEqualizers(
-                manufacturer = "Xiaomi",
-                brand = "REDMI",
-                userEqualizerEnabled = false,
-            ),
-        )
-        assertTrue(
-            !MeloXAutoMixEqualizerEnvelope.supportsDeckEqualizers(
-                manufacturer = "POCO",
-                brand = "POCO",
-                userEqualizerEnabled = false,
-            ),
-        )
+    fun equalizerAcceptsEmptyPipelineInputBeforeFirstPcmFrame() {
+        val processor = MeloXAutoMixEqualizerProcessor()
+        val empty = androidx.media3.common.audio.AudioProcessor.EMPTY_BUFFER
+        processor.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(44_100, 2,
+            androidx.media3.common.C.ENCODING_PCM_16BIT))
+        processor.flush(androidx.media3.common.audio.AudioProcessor.StreamMetadata.DEFAULT)
+        processor.queueInput(empty)
+        assertEquals(0, processor.getOutput().remaining())
+
+        val pcm = java.nio.ByteBuffer.allocateDirect(4).order(java.nio.ByteOrder.nativeOrder())
+        pcm.putShort(1_234).putShort((-1_234).toShort()).flip()
+        processor.queueInput(pcm)
+        val output = processor.getOutput()
+        assertEquals(0, pcm.remaining())
+        assertEquals(1_234, output.short.toInt())
+        assertEquals(-1_234, output.short.toInt())
     }
 
     @Test
-    fun deckEqualizerPolicyAllowsKnownSafeVendorOnlyWithoutUserEq() {
-        assertTrue(
-            MeloXAutoMixEqualizerEnvelope.supportsDeckEqualizers(
-                manufacturer = "samsung",
-                brand = "samsung",
-                userEqualizerEnabled = false,
-            ),
-        )
-        assertTrue(
-            !MeloXAutoMixEqualizerEnvelope.supportsDeckEqualizers(
-                manufacturer = "samsung",
-                brand = "samsung",
-                userEqualizerEnabled = true,
-            ),
-        )
+    fun equalizerUsesThreeBandEnvelope() {
+        val flat = MeloXAutoMixEqualizerEnvelope.Gains.Flat
+        assertEquals(flat, MeloXAutoMixEqualizerEnvelope.gains(0.0).first)
+        assertEquals(MeloXAutoMixEqualizerEnvelope.Gains(-12.0, -2.5, -1.0),
+            MeloXAutoMixEqualizerEnvelope.gains(0.0).second)
+        assertEquals(MeloXAutoMixEqualizerEnvelope.Gains(-12.0, -3.5, -1.5),
+            MeloXAutoMixEqualizerEnvelope.gains(1.0).first)
+        assertEquals(flat, MeloXAutoMixEqualizerEnvelope.gains(1.0).second)
+    }
+
+    @Test
+    fun playbackPositionAccountsForBothDecksChangingTempo() {
+        val duration = 16_000L
+        for ((start, end) in listOf(1f to 1.08f, .925f to 1f)) {
+            val position = MeloXAutoMixEnvelope.contentDuration(duration, start, end, .3).toLong()
+            assertEquals(.3, MeloXAutoMixEnvelope.progress(position, duration, start, end), .0001)
+        }
+    }
+
+    @Test
+    fun beatNetRefinesBeatsAndUsesDownbeatActivations() {
+        val beat = FloatArray(1600) { .01f }
+        val downbeat = FloatArray(1600) { .01f }
+        for (index in 0 until 63) {
+            val nominal = 10 + index * 25
+            beat[nominal] = .65f
+            beat[nominal + if (index % 3 == 0) 1 else 0] = .99f
+            if (index % 4 == 1) downbeat[nominal + if (index % 3 == 0) 1 else 0] = .99f
+        }
+        val result = MeloXBeatNet.decode(beat, downbeat)
+        assertEquals(120.0, result.bpm, .001)
+        assertTrue(result.confidence > .42)
+        assertEquals(11, result.beats.first())
+        assertEquals(35, result.downbeats.first())
     }
 
     private fun analysis(durationMs: Long, bpm: Double, rising: Boolean): MeloXAutoMixTrackAnalysis {

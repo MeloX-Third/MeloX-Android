@@ -17,7 +17,6 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
@@ -34,6 +33,7 @@ data class MeloXAutoMixFrame(
     val highRatio: Float,
     val novelty: Float,
     val onset: Float,
+    val loudnessDb: Float = -120f,
 )
 
 data class MeloXAutoMixTrackAnalysis(
@@ -45,6 +45,7 @@ data class MeloXAutoMixTrackAnalysis(
     val downbeatTimesMs: LongArray,
     val phraseBoundariesMs: LongArray,
     val frames: List<MeloXAutoMixFrame>,
+    val durationMs: Long = lastAudibleMs,
 ) {
     fun frameAt(timeMs: Long): MeloXAutoMixFrame? {
         if (frames.isEmpty()) return null
@@ -88,13 +89,7 @@ object MeloXAutoMixDiagnostics {
     fun snapshot() = MeloXAutoMixDiagnosticSnapshot(active.get(), completed.get(), failed.get(), cacheEntries, lastStatus)
 }
 
-/**
- * Native Android equivalent of MeloX's BeatNet analysis pipeline. Android
- * cannot execute the upstream CoreML package, so this implementation decodes
- * the real playback source and derives a deterministic beat timeline from an
- * onset envelope, FFT band energy and spectral novelty. It analyses the full
- * track, works for local/content/HTTP sources, and caches by song + source URI.
- */
+/** Decodes playback PCM and runs the same 32-second BeatNet analysis as MeloX iOS. */
 class MeloXAutoMixAudioAnalyzer(private val context: Context) {
     private val persistentStore = MeloXAudioAnalysisStore(context)
     private val cacheLock = Any()
@@ -107,6 +102,8 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
     // Allow the outgoing and incoming analysis to progress together while
     // preventing unrelated visual analysis from spawning an unbounded decoder set.
     private val decodePermits = Semaphore(2)
+
+    private val beatNet = MeloXBeatNet(context)
 
     suspend fun analyze(
         songId: Long,
@@ -239,7 +236,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
 
-            val accumulator = FeatureAccumulator(timelineOffsetMs = startMs)
+            val accumulator = FeatureAccumulator(timelineOffsetMs = startMs, beatNet::predict)
             val info = MediaCodec.BufferInfo()
             var inputEnded = false
             var outputEnded = false
@@ -324,17 +321,16 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
     private fun MediaFormat.intOr(key: String, fallback: Int): Int =
         if (containsKey(key)) getInteger(key) else fallback
 
-    private class FeatureAccumulator(private val timelineOffsetMs: Long) {
-        private val window = FloatArray(FFT_SIZE)
-        private var windowCount = 0
+    private class FeatureAccumulator(
+        private val timelineOffsetMs: Long,
+        private val predict: (FloatArray) -> FloatArray,
+    ) {
+        private val samples = FloatArray(MeloXBeatNet.SAMPLES)
+        private val segments = ArrayList<MeloXBeatNet.Segment>()
+        private var count = 0
         private var sourcePhase = 0
-        private var emittedSamples = 0L
-        private var previousEnergy = 0f
-        private val real = FloatArray(FFT_SIZE)
-        private val imaginary = FloatArray(FFT_SIZE)
-        private val magnitudes = FloatArray(FFT_SIZE / 2)
-        private val previousSpectrum = FloatArray(FFT_SIZE / 2)
-        private val rawFrames = ArrayList<RawFrame>()
+        private var totalSamples = 0L
+        private var segmentStartMs = timelineOffsetMs
 
         fun consume(buffer: ByteBuffer, sampleRate: Int, channelCount: Int, pcmEncoding: Int) {
             val channels = channelCount.coerceAtLeast(1)
@@ -354,7 +350,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                     }
                 }
                 mono /= channels
-                sourcePhase += TARGET_SAMPLE_RATE
+                sourcePhase += MeloXBeatNet.SAMPLE_RATE
                 while (sourcePhase >= sampleRate) {
                     sourcePhase -= sampleRate
                     append(mono)
@@ -363,122 +359,46 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         }
 
         private fun append(sample: Float) {
-            window[windowCount++] = sample
-            emittedSamples++
-            if (windowCount < FFT_SIZE) return
-            calculateFrame()
-            window.copyInto(window, destinationOffset = 0, startIndex = HOP_SIZE, endIndex = FFT_SIZE)
-            windowCount = FFT_SIZE - HOP_SIZE
+            samples[count++] = sample
+            totalSamples++
+            if (count == samples.size) processSegment()
         }
 
-        private fun calculateFrame() {
-            imaginary.fill(0f)
-            var squareSum = 0.0
-            for (index in window.indices) {
-                val value = window[index]
-                squareSum += value * value
-                real[index] = value * (0.5f - 0.5f * cos((2.0 * PI * index) / (FFT_SIZE - 1)).toFloat())
-            }
-            fft(real, imaginary)
-            var low = 0.0
-            var mid = 0.0
-            var high = 0.0
-            var novelty = 0.0
-            for (bin in magnitudes.indices) {
-                val magnitude = sqrt(real[bin] * real[bin] + imaginary[bin] * imaginary[bin])
-                magnitudes[bin] = magnitude
-                novelty += max(magnitude - previousSpectrum[bin], 0f)
-                when (bin * TARGET_SAMPLE_RATE / FFT_SIZE) {
-                    in 0..249 -> low += magnitude
-                    in 250..2_499 -> mid += magnitude
-                    else -> high += magnitude
-                }
-            }
-            val total = (low + mid + high).coerceAtLeast(1e-8)
-            val energy = sqrt(squareSum / FFT_SIZE).toFloat()
-            val flux = (novelty / (magnitudes.sum().coerceAtLeast(1e-6f))).toFloat()
-            val onset = max(energy - previousEnergy, 0f) * 0.62f + flux * 0.38f
-                val frameTimeMs = timelineOffsetMs +
-                    ((emittedSamples - FFT_SIZE).coerceAtLeast(0L) * 1_000L) / TARGET_SAMPLE_RATE
-            rawFrames += RawFrame(
-                timeMs = frameTimeMs,
-                energy = energy,
-                low = (low / total).toFloat(),
-                mid = (mid / total).toFloat(),
-                high = (high / total).toFloat(),
-                novelty = flux,
-                onset = onset,
-            )
-            previousEnergy = energy
-            magnitudes.copyInto(previousSpectrum)
+        private fun processSegment() {
+            segments += MeloXBeatNet.analyze(samples, count, segmentStartMs, predict)
+            segmentStartMs = timelineOffsetMs + totalSamples * 1000 / MeloXBeatNet.SAMPLE_RATE
+            count = 0
         }
 
         fun finish(): MeloXAutoMixTrackAnalysis {
-            require(rawFrames.size >= MIN_ANALYSIS_FRAMES) { "AutoMix: decoded audio is too short" }
-            val energyScale = percentile(rawFrames.map { it.energy }, .95f).coerceAtLeast(1e-5f)
-            val noveltyScale = percentile(rawFrames.map { it.novelty }, .95f).coerceAtLeast(1e-5f)
-            val onsetScale = percentile(rawFrames.map { it.onset }, .95f).coerceAtLeast(1e-5f)
-            val frames = rawFrames.map {
-                MeloXAutoMixFrame(
-                    timeMs = it.timeMs,
-                    energy = (it.energy / energyScale).coerceIn(0f, 1.5f),
-                    lowRatio = it.low,
-                    midRatio = it.mid,
-                    highRatio = it.high,
-                    novelty = (it.novelty / noveltyScale).coerceIn(0f, 1.5f),
-                    onset = (it.onset / onsetScale).coerceIn(0f, 1.5f),
-                )
-            }
-            val audible = frames.indices.filter { frames[it].energy >= AUDIBLE_THRESHOLD }
-            val firstAudible = audible.firstOrNull()?.let { frames[it].timeMs } ?: frames.first().timeMs
-            val lastAudible = audible.lastOrNull()?.let { frames[it].timeMs + FRAME_DURATION_MS }
-                ?: frames.last().timeMs + FRAME_DURATION_MS
-            val tempo = estimateTempo(frames)
-            val beats = beatTimeline(frames, tempo.bpm)
-            val downbeats = downbeatTimeline(frames, beats)
-            val phrases = phraseTimeline(frames, downbeats, firstAudible, lastAudible)
+            if (count > 0) processSegment()
+            val frames = segments.flatMap { it.frames }
+            require(frames.isNotEmpty()) { "AutoMix: decoded audio is empty" }
+            val durationMs = timelineOffsetMs + totalSamples * 1000 / MeloXBeatNet.SAMPLE_RATE
+            val beats = segments.flatMap { it.beats.asIterable() }.toLongArray()
+            val downbeats = segments.flatMap { it.downbeats.asIterable() }.toLongArray()
+            val first = frames.firstOrNull { it.energy >= .035f }?.timeMs ?: timelineOffsetMs
+            val last = frames.lastOrNull { it.energy >= .035f }?.let { min(it.timeMs + 20, durationMs) } ?: durationMs
+            val bpmWeight = segments.sumOf { it.frames.size * (.25 + it.confidence * .75) }
             return MeloXAutoMixTrackAnalysis(
-                bpm = tempo.bpm,
-                confidence = tempo.confidence,
-                firstAudibleMs = firstAudible,
-                lastAudibleMs = lastAudible,
+                bpm = segments.sumOf { it.bpm * it.frames.size * (.25 + it.confidence * .75) } / bpmWeight,
+                confidence = segments.sumOf { it.confidence * it.frames.size } / frames.size,
+                firstAudibleMs = first,
+                lastAudibleMs = last,
                 beatTimesMs = beats,
                 downbeatTimesMs = downbeats,
-                phraseBoundariesMs = phrases,
+                phraseBoundariesMs = downbeats.filterIndexed { index, _ -> index % 4 == 0 }.toLongArray(),
                 frames = frames,
+                durationMs = durationMs,
             )
         }
-
-        private data class RawFrame(
-            val timeMs: Long,
-            val energy: Float,
-            val low: Float,
-            val mid: Float,
-            val high: Float,
-            val novelty: Float,
-            val onset: Float,
-        )
     }
-
-    private data class TempoEstimate(val bpm: Double, val confidence: Double)
 
     companion object {
         private const val CODEC_TIMEOUT_US = 10_000L
-        private const val TARGET_SAMPLE_RATE = 11_025
-        private const val FFT_SIZE = 1_024
-        private const val HOP_SIZE = 512
-        private const val FRAME_DURATION_MS = HOP_SIZE * 1_000L / TARGET_SAMPLE_RATE
         private const val MIN_ANALYSIS_FRAMES = 32
-        private const val AUDIBLE_THRESHOLD = .035f
         private const val MAX_CACHE_ENTRIES = 1
-        private const val ANALYSIS_VERSION = "v2"
-
-        private fun estimateTempo(frames: List<MeloXAutoMixFrame>): TempoEstimate {
-            val signal = frames.map { (it.onset * .80f + it.novelty * .20f).toDouble() }
-            val frameRate = TARGET_SAMPLE_RATE.toDouble() / HOP_SIZE
-            val estimate = estimateTempoSignal(signal, frameRate)
-            return TempoEstimate(estimate.first, estimate.second)
-        }
+        private const val ANALYSIS_VERSION = "v3-beatnet"
 
         internal fun estimateTempoSignal(signal: List<Double>, frameRate: Double): Pair<Double, Double> {
             if (signal.size < MIN_ANALYSIS_FRAMES) return 120.0 to 0.0
@@ -516,75 +436,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
             return bpm to confidence
         }
 
-        private fun beatTimeline(frames: List<MeloXAutoMixFrame>, bpm: Double): LongArray {
-            val frameRate = TARGET_SAMPLE_RATE.toDouble() / HOP_SIZE
-            val period = (frameRate * 60.0 / bpm).coerceAtLeast(2.0)
-            val candidatePeriod = period.toInt().coerceAtLeast(2)
-            val phase = (0 until candidatePeriod).maxByOrNull { offset ->
-                var score = 0.0
-                var index = offset
-                while (index < frames.size) {
-                    score += frames[index].onset + frames[index].novelty * .3
-                    index += candidatePeriod
-                }
-                score
-            } ?: 0
-            val beatMs = 60_000.0 / bpm
-            val startMs = frames[phase.coerceIn(0, frames.lastIndex)].timeMs.toDouble()
-            return buildList {
-                var time = startMs
-                val end = frames.last().timeMs + FRAME_DURATION_MS
-                while (time <= end) {
-                    add(time.toLong())
-                    time += beatMs
-                }
-            }.toLongArray()
-        }
-
-        private fun downbeatTimeline(frames: List<MeloXAutoMixFrame>, beats: LongArray): LongArray {
-            if (beats.isEmpty()) return longArrayOf()
-            val phase = (0..3).maxByOrNull { candidate ->
-                beats.indices.filter { it % 4 == candidate }.sumOf { index ->
-                    val frame = nearestFrame(frames, beats[index])
-                    (frame?.onset ?: 0f).toDouble() + (frame?.lowRatio ?: 0f) * .18
-                }
-            } ?: 0
-            return beats.filterIndexed { index, _ -> index % 4 == phase }.toLongArray()
-        }
-
-        private fun phraseTimeline(
-            frames: List<MeloXAutoMixFrame>,
-            downbeats: LongArray,
-            firstAudibleMs: Long,
-            lastAudibleMs: Long,
-        ): LongArray {
-            val bases = downbeats.filterIndexed { index, _ -> index % 4 == 0 }
-            if (bases.isEmpty()) return longArrayOf(firstAudibleMs, lastAudibleMs)
-            return buildList {
-                add(firstAudibleMs)
-                bases.forEach { base ->
-                    val nearby = frames.filter { abs(it.timeMs - base) <= 350L }
-                    val best = nearby.maxByOrNull { it.novelty * .60f + it.onset * .40f }
-                    val time = best?.timeMs ?: base
-                    if (time in (firstAudibleMs + 500)..(lastAudibleMs - 500)) add(time)
-                }
-                add(lastAudibleMs)
-            }.distinct().sorted().toLongArray()
-        }
-
-        private fun nearestFrame(frames: List<MeloXAutoMixFrame>, timeMs: Long): MeloXAutoMixFrame? {
-            if (frames.isEmpty()) return null
-            val index = frames.binarySearchBy(timeMs) { it.timeMs }
-            return frames[if (index >= 0) index else (-index - 1).coerceIn(0, frames.lastIndex)]
-        }
-
-        private fun percentile(values: List<Float>, percentile: Float): Float {
-            if (values.isEmpty()) return 0f
-            val sorted = values.sorted()
-            return sorted[((sorted.lastIndex) * percentile.coerceIn(0f, 1f)).toInt()]
-        }
-
-        private fun fft(real: FloatArray, imaginary: FloatArray) {
+        internal fun fft(real: FloatArray, imaginary: FloatArray) {
             val size = real.size
             var target = 0
             for (index in 1 until size) {
@@ -641,51 +493,37 @@ object MeloXAutoMixTransitionScorer {
         incoming: MeloXAutoMixTrackAnalysis,
     ): MeloXAutoMixPlan? {
         val confidence = min(outgoing.confidence, incoming.confidence)
-        if (confidence < settings.minimumConfidence || outgoing.bpm <= 0.0 || incoming.bpm <= 0.0) return null
+        if (!confidence.isFinite() || confidence < settings.minimumConfidence ||
+            !outgoing.bpm.isFinite() || outgoing.bpm <= 0 || !incoming.bpm.isFinite() || incoming.bpm <= 0
+        ) return null
         val rates = tempoRates(outgoing.bpm, incoming.bpm, settings)
         val outgoingBeatMs = 60_000.0 / outgoing.bpm
         val incomingBeatMs = 60_000.0 / rates.alignedIncomingBpm
         val requestedDurationMs = (settings.transitionBars * 4 * (outgoingBeatMs + incomingBeatMs) / 2.0).toLong()
-        val tailCutMs = (settings.tailCutBars * 4 * outgoingBeatMs).toLong()
-        val outgoingSpan = (outgoing.lastAudibleMs - outgoing.firstAudibleMs).coerceAtLeast(1L)
-        val incomingSpan = (incoming.lastAudibleMs - incoming.firstAudibleMs).coerceAtLeast(1L)
-        val earliestOutgoingStart = outgoing.firstAudibleMs + outgoingSpan * 75L / 100L
-        val latestIncomingStart = incoming.firstAudibleMs + incomingSpan * 25L / 100L
-        val minimumOutgoingEnd = earliestOutgoingStart + requestedDurationMs
-        val desiredOutgoingEnd = (outgoing.lastAudibleMs - tailCutMs)
-            .coerceAtLeast(minimumOutgoingEnd)
-            .coerceAtMost(outgoing.lastAudibleMs)
-        val maximumDuration = min(
-            32_000L,
-            min(
-                min(
-                    (desiredOutgoingEnd - earliestOutgoingStart - 500L).coerceAtLeast(0L),
-                    (incoming.lastAudibleMs - incoming.firstAudibleMs - 500L).coerceAtLeast(0L),
-                ),
-                (MAX_INCOMING_CONTENT_MS / max(rates.incomingStart, 1f)).toLong(),
-            ),
-        )
-        val durationMs = requestedDurationMs
-            .coerceAtLeast(3_000L)
-            .coerceAtMost(maximumDuration)
+        val outgoingDuration = outgoing.durationMs
+        val incomingDuration = incoming.durationMs
+        val desiredOutgoingEnd = (outgoingDuration - (settings.tailCutBars * 4 * outgoingBeatMs).toLong())
+            .coerceAtLeast(1_000L).coerceAtMost(outgoingDuration)
+        val maximumDuration = minOf(
+            32_000.0,
+            (desiredOutgoingEnd - 500L) / ((1.0 + rates.outgoingEnd) / 2.0),
+            (incomingDuration - 500L) / ((1.0 + rates.incomingStart) / 2.0),
+        ).toLong()
+        val durationMs = requestedDurationMs.coerceAtLeast(3_000L).coerceAtMost(maximumDuration)
         if (durationMs < MeloXAutoMixPlanner.MIN_DURATION_MS) return null
-
-        val targetOutgoingStart = desiredOutgoingEnd - durationMs
-        var outgoingCandidates = outgoing.beatTimesMs.withIndex()
-            .filter { it.value in earliestOutgoingStart..(targetOutgoingStart + 80L) }
-            .takeLast(48)
-        if (outgoingCandidates.isEmpty()) {
-            outgoingCandidates = outgoing.beatTimesMs.withIndex()
-                .filter { it.value in earliestOutgoingStart..(targetOutgoingStart + 80L) }
-                .takeLast(48)
-        }
-        var incomingCandidates = incoming.beatTimesMs.withIndex()
-            .filter { it.value in incoming.firstAudibleMs..(latestIncomingStart + 80L) }
-            .take(48)
-        if (incomingCandidates.isEmpty() && incoming.firstAudibleMs <= latestIncomingStart) {
-            incomingCandidates = listOf(IndexedValue(0, incoming.firstAudibleMs))
-        }
-        if (outgoingCandidates.isEmpty() || incomingCandidates.isEmpty()) return null
+        val targetOutgoingStart = desiredOutgoingEnd - contentOffset(durationMs, 1f, rates.outgoingEnd, 1.0)
+        val latestIncomingStart = minOf(incomingDuration / 4, 48_000L,
+            incomingDuration - contentOffset(durationMs, rates.incomingStart, 1f, 1.0) - 250L)
+        if (targetOutgoingStart <= 0 || latestIncomingStart < 0) return null
+        val earliestOutgoingStart = maxOf(outgoingDuration * 52 / 100,
+            targetOutgoingStart - max(durationMs * 2, 24_000L), outgoing.frames.firstOrNull()?.timeMs ?: 0L)
+        val outgoingBeats = beatCandidates(outgoing)
+        val incomingBeats = beatCandidates(incoming)
+        if (outgoingBeats.isEmpty() || incomingBeats.isEmpty()) return null
+        val outgoingCandidates = outgoingBeats.filter { it.value in earliestOutgoingStart..(targetOutgoingStart + 80) }
+            .ifEmpty { outgoingBeats.filter { it.value <= targetOutgoingStart + 80 }.takeLast(48) }
+        val incomingCandidates = incomingBeats.filter { it.value in 0..(latestIncomingStart + 80) }
+            .ifEmpty { listOf(IndexedValue(0, 0L)) }
 
         var best: Candidate? = null
         outgoingCandidates.forEach { outgoingBeat ->
@@ -712,9 +550,7 @@ object MeloXAutoMixTransitionScorer {
         return MeloXAutoMixPlan(
             durationMs = durationMs,
             outgoingStartMs = selected.outgoingStartMs,
-            incomingStartMs = if (settings.skipQuietOpening) {
-                max(selected.incomingStartMs, incoming.firstAudibleMs)
-            } else selected.incomingStartMs,
+            incomingStartMs = selected.incomingStartMs,
             outgoingStartRate = 1f,
             outgoingEndRate = rates.outgoingEnd,
             incomingStartRate = rates.incomingStart,
@@ -744,7 +580,6 @@ object MeloXAutoMixTransitionScorer {
             ) / 2.0
         val outgoingContour = contourPenalty(outgoing, outgoingStart, expectsRise = false)
         val incomingContour = contourPenalty(incoming, incomingStart, expectsRise = true)
-        val climax = (climaxPenalty(outgoing, outgoingStart) + climaxPenalty(incoming, incomingStart)) / 2.0
         val quietIncoming = if (skipsQuietOpening) {
             ((.20 - meanEnergy(incoming, incomingStart, 1_500L)) / .20).coerceIn(0.0, 1.0)
         } else 0.0
@@ -755,7 +590,7 @@ object MeloXAutoMixTransitionScorer {
         val tempo = (abs(incomingRate - 1f) / .10f).coerceIn(0f, 1f)
         return timing * .25 + phrase * .08 + boundary * .19 +
             (outgoingContour + incomingContour) / 2.0 * .13 + quietIncoming * .09 +
-            quietOutgoing * .05 + overlap * .17 + tempo * .04 + climax * .18
+            quietOutgoing * .05 + overlap * .17 + tempo * .04
     }
 
     private fun overlapPenalty(
@@ -775,6 +610,7 @@ object MeloXAutoMixTransitionScorer {
         var lowCrowding = 0.0
         var midCrowding = 0.0
         var spectralMismatch = 0.0
+        var loudnessMismatch = 0.0
         for (sample in 0..sampleCount) {
             val progress = sample.toDouble() / sampleCount
             val outgoingTime = outgoingStart + contentOffset(durationMs, 1f, outgoingRate, progress)
@@ -793,6 +629,8 @@ object MeloXAutoMixTransitionScorer {
                 max(outgoingFrame.midRatio - .3f, 0f) * outgoingFrame.energy * gains.outgoing,
                 max(incomingFrame.midRatio - .3f, 0f) * incomingFrame.energy * gains.incoming,
             )
+            loudnessMismatch += (abs(outgoingFrame.loudnessDb - incomingFrame.loudnessDb) / 18.0)
+                .coerceAtMost(1.0) * min(gains.outgoing, gains.incoming)
             spectralMismatch += (
                 abs(outgoingFrame.lowRatio - incomingFrame.lowRatio) +
                     abs(outgoingFrame.midRatio - incomingFrame.midRatio) +
@@ -800,47 +638,45 @@ object MeloXAutoMixTransitionScorer {
                 ) * min(gains.outgoing, gains.incoming)
         }
         val divisor = (sampleCount + 1).toDouble()
-        return (continuity / divisor * .43 + lowCrowding / divisor * .24 +
-            midCrowding / divisor * .19 + spectralMismatch / divisor * .14).coerceIn(0.0, 1.0)
+        return (continuity / divisor * .36 + lowCrowding / divisor * .22 +
+            midCrowding / divisor * .17 + spectralMismatch / divisor * .10 + loudnessMismatch / divisor * .15).coerceIn(0.0, 1.0)
     }
 
-    private fun contentOffset(durationMs: Long, startRate: Float, endRate: Float, progress: Double): Long {
-        val p = progress.coerceIn(0.0, 1.0)
-        val rateAtProgress = MeloXAutoMixEnvelope.rate(startRate, endRate, p)
-        return (durationMs * p * (startRate + rateAtProgress) / 2.0).toLong()
+    private fun beatCandidates(analysis: MeloXAutoMixTrackAnalysis): List<IndexedValue<Long>> {
+        val times = ArrayList<Long>()
+        for (time in (analysis.beatTimesMs + analysis.downbeatTimesMs).sortedArray()) {
+            if (times.isEmpty() || time - times.last() >= 80) times += time
+        }
+        return times.withIndex().toList()
     }
+
+    private fun contentOffset(durationMs: Long, startRate: Float, endRate: Float, progress: Double): Long =
+        MeloXAutoMixEnvelope.contentDuration(durationMs, startRate, endRate, progress).toLong()
 
     private fun meanEnergy(analysis: MeloXAutoMixTrackAnalysis, startMs: Long, durationMs: Long): Double {
-        val end = startMs + durationMs
-        val samples = analysis.frames.asSequence().filter { it.timeMs in startMs..end }.map { it.energy.toDouble() }.toList()
-        return if (samples.isEmpty()) analysis.frameAt(startMs)?.energy?.toDouble() ?: 0.0 else samples.average()
-    }
-
-    private fun climaxPenalty(analysis: MeloXAutoMixTrackAnalysis, timeMs: Long): Double {
-        val frame = analysis.frameAt(timeMs) ?: return 0.0
-        val energy = ((frame.energy - .72f) / .28f).coerceIn(0f, 1f)
-        val novelty = ((frame.novelty - .68f) / .32f).coerceIn(0f, 1f)
-        val onset = ((frame.onset - .68f) / .32f).coerceIn(0f, 1f)
-        return (energy * .55f + novelty * .25f + onset * .20f).toDouble()
+        val samples = (durationMs / 100L).toInt().coerceAtLeast(1)
+        return (0..samples).sumOf { (analysis.frameAt(startMs + durationMs * it / samples)?.energy ?: 0f).toDouble() } / (samples + 1)
     }
 
     private fun boundaryStrength(analysis: MeloXAutoMixTrackAnalysis, timeMs: Long): Double {
-        val frame = analysis.frameAt(timeMs) ?: return 0.0
-        return (frame.novelty * .58f + frame.onset * .42f).coerceIn(0f, 1f).toDouble()
+        val novelty = (-800L..800L step 100L).maxOf {
+            analysis.frameAt((timeMs + it).coerceAtLeast(0L))?.novelty ?: 0f
+        }
+        val before = meanEnergy(analysis, (timeMs - 1_500L).coerceAtLeast(0L), 1_500L)
+        val after = meanEnergy(analysis, timeMs, 1_500L)
+        return (novelty * .75 + abs(after - before) * .25).coerceAtMost(1.0)
     }
 
-    private fun contourPenalty(analysis: MeloXAutoMixTrackAnalysis, timeMs: Long, expectsRise: Boolean): Double {
-        val before = meanEnergy(analysis, (timeMs - 1_500L).coerceAtLeast(0L), 1_200L)
-        val after = meanEnergy(analysis, timeMs + 300L, 1_200L)
-        val slope = after - before
-        return if (expectsRise) (-slope * 2.5 + .35).coerceIn(0.0, 1.0)
-        else (slope * 2.5 + .35).coerceIn(0.0, 1.0)
-    }
+    private fun contourPenalty(analysis: MeloXAutoMixTrackAnalysis, timeMs: Long, expectsRise: Boolean): Double =
+        if (expectsRise) {
+            (meanEnergy(analysis, timeMs, 1_500L) - meanEnergy(analysis, timeMs + 2_000L, 1_500L)).coerceIn(0.0, 1.0)
+        } else {
+            (meanEnergy(analysis, timeMs, 2_000L) - meanEnergy(analysis, (timeMs - 2_000L).coerceAtLeast(0L), 2_000L)).coerceIn(0.0, 1.0)
+        }
 
-    private fun phrasePenalty(beatIndex: Int): Double = when (beatIndex.mod(16)) {
-        0 -> 0.0
-        4, 8, 12 -> .35
-        else -> .85
+    private fun phrasePenalty(beatIndex: Int): Double {
+        val remainder = beatIndex % 16
+        return min(remainder, 16 - remainder) / 8.0
     }
 
     private fun tempoRates(outgoingBpm: Double, incomingBpm: Double, settings: MeloXAutoMixSettings): TempoRates {
@@ -863,8 +699,6 @@ object MeloXAutoMixTransitionScorer {
         val outgoingEnd: Float,
         val incomingStart: Float,
     )
-
-    private const val MAX_INCOMING_CONTENT_MS = 45_000L
 
     private data class Candidate(
         val score: Double,
