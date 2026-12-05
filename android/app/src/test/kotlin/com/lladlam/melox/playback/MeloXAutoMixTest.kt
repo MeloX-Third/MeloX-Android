@@ -173,6 +173,32 @@ class MeloXAutoMixTest {
     }
 
     @Test
+    fun equalizerPreservesHistoryAcrossSpeedFlushAndClearsItAtStreamBoundary() {
+        val format = androidx.media3.common.audio.AudioProcessor.AudioFormat(48_000, 1,
+            androidx.media3.common.C.ENCODING_PCM_16BIT)
+        val metadata = androidx.media3.common.audio.AudioProcessor.StreamMetadata.DEFAULT
+        val processor = MeloXAutoMixEqualizerProcessor()
+        processor.configure(format)
+        processor.flush(metadata)
+        processor.gains = MeloXAutoMixEqualizerEnvelope.Gains(-12.0, 0.0, 0.0)
+
+        fun process(sample: Short): Int {
+            val pcm = java.nio.ByteBuffer.allocateDirect(2).order(java.nio.ByteOrder.nativeOrder())
+            pcm.putShort(sample).flip()
+            processor.queueInput(pcm)
+            return processor.getOutput().short.toInt()
+        }
+
+        process(24_000)
+        processor.queueEndOfStream()
+        processor.flush(metadata)
+        assertTrue(process(0) != 0)
+        processor.markStreamBoundary()
+        processor.flush(metadata)
+        assertEquals(0, process(0))
+    }
+
+    @Test
     fun equalizerUsesThreeBandEnvelope() {
         val flat = MeloXAutoMixEqualizerEnvelope.Gains.Flat
         assertEquals(flat, MeloXAutoMixEqualizerEnvelope.gains(0.0).first)

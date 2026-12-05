@@ -19,6 +19,7 @@ import android.content.pm.ServiceInfo
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -33,10 +34,12 @@ import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
@@ -371,6 +374,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var mixOutgoingStartPositionMs = 0L
     private var mixIncomingStartPositionMs = 0L
     private var mixLastProgress = 0.0
+    private var mixLastSpeedUpdateAt = 0L
     private var mixSessionOnIncoming = false
     private var cancellingMix = false
     private val autoMixStateLock = Any()
@@ -1472,12 +1476,29 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
-            ): AudioSink = DefaultAudioSink.Builder(context)
-                .setAudioProcessors(arrayOf(MeloXCastAudioProcessor(tapAudio = observesSession), mixEqualizer))
-                // Media3's float sink bypasses the custom PCM processor chain.
-                .setEnableFloatOutput(false)
-                .setEnableAudioTrackPlaybackParams(false)
-                .build()
+            ): AudioSink = object : ForwardingAudioSink(
+                DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(MeloXCastAudioProcessor(tapAudio = observesSession), mixEqualizer))
+                    // Media3's float sink bypasses the custom PCM processor chain.
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(false)
+                    .build(),
+            ) {
+                override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+                    super.configure(inputFormat, specifiedBufferSize, outputChannels)
+                    mixEqualizer.markStreamBoundary()
+                }
+
+                override fun handleDiscontinuity() {
+                    mixEqualizer.markStreamBoundary()
+                    super.handleDiscontinuity()
+                }
+
+                override fun flush() {
+                    mixEqualizer.markStreamBoundary()
+                    super.flush()
+                }
+            }
 
             override fun buildAudioRenderers(
                 context: Context,
@@ -1530,6 +1551,25 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             .build()
             .apply {
                 mixEqualizers[this] = mixEqualizer
+                val deck = this
+                addAnalyticsListener(object : AnalyticsListener {
+                    override fun onAudioUnderrun(
+                        eventTime: AnalyticsListener.EventTime,
+                        bufferSize: Int,
+                        bufferSizeMs: Long,
+                        elapsedSinceLastFeedMs: Long,
+                    ) {
+                        if (mixStartedAt == 0L) return
+                        val role = when (deck) {
+                            player -> "outgoing"
+                            incomingPlayer -> "incoming"
+                            else -> return
+                        }
+                        Log.w(TAG, "AutoMix audio underrun: deck=$role, rate=${deck.playbackParameters.speed}, " +
+                            "sinkBufferMs=$bufferSizeMs, feedGapMs=$elapsedSinceLastFeedMs, " +
+                            "queuedMs=${deck.totalBufferedDuration}, progress=$mixLastProgress")
+                    }
+                })
                 setAudioAttributes(audioAttributes, managesAudioFocus)
                 setHandleAudioBecomingNoisy(managesAudioFocus)
                 // Issue #130: 恢复上次的播放顺序
@@ -2318,6 +2358,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     applyAutoMixEqualizer(active, incoming, 0.0)
                     incoming.play()
                     mixStartedAt = SystemClock.elapsedRealtime()
+                    mixLastSpeedUpdateAt = mixStartedAt
                     mixOutgoingStartPositionMs = active.currentPosition.coerceAtLeast(0L)
                     mixIncomingStartPositionMs = incoming.currentPosition.coerceAtLeast(0L)
                     mixLastProgress = 0.0
@@ -2689,12 +2730,20 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val gains = MeloXAutoMixEnvelope.gains(progress, mixSettings.fadeCurve)
         active.volume = mixBaseVolume * gains.outgoing
         incoming.volume = mixBaseVolume * gains.incoming
-        active.setPlaybackSpeed(
-            MeloXAutoMixEnvelope.rate(mixPlan.outgoingStartRate, mixPlan.outgoingEndRate, progress),
-        )
-        incoming.setPlaybackSpeed(
-            MeloXAutoMixEnvelope.rate(mixPlan.incomingStartRate, mixPlan.incomingEndRate, progress),
-        )
+        // Each software speed change drains and reconfigures Media3's PCM
+        // processing chain. Sample the tempo curve separately from the fade.
+        val now = SystemClock.elapsedRealtime()
+        if (now - mixLastSpeedUpdateAt >= AUTOMIX_SPEED_UPDATE_INTERVAL_MS) {
+            mixLastSpeedUpdateAt = now
+            val outgoingRate = MeloXAutoMixEnvelope.rate(mixPlan.outgoingStartRate, mixPlan.outgoingEndRate, progress)
+            val incomingRate = MeloXAutoMixEnvelope.rate(mixPlan.incomingStartRate, mixPlan.incomingEndRate, progress)
+            if (kotlin.math.abs(outgoingRate - active.playbackParameters.speed) >= AUTOMIX_MIN_SPEED_CHANGE) {
+                active.setPlaybackSpeed(outgoingRate)
+            }
+            if (kotlin.math.abs(incomingRate - incoming.playbackParameters.speed) >= AUTOMIX_MIN_SPEED_CHANGE) {
+                incoming.setPlaybackSpeed(incomingRate)
+            }
+        }
         applyAutoMixEqualizer(active, incoming, progress)
 
         if (progress >= 1.0 ||
@@ -3512,6 +3561,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         const val QUEUE_POSITION_PERSIST_INTERVAL_MS = 15_000L
         const val AUTOMIX_MONITOR_INTERVAL_MS = 100L
         const val AUTOMIX_ENVELOPE_INTERVAL_MS = 20L
+        const val AUTOMIX_SPEED_UPDATE_INTERVAL_MS = 250L
+        const val AUTOMIX_MIN_SPEED_CHANGE = 0.0025f
         const val AUTOMIX_FAILURE_COOLDOWN_MS = 30_000L
         const val SMART_QUEUE_ANALYSIS_CONCURRENCY = 2
 

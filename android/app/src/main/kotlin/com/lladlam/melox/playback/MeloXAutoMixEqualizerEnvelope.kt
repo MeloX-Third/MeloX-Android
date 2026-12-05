@@ -35,13 +35,26 @@ internal class MeloXAutoMixEqualizerProcessor : BaseAudioProcessor() {
     @Volatile var gains = MeloXAutoMixEqualizerEnvelope.Gains.Flat
     private val bands = arrayOf(PeakingBand(120.0), PeakingBand(1_500.0), PeakingBand(7_000.0))
     private var appliedGains = MeloXAutoMixEqualizerEnvelope.Gains.Flat
+    private var resetHistoryOnFlush = true
+
+    fun markStreamBoundary() {
+        resetHistoryOnFlush = true
+    }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
         if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT) inputAudioFormat else AudioProcessor.AudioFormat.NOT_SET
 
     override fun onFlush(streamMetadata: AudioProcessor.StreamMetadata) {
-        bands.forEach { it.reset(inputAudioFormat.channelCount.coerceAtLeast(0)) }
-        appliedGains = MeloXAutoMixEqualizerEnvelope.Gains.Flat
+        // Media3 also flushes this pipeline when changing Sonic speed on continuous PCM.
+        if (resetHistoryOnFlush) {
+            bands.forEach { it.reset(inputAudioFormat.channelCount.coerceAtLeast(0)) }
+            appliedGains = MeloXAutoMixEqualizerEnvelope.Gains.Flat
+            resetHistoryOnFlush = false
+        }
+    }
+
+    override fun onReset() {
+        markStreamBoundary()
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
