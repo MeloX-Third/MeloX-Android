@@ -46,6 +46,11 @@ internal object PluginDownloadTransfer {
                 if (response.code in setOf(401, 403)) throw AccessRejected(response.code)
                 if (response.code !in setOf(200, 206)) throw IOException("NETWORK_REQUEST_FAILED")
                 require(response.header("Content-Encoding").let { it == null || it.equals("identity", true) }) { "INVALID_ARGUMENT" }
+                val mime = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
+                require(!com.lladlam.melox.core.plugin.PluginMediaFormats.unsupportedMime(mime) &&
+                    mime !in setOf("text/html", "application/json", "application/problem+json", "application/xml", "text/xml")) {
+                    "UNSUPPORTED_MEDIA_FORMAT"
+                }
                 val body = requireNotNull(response.body)
                 val etag = response.header("ETag")?.takeIf(::strongEtag)
                 val total: Long

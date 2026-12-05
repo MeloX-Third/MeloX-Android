@@ -1385,7 +1385,7 @@ internal fun ProviderSearchSongResults(
                     isCurrent = index == playingIndex,
                     onPlay = { onPlay(index) },
                     onMore = { actionTrack = track },
-                    endAction = if (providers[track.id.sourceId]?.let { it is com.lladlam.melox.core.music.provider.DownloadCapability && (it.sourceId.builtIn != null || it.supports(com.lladlam.melox.core.music.provider.MusicCapability.Download)) } == true) MeloXSwipeAction(stringResource(R.string.search_download_local), MeloXSymbol.Download, Color(0xFF0EA5E9)) {
+                    endAction = if (MeloXProviderDownloadStore.canDownload(providers, track.id.sourceId)) MeloXSwipeAction(stringResource(R.string.search_download_local), MeloXSymbol.Download, Color(0xFF0EA5E9)) {
                         providerDownloads.start(track)
                     } else null,
                     sourceLabel = track.id.sourceId.displayName.takeIf { showSource },
@@ -1848,9 +1848,11 @@ private fun SearchCollectionDetail(
                         song = MeloXLegacyUiBridge.track(track),
                         onPlay = { ProviderPlaybackCommands.playQueue(context, providerTracks, track.id) },
                         onMore = { selectedActionSong = MeloXLegacyUiBridge.track(track) },
-                        endAction = MeloXSwipeAction(stringResource(R.string.search_download_local), MeloXSymbol.Download, Color(0xFF0EA5E9)) {
-                            MeloXProviderDownloadStore.get(context).start(track)
-                        },
+                        endAction = if (MeloXProviderDownloadStore.canDownload(providerRegistry, track.id.sourceId)) {
+                            MeloXSwipeAction(stringResource(R.string.search_download_local), MeloXSymbol.Download, Color(0xFF0EA5E9)) {
+                                MeloXProviderDownloadStore.get(context).start(track)
+                            }
+                        } else null,
                         sourceLabel = track.id.sourceId.displayName,
                     )
                 }

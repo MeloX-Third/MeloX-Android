@@ -36,7 +36,7 @@ class NeteaseProvider(
     private val cookieProvider: () -> String = { "" },
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
     private val context: Context? = null,
-) : MusicProvider, SearchCapability, LyricsCapability, PlaybackCapability, LocalAggregationCapability {
+) : MusicProvider, SearchCapability, LyricsCapability, PlaybackCapability, com.lladlam.melox.core.music.provider.DownloadCapability, LocalAggregationCapability {
     override val source: MusicSource = MusicSource.Netease
     override val displayName: String = source.displayName
     override val capabilities: Set<MusicCapability> = setOf(
@@ -135,6 +135,13 @@ class NeteaseProvider(
                 pageSize = pageSize,
                 total = songs.size.toLong(),
             )
+        }
+
+    override suspend fun resolveDownload(track: MusicTrack, quality: AudioQualityTier): PlaybackResolution =
+        withContext(Dispatchers.IO) {
+            val result = qualityClient.downloadSourceBlocking(track.requireNeteaseId(), quality.toNeteaseQuality())
+            PlaybackResolution.Playable(result.url, requestedQuality = quality, actualQuality = result.quality?.toTier(),
+                bitrate = result.bitrate, format = result.format)
         }
 
     override suspend fun resolvePlayback(

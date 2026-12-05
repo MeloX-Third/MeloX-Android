@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.autosync.AutoSyncCoordinator
+import com.lladlam.melox.core.download.MeloXProviderDownloadStore
 import com.lladlam.melox.core.download.MeloXDownloadStore
 import com.lladlam.melox.core.lyrics.LyricLine
 import com.lladlam.melox.core.lyrics.LyricSource
@@ -164,6 +165,10 @@ internal object MeloXProviderLyricsLoader {
         onUpgrade = onUpgrade,
     )
 
+    internal suspend fun loadForDownload(context: Context, track: MusicTrack): LyricsDocument =
+        loadTrack(context, track.id, track.title, track.artistText, track.album?.name.orEmpty(),
+            track.artworkUrl, track.durationMs ?: 0L, forDownload = true)
+
     /**
      * Value-based variant used by system lyrics and the floating overlay. It
      * shares the exact provider matching, fallbacks and cache with the in-app
@@ -179,11 +184,22 @@ internal object MeloXProviderLyricsLoader {
         durationMs: Long,
         onUpgrade: ((LyricsDocument) -> Unit)? = null,
     ): LyricsDocument {
+        val resourceId = mediaId?.let(PlaybackTrackIdentity::decode) ?: return LyricsDocument(emptyList())
+        return loadTrack(context, resourceId, title, artist, album, artworkUrl, durationMs, onUpgrade)
+    }
+
+    private suspend fun loadTrack(
+        context: Context,
+        resourceId: MusicResourceId,
+        title: String,
+        artist: String,
+        album: String,
+        artworkUrl: String?,
+        durationMs: Long,
+        onUpgrade: ((LyricsDocument) -> Unit)? = null,
+        forDownload: Boolean = false,
+    ): LyricsDocument {
         val appContext = context.applicationContext
-        val resolvedMediaId = mediaId?.takeIf(String::isNotBlank)
-            ?: return LyricsDocument(emptyList())
-        val resourceId = PlaybackTrackIdentity.decode(resolvedMediaId)
-            ?: return LyricsDocument(emptyList())
         // Every source — built-in or plugin — now flows through the same cached
         // pipeline below, so translation policy, script conversion and AutoSync
         // scheduling apply uniformly.
@@ -212,29 +228,6 @@ internal object MeloXProviderLyricsLoader {
             binding = binding,
             preference = preference,
         ) + legacyScope
-        cached(cacheKey)?.let { hit ->
-            // Queue preloading caches line-timed documents before any caller asks
-            // for upgrades. Returning straight here would permanently suppress
-            // AutoSync for the track, so a cache hit still gets its pass.
-            if (onUpgrade != null) {
-                val snapshot = LyricTrackSnapshot(
-                    resourceId = resourceId,
-                    title = localRecord?.recognizedTitle ?: localRecord?.title ?: title,
-                    artist = localRecord?.recognizedArtist ?: localRecord?.artist ?: artist,
-                    album = localRecord?.recognizedAlbum ?: localRecord?.album ?: album,
-                    artworkUrl = localRecord?.recognizedArtworkUrl ?: localRecord?.artworkUri ?: artworkUrl,
-                    durationMs = durationMs,
-                    automaticSelection = auto,
-                    bilibiliAlignment = bilibiliAlignment,
-                    binding = binding,
-                    preference = preference,
-                    legacyScope = legacyScope,
-                )
-                scheduleCachedUpgrade(appContext, cacheKey, snapshot, hit, onUpgrade)
-            }
-            return scripted(hit)
-        }
-
         // Snapshot Compose/player state before handing work to the IO scope. This
         // avoids reading rapidly changing snapshot state from the worker thread.
         val snapshot = LyricTrackSnapshot(
@@ -250,7 +243,7 @@ internal object MeloXProviderLyricsLoader {
             preference = preference,
             legacyScope = legacyScope,
         )
-        return loadSnapshot(appContext, cacheKey, snapshot, onUpgrade)
+        return loadSnapshot(appContext, cacheKey, snapshot, onUpgrade, forDownload)
     }
 
     fun preloadQueue(context: Context, state: MeloXPlaybackUiState, count: Int = 2) {
@@ -300,15 +293,21 @@ internal object MeloXProviderLyricsLoader {
         cacheKey: String,
         snapshot: LyricTrackSnapshot,
         onUpgrade: ((LyricsDocument) -> Unit)? = null,
+        forDownload: Boolean = false,
     ): LyricsDocument {
+        if (!forDownload && !com.lladlam.melox.core.network.MeloXNetworkAvailability.isOnline(appContext)) {
+            val local = withContext(Dispatchers.IO) { downloadedLyrics(appContext, snapshot.resourceId) }
+            if (local != null) return scripted(local)
+        }
+        fun display(document: LyricsDocument) = if (forDownload) document else scripted(document)
         cached(cacheKey)?.let { hit ->
             if (onUpgrade != null) {
                 scheduleCachedUpgrade(appContext, cacheKey, snapshot, hit, onUpgrade)
             }
-            return scripted(hit)
+            return display(hit)
         }
         val deferred = synchronized(lock) {
-            cache[cacheKey]?.let { return scripted(it) }
+            cache[cacheKey]?.let { return display(it) }
             inFlight[cacheKey] ?: workerScope.async {
                 LyricTimelineProcessor.process(loadDocument(appContext, snapshot, onUpgrade).withoutPlaceholderLyrics()).also { document ->
                     if (document.lines.isNotEmpty() && snapshot.legacyScope ==
@@ -353,7 +352,7 @@ internal object MeloXProviderLyricsLoader {
             }
             return scripted(stored ?: document)
         }
-        return scripted(document)
+        return display(document)
     }
 
     /**
@@ -1508,6 +1507,11 @@ internal object MeloXProviderLyricsLoader {
         return relaxed
     }
 
+    private fun downloadedLyrics(context: Context, id: MusicResourceId): LyricsDocument? =
+        (if (id.sourceId.builtIn == MusicSource.Netease) {
+            id.value.toLongOrNull()?.let { MeloXDownloadStore.get(context).localLyrics(it) }
+        } else null) ?: MeloXProviderDownloadStore.get(context).localLyrics(id)
+
     private suspend fun loadCurrentProvider(
         appContext: Context,
         snapshot: LyricTrackSnapshot,
@@ -1516,7 +1520,7 @@ internal object MeloXProviderLyricsLoader {
         val neteaseSongId = if (resourceId.sourceId.builtIn == MusicSource.Netease) {
             resourceId.value.toLongOrNull() ?: return LyricsDocument(emptyList())
         } else null
-        neteaseSongId?.let { id -> MeloXDownloadStore.get(appContext).localLyrics(id)?.let { return it } }
+        downloadedLyrics(appContext, resourceId)?.let { return it }
 
         val artistRefs = snapshot.artist
             .split(Regex("\\s*(?:、|/|&|,|;|；)\\s*"))

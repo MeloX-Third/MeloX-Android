@@ -68,7 +68,6 @@ import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.provider.FavoriteCapability
 import com.lladlam.melox.core.music.provider.FavoriteStateCapability
-import com.lladlam.melox.core.music.provider.DownloadCapability
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
 import com.lladlam.melox.core.music.provider.PlaylistCreateCapability
@@ -132,9 +131,7 @@ internal fun MeloXProviderSongActionsOverlay(
     val favoriteCapability = (provider as? FavoriteCapability)?.takeIf {
         identity.sourceId.builtIn != null || provider.supports(com.lladlam.melox.core.music.provider.MusicCapability.Favorites)
     }
-    val downloadCapability = (provider as? DownloadCapability)?.takeIf {
-        identity.sourceId.builtIn != null || provider.supports(com.lladlam.melox.core.music.provider.MusicCapability.Download)
-    }
+    val canDownload = MeloXProviderDownloadStore.canDownload(registry, identity.sourceId)
     val downloadStore = remember { MeloXProviderDownloadStore.get(context) }
     val playlistWriteCapability = (provider as? PlaylistWriteCapability)?.takeIf {
         identity.sourceId.builtIn != null || provider.supports(com.lladlam.melox.core.music.provider.MusicCapability.PlaylistWrite)
@@ -347,7 +344,7 @@ internal fun MeloXProviderSongActionsOverlay(
                                     }
                                 }
 
-                                if (downloadCapability != null) {
+                                if (canDownload || downloaded || downloading) {
                                     downloadStore.errorFor(identity)?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                                     val activeProgress = downloadStore.progressFor(identity)
                                     val preparingText = stringResource(R.string.library_preparing)

@@ -25,6 +25,8 @@ import com.lladlam.melox.core.lyrics.LyricAgent
 import com.lladlam.melox.core.lyrics.LyricAgentAlignment
 import com.lladlam.melox.core.lyrics.LyricsDocument
 import com.lladlam.melox.core.model.SearchSong
+import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
+import com.lladlam.melox.core.provider.local.LocalLyricsCodec
 import com.lladlam.melox.core.network.NeteaseSearchClient
 import com.lladlam.melox.ui.settings.MeloXSettingsPreferences
 import java.io.File
@@ -229,7 +231,9 @@ class MeloXDownloadStore private constructor(private val context: Context) {
         val fileName = record.lyricsFileName ?: return null
         val file = File(directory, fileName)
         if (!file.isFile) return null
-        return runCatching { decodeLyrics(JSONObject(file.readText())) }.getOrNull()
+        return runCatching { JSONObject(file.readText()).let {
+            if (it.optInt("version") == 1) LocalLyricsCodec.decodeLyrics(it) else decodeLyrics(it)
+        } }.getOrNull()
     }
 
     fun localPlaybackUri(songId: Long): Uri? {
@@ -432,6 +436,10 @@ class MeloXDownloadStore private constructor(private val context: Context) {
 
     private suspend fun download(song: SearchSong, quality: MusicQuality, job: Job) {
         val temp = File(directory, "${song.id}.part")
+        var promotedAudio: File? = null
+        var promotedArtwork: String? = null
+        var promotedLyrics: String? = null
+        var committed = false
         try {
             val resolvedSong = runCatching {
                 if (song.artworkUrl.isNullOrBlank()) searchClient.ensureArtwork(song) else song
@@ -531,6 +539,7 @@ class MeloXDownloadStore private constructor(private val context: Context) {
                 ?: "audio"
             val finalName = "${song.id}.$ext"
             val finalFile = File(directory, finalName)
+            promotedAudio = finalFile
             withContext(Dispatchers.IO) {
                 finalFile.delete()
                 if (!temp.renameTo(finalFile)) {
@@ -539,12 +548,13 @@ class MeloXDownloadStore private constructor(private val context: Context) {
                 }
             }
 
-            val artworkFileName = downloadArtworkIfAvailable(resolvedSong)
+            val artworkFileName = downloadArtworkIfAvailable(resolvedSong).also { promotedArtwork = it }
             val lyricsFileName = if (MeloXSettingsPreferences.boolean(app, "download_lyrics", true)) {
                 downloadLyricsIfEnabled(resolvedSong)
             } else {
                 null
             }
+            promotedLyrics = lyricsFileName
             val sourcePlaylists = pendingPlaylistRefs.remove(song.id)
                 ?.distinctBy { it.id }
                 .orEmpty()
@@ -567,20 +577,31 @@ class MeloXDownloadStore private constructor(private val context: Context) {
             downloads.removeAll { it.song.id == song.id }
             downloads.add(0, record)
             downloadsBySongId[song.id] = record
+            committed = true
             activeDownloads.remove(song.id)
             jobs.remove(song.id, job)
             enqueuePersist()
         } catch (_: CancellationException) {
-            withContext(NonCancellable) { temp.delete() }
-            activeDownloads.remove(song.id)
-            jobs.remove(song.id, job)
-            pendingPlaylistRefs.remove(song.id)
+            // Pause and removal cancel the transfer through the same cleanup path.
         } catch (error: Throwable) {
-            withContext(NonCancellable) { temp.delete() }
-            activeDownloads.remove(song.id)
-            jobs.remove(song.id, job)
-            pendingPlaylistRefs.remove(song.id)
             errorMessage = "《${song.name}》下载失败：${error.message ?: error::class.java.simpleName}"
+        } finally {
+            withContext(NonCancellable) {
+                if (jobs[song.id] === job || jobs[song.id] == null) {
+                    withContext(Dispatchers.IO) {
+                        temp.delete()
+                        if (!committed) {
+                            promotedAudio?.delete()
+                            promotedArtwork?.let { File(directory, it).delete() }
+                            promotedLyrics?.let { File(directory, it).delete() }
+                        }
+                    }
+                    if (jobs.remove(song.id, job)) {
+                        activeDownloads.remove(song.id)
+                        pendingPlaylistRefs.remove(song.id)
+                    }
+                }
+            }
         }
     }
 
@@ -638,82 +659,9 @@ class MeloXDownloadStore private constructor(private val context: Context) {
 
     private suspend fun downloadLyricsIfEnabled(song: SearchSong): String? {
         val fileName = "${song.id}.lyrics.json"
-        val target = File(directory, fileName)
-        return runCatching {
-            val document = searchClient.lyrics(song.id)
-            if (document.lines.isEmpty()) return@runCatching null
-            withContext(Dispatchers.IO) { target.writeText(encodeLyrics(document).toString()) }
-            fileName
-        }.getOrNull()
+        val track = MeloXUnifiedFavorites.fromNetease(song)
+        return fileName.takeIf { DownloadedLyrics.save(app, track, File(directory, fileName)) }
     }
-
-    private fun encodeLyrics(document: LyricsDocument): JSONObject = JSONObject()
-        .put("isUnsynchronized", document.isUnsynchronized)
-        .put("pseudoTimingAllowed", document.pseudoTimingAllowed).put(
-        "lines",
-        JSONArray().apply {
-            document.lines.forEach { line ->
-                put(
-                    JSONObject()
-                        .put("timeMs", line.timeMs)
-                        .put("durationMs", line.durationMs ?: JSONObject.NULL)
-                        .put("text", line.text)
-                        .put("translation", line.translation ?: "")
-                        .put("romanization", line.romanization ?: "")
-                        .put("agentId", line.agent?.id ?: "")
-                        .put("agentName", line.agent?.name ?: "")
-                        .put("agentAlignment", line.agent?.alignment?.name ?: "")
-                        .put(
-                            "syllables",
-                            JSONArray().apply {
-                                line.syllables.forEach { syllable ->
-                                    put(
-                                        JSONObject()
-                                            .put("text", syllable.text)
-                                            .put("startTimeMs", syllable.startTimeMs)
-                                            .put("endTimeMs", syllable.endTimeMs),
-                                    )
-                                }
-                            },
-                        )
-                        .put(
-                            "romanizationSyllables",
-                            JSONArray().apply {
-                                line.romanizationSyllables.forEach { syllable ->
-                                    put(
-                                        JSONObject()
-                                            .put("text", syllable.text)
-                                            .put("startTimeMs", syllable.startTimeMs)
-                                            .put("endTimeMs", syllable.endTimeMs),
-                                    )
-                                }
-                            },
-                        )
-                        .put(
-                            "accompaniment",
-                            JSONArray().apply {
-                                line.accompaniment.forEach { vocal ->
-                                    put(
-                                        JSONObject()
-                                            .put("timeMs", vocal.timeMs)
-                                            .put("durationMs", vocal.durationMs ?: JSONObject.NULL)
-                                            .put("text", vocal.text)
-                                            .put("agentId", vocal.agent?.id ?: "")
-                                            .put("agentName", vocal.agent?.name ?: "")
-                                            .put("agentAlignment", vocal.agent?.alignment?.name ?: "")
-                                            .put("syllables", JSONArray().apply {
-                                                vocal.syllables.forEach { syllable ->
-                                                    put(JSONObject().put("text", syllable.text).put("startTimeMs", syllable.startTimeMs).put("endTimeMs", syllable.endTimeMs))
-                                                }
-                                            }),
-                                    )
-                                }
-                            },
-                        ),
-                )
-            }
-        },
-    )
 
     private fun decodeLyrics(value: JSONObject): LyricsDocument {
         val array = value.optJSONArray("lines") ?: JSONArray()

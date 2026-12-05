@@ -39,7 +39,6 @@ import com.lladlam.melox.core.download.MeloXDownloadPlaylistRef
 import com.lladlam.melox.core.download.MeloXDownloadStore
 import com.lladlam.melox.core.download.MeloXProviderDownloadStore
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
-import com.lladlam.melox.core.music.provider.DownloadCapability
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.ui.glass.MeloXGlassButton
@@ -66,11 +65,7 @@ fun MeloXBatchDownloadSheet(
         val providers = MeloXMusicProviders.create(context)
         songs.filter { song ->
             song.providerTrack?.let { track ->
-                track.id.sourceId.builtIn == com.lladlam.melox.core.music.model.MusicSource.Netease ||
-                    providers[track.id.sourceId]?.let {
-                        it is DownloadCapability &&
-                            (it.sourceId.builtIn != null || it.supports(com.lladlam.melox.core.music.provider.MusicCapability.Download))
-                    } == true
+                MeloXProviderDownloadStore.canDownload(providers, track.id.sourceId)
             } ?: true
         }
     }

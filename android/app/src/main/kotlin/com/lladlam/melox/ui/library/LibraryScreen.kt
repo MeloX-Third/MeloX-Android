@@ -173,7 +173,6 @@ import com.lladlam.melox.ui.layout.rememberMeloXDetailSelection
 import com.lladlam.melox.core.music.provider.loadAllMusicPages
 import com.lladlam.melox.core.music.provider.loadAllAlbumTracks
 import com.lladlam.melox.core.music.provider.loadAllArtistTracks
-import com.lladlam.melox.core.music.provider.DownloadCapability
 import com.lladlam.melox.core.provider.youtubemusic.YouTubeSessionStore
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
@@ -2478,10 +2477,7 @@ private fun MeloXPlaylistDetailScreen(
     val isProviderCollection = isProviderPlaylist || providerAlbum != null || collectionSource != null
     val canDownloadCollection = remember(collectionSourceId) {
         collectionSourceId == null ||
-            collectionSourceId.builtIn == MusicSource.Netease ||
-            MeloXMusicProviders.create(appContext)[collectionSourceId]?.let {
-                it is DownloadCapability && (collectionSourceId.builtIn != null || it.supports(com.lladlam.melox.core.music.provider.MusicCapability.Download))
-            } == true
+            MeloXProviderDownloadStore.canDownload(MeloXMusicProviders.create(appContext), collectionSourceId)
     }
     var detail by rememberRetainedPageState(initialPlaylist.id, collectionSourceId) { mutableStateOf<NeteasePlaylistDetail?>(null) }
     var detailLoaded by rememberRetainedPageState(initialPlaylist.id, collectionSourceId) { mutableStateOf(false) }

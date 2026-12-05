@@ -108,7 +108,7 @@ interface PlaybackCapability {
     ): PlaybackResolution
 }
 
-/** Provider-native download resolution. This is deliberately separate from playback fallback. */
+/** Optional dedicated resolution for downloads. The host can also save a full progressive playback response. */
 interface DownloadCapability {
     suspend fun resolveDownload(
         track: MusicTrack,

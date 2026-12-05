@@ -126,6 +126,19 @@ class MeloXAutoMixTest {
     }
 
     @Test
+    fun defaultConfidenceAcceptsLoggedBeatNetPairButStillRejectsWeakerPair() {
+        val settings = MeloXAutoMixSettings()
+        val outgoing = analysis(218_250L, 135.2, rising = false).copy(confidence = .293)
+        val incoming = analysis(115_449L, 136.4, rising = true).copy(confidence = .238)
+        val plan = requireNotNull(MeloXAutoMixTransitionScorer.plan(settings, outgoing, incoming))
+
+        assertTrue(plan.usedSmartAnalysis)
+        assertEquals((135.2 / 136.4).toFloat(), plan.incomingStartRate, .0001f)
+        assertEquals(null, MeloXAutoMixTransitionScorer.plan(settings, outgoing, incoming.copy(confidence = .229)))
+        assertEquals(null, MeloXAutoMixTransitionScorer.plan(settings.copy(minimumConfidence = .42), outgoing, incoming))
+    }
+
+    @Test
     fun audioReactivePulsePeaksOnBeatAndFallsOutsideWindow() {
         val beats = longArrayOf(1_000L, 2_000L)
         assertEquals(1f, MeloXAudioReactiveRuntime.pulseAt(beats, 1_000L, 200L), .001f)

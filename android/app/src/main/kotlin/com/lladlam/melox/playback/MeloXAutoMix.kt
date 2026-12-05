@@ -63,7 +63,7 @@ data class MeloXAutoMixSettings(
     val tempoMatching: Boolean = true,
     val maxTempoAdjustment: Double = 0.10,
     val skipQuietOpening: Boolean = true,
-    val minimumConfidence: Double = 0.42,
+    val minimumConfidence: Double = DEFAULT_MINIMUM_CONFIDENCE,
     val analyzeStreaming: Boolean = true,
     val smartQueueAnalysisLimit: Int = 60,
     val fallback: MeloXAutoMixFallback = MeloXAutoMixFallback.Crossfade,
@@ -71,6 +71,8 @@ data class MeloXAutoMixSettings(
     companion object {
         /** 「不限」：智能队列全量分析（默认值之外的显式选择）。 */
         const val UNLIMITED_ANALYSIS = -1
+
+        const val DEFAULT_MINIMUM_CONFIDENCE = 0.23
 
         /** -1 = 不限额；正数收敛到 10..500。 */
         private fun analysisLimit(stored: Int): Int =
@@ -92,7 +94,8 @@ data class MeloXAutoMixSettings(
                 tempoMatching = prefs.getBoolean("automix_tempo_matching", true),
                 maxTempoAdjustment = prefs.getFloat("automix_max_tempo_adjustment", 0.10f).toDouble().coerceIn(0.01, 0.10),
                 skipQuietOpening = prefs.getBoolean("automix_skip_quiet_opening", true),
-                minimumConfidence = prefs.getFloat("automix_minimum_confidence", 0.42f).toDouble().coerceIn(0.2, 0.8),
+                minimumConfidence = prefs.getFloat("automix_minimum_confidence", DEFAULT_MINIMUM_CONFIDENCE.toFloat())
+                    .toDouble().coerceIn(0.2, 0.8),
                 analyzeStreaming = prefs.getBoolean("automix_analyze_streaming", true),
                 smartQueueAnalysisLimit = analysisLimit(prefs.getInt("automix_smart_queue_analysis_limit", 60)),
                 fallback = enumValue("automix_fallback", MeloXAutoMixFallback.Crossfade, MeloXAutoMixFallback.entries.toTypedArray()),

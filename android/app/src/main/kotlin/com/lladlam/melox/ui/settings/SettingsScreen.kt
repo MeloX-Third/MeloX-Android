@@ -1745,11 +1745,12 @@ private fun AutoMixSettings(context: android.content.Context) {
                 onSelected = { MeloXPlaybackModePreferences.setAutoMixInt(context, "automix_tail_cut_bars", it); refresh() },
                 grouped = true,
             )
-            val confidenceOptions = listOf(.30f, .42f, .55f, .70f)
+            val defaultConfidence = MeloXAutoMixSettings.DEFAULT_MINIMUM_CONFIDENCE.toFloat()
+            val confidenceOptions = listOf(.20f, defaultConfidence, .30f, .42f, .55f, .70f)
             MeloXSettingsDropdown(
                 title = stringResource(R.string.settings_min_confidence),
-                selected = confidenceOptions.minByOrNull { kotlin.math.abs(settings.minimumConfidence - it) } ?: .42f,
-                items = confidenceOptions.map { it to "${(it * 100).toInt()}%" },
+                selected = confidenceOptions.minByOrNull { kotlin.math.abs(settings.minimumConfidence - it) } ?: defaultConfidence,
+                items = confidenceOptions.map { it to "${kotlin.math.round(it * 100).toInt()}%" },
                 onSelected = { MeloXPlaybackModePreferences.setAutoMixFloat(context, "automix_minimum_confidence", it); refresh() },
                 grouped = true,
             )

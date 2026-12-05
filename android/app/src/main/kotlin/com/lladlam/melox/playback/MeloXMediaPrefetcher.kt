@@ -44,20 +44,20 @@ internal class MeloXMediaPrefetcher(
         val temporary = File.createTempFile("${target.name}.", ".part", target.parentFile)
         val source = dataSourceFactory.createDataSource()
         try {
-            source.open(dataSpec(mediaItem))
-            temporary.outputStream().buffered().use { output ->
-                val buffer = ByteArray(128 * 1024)
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val read = source.read(buffer, 0, buffer.size)
-                    if (read == C.RESULT_END_OF_INPUT) break
-                    if (read > 0) output.write(buffer, 0, read)
+            try {
+                source.open(dataSpec(mediaItem))
+                temporary.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = source.read(buffer, 0, buffer.size)
+                        if (read == C.RESULT_END_OF_INPUT) break
+                        if (read > 0) output.write(buffer, 0, read)
+                    }
                 }
+            } finally {
+                source.close()
             }
-        } finally {
-            source.close()
-        }
-        try {
             check(temporary.length() > 0L) { "AutoMix: cached source is empty" }
             if (!temporary.renameTo(target)) {
                 target.delete()

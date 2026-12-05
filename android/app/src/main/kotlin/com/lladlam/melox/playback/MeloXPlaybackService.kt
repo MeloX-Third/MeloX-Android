@@ -611,12 +611,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 ) {
                     ensureAutoplayRecommendations()
                 }
-                if (!MeloXNetworkAvailability.isOnline(this@MeloXPlaybackService)) {
-                    val id = active.currentMediaItem?.mediaId?.toLongOrNull()
-                    if (id != null && !downloadStore.contains(id)) {
-                        skipToNextDownloaded(active)
-                    }
-                }
             }
             // An active crossfade owns the handoff. Do not destroy the incoming
             // deck if the outgoing deck reaches its boundary a few milliseconds
@@ -930,7 +924,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         playbackResolver = NeteasePlaybackResolver(
             cookieProvider = cookieProvider,
             client = NeteaseSearchClient(cookieProvider = cookieProvider),
-            localSourceProvider = downloadStore::localPlaybackUri,
+            localSourceProvider = { songId ->
+                downloadStore.localPlaybackUri(songId) ?: providerDownloadStore.localPlaybackUri(
+                    MusicResourceId(MusicSource.Netease, songId.toString()),
+                )
+            },
             providerLocalSourceProvider = providerDownloadStore::localPlaybackUri,
             crossProviderFallback = crossProviderFallback,
             thirdPartyResolver = thirdPartyResolver,
@@ -1248,6 +1246,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             val independent = MeloXAudioAnalysisPreferences.independentLineEnabled(this@MeloXPlaybackService)
             val analysisItem = if (independent) item.copyWithStandardAnalysisUri() else item
             runCatching {
+                val directUri = autoMixLocalUri(item)
+                if (directUri != null) {
+                    autoMixAnalyzer.analyze(analysisSongId, directUri, 0L, ANALYSIS_WINDOW_MS)
+                    autoMixAnalyzer.analyze(analysisSongId, directUri, -ANALYSIS_WINDOW_MS, ANALYSIS_WINDOW_MS)
+                    return@runCatching
+                }
                 mediaPrefetcher.cache(analysisItem)
                 val file = mediaPrefetcher.materialize(analysisItem)
                 try {
@@ -1421,6 +1425,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
      */
     private suspend fun analyzeFullTrack(item: MediaItem, songId: Long): MeloXAutoMixTrackAnalysis {
         autoMixAnalyzer.persistentFullAnalysis(songId)?.let { return it }
+        val directUri = autoMixLocalUri(item)
+        if (directUri != null) return autoMixAnalyzer.analyze(songId, directUri, 0L, Long.MAX_VALUE)
         val file = mediaPrefetcher.materialize(item)
         return try {
             autoMixAnalyzer.analyze(
@@ -1441,6 +1447,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     private fun MediaItem.copyWithStandardAnalysisUri(): MediaItem {
         val uri = localConfiguration?.uri ?: return this
+        if (uri.scheme == "file" || uri.scheme == "content") return this
         val standard = uri.buildUpon().clearQuery().apply {
             uri.queryParameterNames.forEach { name ->
                 if (name != "quality" && name != "qualityTier") {
@@ -2731,11 +2738,20 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         Log.i(TAG, "AutoMix prepareIncoming done: nextIndex=$nextIndex, nextId=${preparedMixTargetId}")
     }
 
+    private fun autoMixLocalUri(item: MediaItem): android.net.Uri? {
+        item.localConfiguration?.uri?.let { if (it.scheme == "file" || it.scheme == "content") return it }
+        val id = PlaybackTrackIdentity.fromMediaItem(item) ?: return null
+        return PlaybackTrackIdentity.neteaseNumericId(item)?.let(downloadStore::localPlaybackUri)
+            ?: providerDownloadStore.localPlaybackUri(id)
+    }
+
     private fun autoMixLocalSource(item: MediaItem): Boolean {
-        if (item.localConfiguration?.uri?.scheme in setOf("file", "content")) return true
+        if (autoMixLocalUri(item) != null) return true
         val id = PlaybackTrackIdentity.fromMediaItem(item) ?: return false
-        return id.sourceId.builtIn == MusicSource.Local || providerDownloadStore.isDownloaded(id) ||
-            (PlaybackTrackIdentity.neteaseNumericId(item)?.let(downloadStore::contains) == true)
+        if (id.sourceId.builtIn == MusicSource.Local) return true
+        val plugin = ProviderPlaybackRuntime.registryOrNull()?.get(id.sourceId)
+            as? com.lladlam.melox.core.plugin.PluginMusicProvider
+        return plugin?.manifest?.capabilities?.contains(com.lladlam.melox.core.plugin.PluginCapability.LocalMedia) == true
     }
 
     private fun startAutoMixAnalysis(
@@ -2756,8 +2772,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val targetId = incomingItem.mediaId
         mixAnalysisTargetId = targetId
         analyzedMixPlan = null
-        if (!settings.analyzeStreaming && (!autoMixLocalSource(outgoingItem) ||
-                !autoMixLocalSource(incomingItem))) {
+        if ((!settings.analyzeStreaming || !MeloXNetworkAvailability.isOnline(this)) &&
+            (!autoMixLocalSource(outgoingItem) || !autoMixLocalSource(incomingItem))) {
             Log.i(TAG, "AutoMix streaming analysis disabled for $sourceId -> $targetId")
             return
         }
@@ -2881,9 +2897,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     private fun skipToNextDownloaded(active: ExoPlayer): Boolean =
-        skipToNextMatching(active) { item ->
-            item.mediaId.toLongOrNull()?.let(downloadStore::contains) == true
-        }
+        skipToNextMatching(active, ::autoMixLocalSource)
 
     /**
      * 向前（列表循环时允许回卷到队首）跳到第一首满足 [accept] 的曲目并立刻起播。
