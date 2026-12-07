@@ -17,12 +17,13 @@
   Native Android port of MeloX, built with Kotlin and Jetpack Compose
 </p>
 
-## Desktop editions
+## Other platform editions
 
-The **Windows** and **Linux** editions are in their final verification stage. If you would like to use the Windows edition, please Star both projects:
+The **Windows** and **Linux** editions are in their final verification stage. The **Wear OS** watch edition is made by OnlineMo. Please Star these projects:
 
 - [MeloX-Windows](https://github.com/MeloX-Third/MeloX-Windows)
 - [MeloX-Linux](https://github.com/MeloX-Third/MeloX-Linux)
+- [MeloX-Watch](https://github.com/OnlineMo/MeloX-Watch) (made by OnlineMo)
 
 > [!IMPORTANT]
 > **MeloX Android is still in development.** Core features for the current Android scope have been migrated and continue to follow the MeloX mainline. Third-party APIs, OEM protocols, and OS versions can still change compatibility.
