@@ -147,6 +147,9 @@ tasks.named("preBuild").configure { dependsOn(downloadOnnxRuntime) }
 android {
     namespace = "com.lladlam.melox"
     compileSdk = 37
+    // Glasmio 0.1.6 is compiled against Android 37.1; keep the runtime
+    // target on 37 while compiling against the matching minor platform.
+    compileSdkMinor = 1
 
     // OpenJTalk G2P frontend (Japanese AutoSync). Sources are vendored under
     // app/src/main/cpp/third_party/open_jtalk (Modified BSD).
@@ -233,12 +236,13 @@ android {
             storePassword = keystorePassword
             keyAlias = keyAliasValue
             keyPassword = keyPasswordValue
-            // minSdk is 26, so every device this app can run on understands APK
-            // Signature Scheme v2 — AGP therefore never emits a v1 (JAR)
-            // signature and silently ignores enableV1Signing. Spell out v2 + v3
-            // explicitly anyway: v3 is what a hand-signed APK would carry and it
-            // keeps key rotation possible. v4 (fs-verity) stays off — it needs a
-            // matching .idsig and buys nothing for adb installs.
+            // minSdk is 24, so every device this app can run on understands APK
+            // Signature Scheme v2 (introduced in Android 7.0) — AGP therefore
+            // never emits a v1 (JAR) signature and silently ignores
+            // enableV1Signing. Spell out v2 + v3 explicitly anyway: v3 is what a
+            // hand-signed APK would carry and it keeps key rotation possible. v4
+            // (fs-verity) stays off — it needs a matching .idsig and buys
+            // nothing for adb installs.
             enableV2Signing = true
             enableV3Signing = true
             enableV4Signing = false
@@ -434,7 +438,7 @@ dependencies {
         include("musickitauth-release-*.aar", "mediaplayback-release-*.aar")
     })
 
-    val composeBom = platform("androidx.compose:compose-bom:2026.06.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
 
     implementation("androidx.activity:activity-compose:1.13.0")
@@ -454,6 +458,11 @@ dependencies {
     implementation("io.github.kyant0:backdrop:2.0.0")
     implementation("io.github.kyant0:shapes:1.2.0")
     implementation("io.github.kyant0:capsule:2.1.3")
+
+    // Glasmio liquid-glass menus. The AAR declares minSdk 31; the manifest
+    // override keeps Android 7-11 installable, where MeloX uses its own
+    // dropdown implementation instead of composing Glasmio menus.
+    implementation("io.github.neoruaa.glasmio:glasmio-ui:0.1.6")
     // Sonify PageGradient / TrackBackdropGradient quantizer (material-color-utilities
     // Java port used by the upstream Sonify project). GPL-3.0-compatible dependency.
     implementation("me.tatarka.google.material:material-color-utilities:0.1.2")

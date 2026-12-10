@@ -163,7 +163,7 @@ The playable quality depends on the track, account entitlement, region, and the 
 
 iOS Live Activity and Dynamic Island map to the Android media notification, lyric notification, and optional HyperOS Focus Notification. iOS picture-in-picture lyrics map to Android's native picture-in-picture window, with the draggable floating lyric window as a fallback. Apple Watch, watchOS, and macOS targets are not part of the Android APK.
 
-Liquid Glass uses Kyant0 `AndroidLiquidGlass` Backdrop. The result still depends on the Android version, GPU, and OEM compositor.
+Liquid Glass uses Kyant0 `AndroidLiquidGlass` Backdrop. Dropdown and selection menus use Glasmio's anchored liquid-glass menu on Android 12+; Android 7-11 keeps the existing in-app popup fallback. The result still depends on the Android version, GPU, and OEM compositor.
 
 ## Stack
 
@@ -176,7 +176,7 @@ Liquid Glass uses Kyant0 `AndroidLiquidGlass` Backdrop. The result still depends
 | Networking | OkHttp |
 | Images | Coil 3 |
 | Async | Kotlin Coroutines |
-| Glass / Backdrop | Kyant0 `AndroidLiquidGlass` / `backdrop` |
+| Glass / Backdrop | Kyant0 `AndroidLiquidGlass` / `backdrop`; Glasmio menus on Android 12+ |
 | Xiaomi extras | HyperOS Focus Notification adapter |
 
 ## iOS to Android
@@ -189,12 +189,12 @@ Liquid Glass uses Kyant0 `AndroidLiquidGlass` Backdrop. The result still depends
 | MPNowPlayingInfoCenter / Remote Commands | MediaSession |
 | Live Activity / Dynamic Island | Standard media notification + optional HyperOS Focus Notification / Super Island |
 | SwiftUI Mesh / Flowing Light | Compose Canvas / dynamic color background |
-| Apple Liquid Glass | AndroidLiquidGlass Backdrop refraction, blur, and fallback |
+| Apple Liquid Glass | AndroidLiquidGlass Backdrop refraction, blur, and fallback; Glasmio anchored menus on Android 12+ |
 
 ## Requirements
 
-- Android 8.0 (API 26) or newer;
-- Android SDK 37;
+- Android 7.0 (API 24) or newer;
+- Android SDK 37.1 (platform `android-37.1`);
 - JDK 17;
 - Gradle 9.5.0;
 - Open the `android/` directory in a current Android Studio.
@@ -216,7 +216,7 @@ Some RuntimeShader and Backdrop effects need a newer Android version. Older vers
    MeloX-Android/android
    ```
 
-3. Install Android SDK 37 and use JDK 17.
+3. Install Android SDK 37.1 (platform `android-37.1`) and use JDK 17.
 
 4. Or build a debug APK with Gradle:
 
@@ -312,6 +312,8 @@ MeloX Android comes from the MeloX Android migration and also uses or references
 ### Liquid Glass
 
 The Android app depends on the `backdrop` component from [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass). `MeloXBackdropComponents.kt` adapts the official `LiquidButton` and `LiquidBottomTabs` samples while keeping MeloX iOS sizes and layout.
+
+Dropdown and selection menus use [NEORUAA/Glasmio](https://github.com/NEORUAA/Glasmio) 0.1.6 on Android 12+ (Apache License 2.0). Glasmio's AAR declares `minSdk 31`; the app keeps `minSdk 24` and routes Android 7-11 to the previous popup implementation, so no Glasmio menu is composed on those releases. The player quality selector is intentionally left on its existing implementation.
 
 SF Pro / SF Symbols are Apple Inc. system fonts used only for the app's icon glyphs. Normal UI text uses the Android system font everywhere by default; the optional PingFangSC family is fetched on demand from a pinned upstream source and is not bundled in the APK. SF Pro / SF Symbols are not covered by GPLv3; see [SF-Pro-NOTICE.md](docs/SF-Pro-NOTICE.md). PingFangSC provenance and usage caveats are documented in [PingFangSC-NOTICE.md](docs/PingFangSC-NOTICE.md).
 
