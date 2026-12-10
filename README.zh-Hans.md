@@ -164,7 +164,7 @@ Root 权限不是应用正常运行的必要条件；平台增强功能应尽量
 
 iOS Live Activity / Dynamic Island 已映射为 Android 媒体通知、歌词通知和可选 HyperOS 焦点通知；iOS 画中画歌词已映射为 Android 原生画中画窗口，并保留可拖动悬浮歌词作为替代。Apple Watch、watchOS 和 macOS 专属目标不属于 Android APK 的迁移范围。
 
-Liquid Glass 在 Android 上使用 Kyant0 `AndroidLiquidGlass` 的原生 Backdrop 实现；具体效果仍受 Android 版本、GPU 与 OEM 合成器能力影响。
+Liquid Glass 在 Android 上使用 Kyant0 `AndroidLiquidGlass` 的原生 Backdrop 实现；下拉与选择菜单在 Android 12 及以上使用 Glasmio 的锚定液态玻璃菜单，Android 7–11 保留原有应用内弹层回退。具体效果仍受 Android 版本、GPU 与 OEM 合成器能力影响。
 
 ## 技术栈
 
@@ -177,7 +177,7 @@ Liquid Glass 在 Android 上使用 Kyant0 `AndroidLiquidGlass` 的原生 Backdro
 | 网络请求 | OkHttp |
 | 图片 / 封面加载 | Coil 3 |
 | 异步任务 | Kotlin Coroutines |
-| 玻璃 / Backdrop | Kyant0 `AndroidLiquidGlass` / `backdrop` |
+| 玻璃 / Backdrop | Kyant0 `AndroidLiquidGlass` / `backdrop`；Android 12+ 菜单使用 Glasmio |
 | 小米平台增强 | HyperOS Focus Notification 适配层 |
 
 ## iOS → Android 平台映射
@@ -190,12 +190,12 @@ Liquid Glass 在 Android 上使用 Kyant0 `AndroidLiquidGlass` 的原生 Backdro
 | MPNowPlayingInfoCenter / Remote Commands | MediaSession |
 | Live Activity / Dynamic Island | 标准媒体通知 + 可选 HyperOS 焦点通知 / 超级岛 |
 | SwiftUI Mesh / Flowing Light | Compose Canvas / 动态取色背景 |
-| Apple Liquid Glass | AndroidLiquidGlass Backdrop 折射、模糊与降级实现 |
+| Apple Liquid Glass | AndroidLiquidGlass Backdrop 折射、模糊与降级实现；Android 12+ 菜单使用 Glasmio 锚定形变 |
 
 ## 运行环境
 
-- Android 8.0（API 26）或更高版本；
-- Android SDK 37；
+- Android 7.0（API 24）或更高版本；
+- Android SDK 37.1（platform `android-37.1`）；
 - JDK 17；
 - Gradle 9.5.0；
 - 推荐使用当前版本 Android Studio 打开 `android/` 目录。
@@ -217,7 +217,7 @@ Liquid Glass 在 Android 上使用 Kyant0 `AndroidLiquidGlass` 的原生 Backdro
    MeloX-Android/android
    ```
 
-3. 安装 Android SDK 37，并确保使用 JDK 17。
+3. 安装 Android SDK 37.1（platform `android-37.1`），并确保使用 JDK 17。
 
 4. 也可以直接使用 Gradle 构建 Debug APK：
 
@@ -297,6 +297,8 @@ apksigner verify --verbose --print-certs MeloX-Android-0.5.3.apk
 ### Liquid Glass / Backdrop 实现来源
 
 Android 版直接依赖 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 的 `backdrop` 组件；`MeloXBackdropComponents.kt` 基于其官方 `LiquidButton` 与 `LiquidBottomTabs` 示例适配，在保留弥乐 iOS 尺寸和布局的前提下提供折射、模糊、按压高光与底栏选中透镜。
+
+下拉与选择菜单在 Android 12 及以上使用 [NEORUAA/Glasmio](https://github.com/NEORUAA/Glasmio) 0.1.6（Apache License 2.0）。Glasmio 的 AAR 声明 `minSdk 31`；应用仍保持 `minSdk 24`，Android 7–11 会走原有弹层实现，不会在这些系统上组合或执行 Glasmio。播放器音质选择器保持原实现，不在此次迁移范围内。
 
 SF Pro / SF Symbols 为 Apple Inc. 系统字体，仅用于应用图标字形；正文默认全局使用 Android 系统字体，可选的 PingFangSC 字体按需从固定版本的上游仓库下载，不打包进 APK。SF Pro / SF Symbols 不属于 GPLv3 范围；授权说明见 [SF-Pro-NOTICE.md](docs/SF-Pro-NOTICE.md)。PingFangSC 来源及使用注意事项见 [PingFangSC-NOTICE.md](docs/PingFangSC-NOTICE.md)。
 

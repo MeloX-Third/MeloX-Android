@@ -7,9 +7,15 @@
          MeloX only invokes them behind runtime guards (HyperOsFocusBridge on
          Android 8.1 + HyperOS 3; SuperLyricHelper.isAvailable() + a
          LinkageError catch around every call), so the app can safely keep
-         its existing API 24 fallback support. -->
+         its existing API 24 fallback support.
+
+         Glasmio's AARs declare API 31 and its sfcompose icon dependency
+         declares API 28. MeloX composes Glasmio menus only on Android 12+;
+         the Android 7-11 branch keeps the original dropdown and never
+         composes or executes those classes, so overriding their library
+         minSdk is safe here. -->
     <uses-sdk
-        tools:overrideLibrary="com.xzakota.hyper.notification.focus,com.hchen.superlyricapi" />
+        tools:overrideLibrary="com.xzakota.hyper.notification.focus,com.hchen.superlyricapi,io.github.neoruaa.glasmio.ui,io.github.neoruaa.glasmio.glass,io.github.neoruaa.glasmio.core,io.github.neoruaa.glasmio.icons,com.nevoit.sfcompose.library" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
