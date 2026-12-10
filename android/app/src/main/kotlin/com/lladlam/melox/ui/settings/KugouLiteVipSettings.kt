@@ -20,7 +20,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -33,7 +32,7 @@ import com.lladlam.melox.core.provider.kugou.KugouLiteVip
 import com.lladlam.melox.core.provider.kugou.KugouSessionStore
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassToggle
 import com.lladlam.melox.ui.glass.MeloXIosGroupedList
 import com.lladlam.melox.ui.glass.MeloXIosListRow
@@ -207,8 +206,7 @@ internal fun KugouLiteVipSettings() {
     )
 
     if (confirmCheckIn) {
-        MeloXGlassDialog(visible = true, onDismiss = { confirmCheckIn = false }) {
-            Text("签到领会员", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        MeloXAlertDialog(visible = true, onDismiss = { confirmCheckIn = false }, title = "签到领会员") {
             Text(
                 "确认使用当前概念版账号领取今日畅听 VIP，并同时申请概念版 VIP 升级？",
                 Modifier.padding(top = 10.dp),

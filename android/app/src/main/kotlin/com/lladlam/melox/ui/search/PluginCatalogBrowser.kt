@@ -22,6 +22,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import com.lladlam.melox.R
+import com.lladlam.melox.ui.glass.MeloXAlertButton
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.library.MeloXProviderPlaylistSyncSheet
 
 /** Source-neutral collection navigation inside the existing Search screen. */
@@ -174,46 +176,51 @@ private fun PluginCatalogContent(
                 createError = null
                 createOpen = true
             }) { Text(stringResource(R.string.player_create_playlist)) }
-            if (createOpen) AlertDialog(
-                onDismissRequest = { if (!mutationBusy) createOpen = false },
-                title = { Text(stringResource(R.string.player_new_playlist)) },
-                text = {
-                    Column {
-                        OutlinedTextField(
-                            value = createName,
-                            onValueChange = { createName = it },
-                            enabled = !mutationBusy,
-                            singleLine = true,
-                            label = { Text(stringResource(R.string.player_playlist_name)) },
-                        )
-                        createError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    }
-                },
-                confirmButton = {
-                    TextButton(enabled = !mutationBusy && createName.isNotBlank(), onClick = {
-                        if (!mutationBusy && registry[provider.sourceId] === provider) {
-                            val name = createName.trim()
-                            mutationBusy = true
-                            createError = null
-                            scope.launch {
-                                try {
-                                    create.createPlaylist(name)
-                                    createOpen = false
-                                    page = 1
-                                    revision++
-                                } catch (cancelled: CancellationException) { throw cancelled }
-                                catch (failure: Exception) { createError = PluginErrors.describe(failure) }
-                                finally { mutationBusy = false }
+            if (createOpen) MeloXAlertDialog(
+                visible = true,
+                onDismiss = { if (!mutationBusy) createOpen = false },
+                title = stringResource(R.string.player_new_playlist),
+                buttons = listOf(
+                    MeloXAlertButton(
+                        label = stringResource(R.string.action_cancel),
+                        onClick = { createOpen = false },
+                        cancel = true,
+                        enabled = !mutationBusy,
+                    ),
+                    MeloXAlertButton(
+                        label = stringResource(R.string.player_create_playlist),
+                        onClick = {
+                            if (!mutationBusy && registry[provider.sourceId] === provider) {
+                                val name = createName.trim()
+                                mutationBusy = true
+                                createError = null
+                                scope.launch {
+                                    try {
+                                        create.createPlaylist(name)
+                                        createOpen = false
+                                        page = 1
+                                        revision++
+                                    } catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (failure: Exception) { createError = PluginErrors.describe(failure) }
+                                    finally { mutationBusy = false }
+                                }
                             }
-                        }
-                    }) { Text(stringResource(R.string.player_create_playlist)) }
-                },
-                dismissButton = {
-                    TextButton(enabled = !mutationBusy, onClick = { createOpen = false }) {
-                        Text(stringResource(R.string.action_cancel))
-                    }
-                },
-            )
+                        },
+                        enabled = !mutationBusy && createName.isNotBlank(),
+                    ),
+                ),
+            ) {
+                Column {
+                    OutlinedTextField(
+                        value = createName,
+                        onValueChange = { createName = it },
+                        enabled = !mutationBusy,
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.player_playlist_name)) },
+                    )
+                    createError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            }
         }
         val playlist = editablePlaylist
         if (playlist != null && provider != null && !loading && error == null) {
@@ -224,117 +231,130 @@ private fun PluginCatalogContent(
                 TextButton(enabled = !mutationBusy, onClick = { deleteError = null; deleteOpen = true }) {
                     Text(stringResource(R.string.player_delete_playlist))
                 }
-                if (deleteOpen) AlertDialog(
-                    onDismissRequest = { if (!mutationBusy) deleteOpen = false },
-                    title = { Text(stringResource(R.string.player_delete_playlist)) },
-                    text = { Text(deleteError ?: playlist.title) },
-                    confirmButton = {
-                        TextButton(enabled = !mutationBusy, onClick = {
-                            if (!mutationBusy && registry[provider.sourceId] === provider) {
-                                mutationBusy = true
-                                deleteError = null
-                                scope.launch {
-                                    try {
-                                        delete.deletePlaylist(playlist)
-                                        if ((collection as? MusicPlaylistSummary)?.id == playlist.id) collection = null
-                                        revision++
-                                    } catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (failure: Exception) { deleteError = PluginErrors.describe(failure) }
-                                    finally { mutationBusy = false }
+                if (deleteOpen) MeloXAlertDialog(
+                    visible = true,
+                    onDismiss = { if (!mutationBusy) deleteOpen = false },
+                    title = stringResource(R.string.player_delete_playlist),
+                    buttons = listOf(
+                        MeloXAlertButton(
+                            label = stringResource(R.string.action_cancel),
+                            onClick = { deleteOpen = false },
+                            cancel = true,
+                            enabled = !mutationBusy,
+                        ),
+                        MeloXAlertButton(
+                            label = stringResource(R.string.player_delete_playlist),
+                            onClick = {
+                                if (!mutationBusy && registry[provider.sourceId] === provider) {
+                                    mutationBusy = true
+                                    deleteError = null
+                                    scope.launch {
+                                        try {
+                                            delete.deletePlaylist(playlist)
+                                            if ((collection as? MusicPlaylistSummary)?.id == playlist.id) collection = null
+                                            revision++
+                                        } catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (failure: Exception) { deleteError = PluginErrors.describe(failure) }
+                                        finally { mutationBusy = false }
+                                    }
                                 }
-                            }
-                        }) { Text(stringResource(R.string.player_delete_playlist)) }
-                    },
-                    dismissButton = {
-                        TextButton(enabled = !mutationBusy, onClick = { deleteOpen = false }) {
-                            Text(stringResource(R.string.action_cancel))
-                        }
-                    },
-                )
+                            },
+                            enabled = !mutationBusy,
+                        ),
+                    ),
+                ) {
+                    Text(deleteError ?: playlist.title)
+                }
             }
             if (remove != null && members.isNotEmpty()) {
                 TextButton(enabled = !mutationBusy, onClick = { removeError = null; removeOpen = true }) {
                     Text(stringResource(R.string.player_remove_from_playlist))
                 }
-                if (removeOpen) AlertDialog(
-                    onDismissRequest = { if (!mutationBusy) removeOpen = false },
-                    title = { Text(stringResource(R.string.player_remove_from_playlist)) },
-                    text = {
-                        LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                            removeError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-                            items(members, key = { it.first }) { (memberId, track) ->
-                                TextButton(enabled = !mutationBusy, onClick = {
-                                    if (!mutationBusy && registry[provider.sourceId] === provider) {
-                                        mutationBusy = true
-                                        removeError = null
-                                        scope.launch {
-                                            try {
-                                                remove.removePlaylistMember(playlist, memberId)
-                                                removeOpen = false
-                                                if (members.size == 1 && page > 1 && !hasMore) page--
-                                                revision++
-                                            } catch (cancelled: CancellationException) { throw cancelled }
-                                            catch (failure: Exception) { removeError = PluginErrors.describe(failure) }
-                                            finally { mutationBusy = false }
-                                        }
+                if (removeOpen) MeloXAlertDialog(
+                    visible = true,
+                    onDismiss = { if (!mutationBusy) removeOpen = false },
+                    title = stringResource(R.string.player_remove_from_playlist),
+                    buttons = listOf(
+                        MeloXAlertButton(
+                            label = stringResource(R.string.action_cancel),
+                            onClick = { removeOpen = false },
+                            cancel = true,
+                            enabled = !mutationBusy,
+                        ),
+                    ),
+                ) {
+                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                        removeError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+                        items(members, key = { it.first }) { (memberId, track) ->
+                            TextButton(enabled = !mutationBusy, onClick = {
+                                if (!mutationBusy && registry[provider.sourceId] === provider) {
+                                    mutationBusy = true
+                                    removeError = null
+                                    scope.launch {
+                                        try {
+                                            remove.removePlaylistMember(playlist, memberId)
+                                            removeOpen = false
+                                            if (members.size == 1 && page > 1 && !hasMore) page--
+                                            revision++
+                                        } catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (failure: Exception) { removeError = PluginErrors.describe(failure) }
+                                        finally { mutationBusy = false }
                                     }
-                                }) { Text(track.title) }
-                            }
+                                }
+                            }) { Text(track.title) }
                         }
-                    },
-                    confirmButton = {
-                        TextButton(enabled = !mutationBusy, onClick = { removeOpen = false }) {
-                            Text(stringResource(R.string.action_cancel))
-                        }
-                    },
-                )
+                    }
+                }
             }
             if (reorder != null && members.size > 1) {
                 TextButton(enabled = !mutationBusy, onClick = { reorderError = null; reorderOpen = true }) {
                     Text(stringResource(R.string.plugin_playlist_reorder))
                 }
-                if (reorderOpen) AlertDialog(
-                    onDismissRequest = { if (!mutationBusy) reorderOpen = false },
-                    title = { Text(stringResource(R.string.plugin_playlist_reorder)) },
-                    text = {
-                        LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                            reorderError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-                            itemsIndexed(members, key = { _, member -> member.first }) { index, (memberId, track) ->
-                                fun move(offset: Int) {
-                                    val anchorId = members.getOrNull(index + offset)?.first ?: return
-                                    if (mutationBusy || registry[provider.sourceId] !== provider) return
-                                    mutationBusy = true
-                                    reorderError = null
-                                    scope.launch {
-                                        try {
-                                            reorder.movePlaylistMember(playlist, memberId, anchorId, before = offset < 0)
-                                            reorderOpen = false
-                                            revision++
-                                        } catch (cancelled: CancellationException) { throw cancelled }
-                                        catch (failure: Exception) { reorderError = PluginErrors.describe(failure) }
-                                        finally { mutationBusy = false }
-                                    }
+                if (reorderOpen) MeloXAlertDialog(
+                    visible = true,
+                    onDismiss = { if (!mutationBusy) reorderOpen = false },
+                    title = stringResource(R.string.plugin_playlist_reorder),
+                    buttons = listOf(
+                        MeloXAlertButton(
+                            label = stringResource(R.string.action_cancel),
+                            onClick = { reorderOpen = false },
+                            cancel = true,
+                            enabled = !mutationBusy,
+                        ),
+                    ),
+                ) {
+                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                        reorderError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+                        itemsIndexed(members, key = { _, member -> member.first }) { index, (memberId, track) ->
+                            fun move(offset: Int) {
+                                val anchorId = members.getOrNull(index + offset)?.first ?: return
+                                if (mutationBusy || registry[provider.sourceId] !== provider) return
+                                mutationBusy = true
+                                reorderError = null
+                                scope.launch {
+                                    try {
+                                        reorder.movePlaylistMember(playlist, memberId, anchorId, before = offset < 0)
+                                        reorderOpen = false
+                                        revision++
+                                    } catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (failure: Exception) { reorderError = PluginErrors.describe(failure) }
+                                    finally { mutationBusy = false }
                                 }
-                                Column {
-                                    Text(track.title)
-                                    Row {
-                                        TextButton(enabled = !mutationBusy && index > 0, onClick = { move(-1) }) {
-                                            Text(stringResource(R.string.player_move_up))
-                                        }
-                                        TextButton(enabled = !mutationBusy && index < members.lastIndex, onClick = { move(1) }) {
-                                            Text(stringResource(R.string.player_move_down))
-                                        }
+                            }
+                            Column {
+                                Text(track.title)
+                                Row {
+                                    TextButton(enabled = !mutationBusy && index > 0, onClick = { move(-1) }) {
+                                        Text(stringResource(R.string.player_move_up))
+                                    }
+                                    TextButton(enabled = !mutationBusy && index < members.lastIndex, onClick = { move(1) }) {
+                                        Text(stringResource(R.string.player_move_down))
                                     }
                                 }
                             }
                         }
-                    },
-                    confirmButton = {
-                        TextButton(enabled = !mutationBusy, onClick = { reorderOpen = false }) {
-                            Text(stringResource(R.string.action_cancel))
-                        }
-                    },
-                )
+                    }
+                }
             }
             if (renameOpen && rename != null) MeloXProviderPlaylistSyncSheet(
                 title = playlist.title, trackName = null, canRename = true, canDelete = false,

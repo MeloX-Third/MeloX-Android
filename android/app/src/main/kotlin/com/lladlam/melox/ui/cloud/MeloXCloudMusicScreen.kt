@@ -54,14 +54,13 @@ import com.lladlam.melox.core.network.MeloXCloudSong
 import com.lladlam.melox.core.network.NeteaseUniversalSearchClient
 import com.lladlam.melox.playback.PlaybackCommands
 import com.lladlam.melox.ui.MeloXBottomContentClearance
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
 import com.lladlam.melox.ui.glass.MeloXShapes
 import com.lladlam.melox.ui.glass.MeloXSwipeAction
 import com.lladlam.melox.ui.glass.MeloXSwipeActionRow
 import com.lladlam.melox.ui.glass.MeloXSymbol
-import com.lladlam.melox.ui.glass.MeloXTypography
 import com.lladlam.melox.ui.glass.MeloXIosTopBar
 import com.lladlam.melox.ui.glass.meloXContentSurface
 import com.lladlam.melox.ui.glass.meloXLiquidButton
@@ -209,11 +208,11 @@ fun MeloXCloudMusicScreen(
     }
 
     uploadError?.let { message ->
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { uploadError = null },
+            title = stringResource(R.string.cloud_upload_failed),
         ) {
-            Text(stringResource(R.string.cloud_upload_failed), style = MeloXTypography.title2)
             Text(
                 message,
                 modifier = Modifier.padding(top = 8.dp),
@@ -232,11 +231,11 @@ fun MeloXCloudMusicScreen(
     }
 
     pendingDelete?.let { target ->
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { pendingDelete = null },
+            title = stringResource(R.string.cloud_delete_title),
         ) {
-            Text(stringResource(R.string.cloud_delete_title), style = MeloXTypography.title2)
             Text(
                 stringResource(R.string.cloud_delete_body, target.song.name),
                 modifier = Modifier.padding(top = 8.dp),

@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,6 +82,8 @@ import com.lladlam.melox.core.provider.local.LocalRecognitionCoordinator
 import com.lladlam.melox.core.download.MeloXProviderDownloadStore
 import com.lladlam.melox.core.download.formatDownloadProgressDetail
 import com.lladlam.melox.ui.glass.MeloXActionIcon
+import com.lladlam.melox.ui.glass.MeloXAlertButton
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.animation.meloXPanelEnter
 import com.lladlam.melox.ui.animation.meloXPanelExit
 import com.lladlam.melox.ui.glass.MeloXIosGroupedList
@@ -585,25 +586,24 @@ internal fun MeloXProviderSongActionsOverlay(
                         }
                         ProviderActionStatus(actionStatus, actionError)
                         if (showCreatePlaylist) {
-                            AlertDialog(
-                                onDismissRequest = { if (!playlistWriteWorking) showCreatePlaylist = false },
-                                title = { Text(stringResource(R.string.player_new_playlist)) },
-                                text = {
-                                    OutlinedTextField(
-                                        value = newPlaylistName,
-                                        onValueChange = { newPlaylistName = it },
-                                        singleLine = true,
-                                        label = { Text(stringResource(R.string.player_playlist_name)) },
-                                    )
-                                },
-                                confirmButton = {
-                                    TextButton(
+                            MeloXAlertDialog(
+                                visible = true,
+                                onDismiss = { if (!playlistWriteWorking) showCreatePlaylist = false },
+                                title = stringResource(R.string.player_new_playlist),
+                                buttons = listOf(
+                                    MeloXAlertButton(
+                                        label = stringResource(android.R.string.cancel),
+                                        onClick = { showCreatePlaylist = false },
+                                        cancel = true,
                                         enabled = !playlistWriteWorking,
+                                    ),
+                                    MeloXAlertButton(
+                                        label = stringResource(R.string.player_create_and_add),
                                         onClick = {
-                                            if (playlistWriteWorking) return@TextButton
-                                            val create = playlistCreateCapability ?: return@TextButton
-                                            if (registry[identity.sourceId] !== provider) return@TextButton
-                                            val write = playlistWriteCapability ?: return@TextButton
+                                            if (playlistWriteWorking) return@MeloXAlertButton
+                                            val create = playlistCreateCapability ?: return@MeloXAlertButton
+                                            if (registry[identity.sourceId] !== provider) return@MeloXAlertButton
+                                            val write = playlistWriteCapability ?: return@MeloXAlertButton
                                             val name = newPlaylistName.trim().ifBlank {
                                                 context.getString(R.string.player_new_playlist)
                                             }
@@ -628,19 +628,17 @@ internal fun MeloXProviderSongActionsOverlay(
                                                 playlistWriteWorking = false
                                             }
                                         },
-                                    ) {
-                                        Text(stringResource(R.string.player_create_and_add))
-                                    }
-                                },
-                                dismissButton = {
-                                    TextButton(
                                         enabled = !playlistWriteWorking,
-                                        onClick = { showCreatePlaylist = false },
-                                    ) {
-                                        Text(stringResource(android.R.string.cancel))
-                                    }
-                                },
-                            )
+                                    ),
+                                ),
+                            ) {
+                                OutlinedTextField(
+                                    value = newPlaylistName,
+                                    onValueChange = { newPlaylistName = it },
+                                    singleLine = true,
+                                    label = { Text(stringResource(R.string.player_playlist_name)) },
+                                )
+                            }
                         }
                     }
         }

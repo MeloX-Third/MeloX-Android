@@ -28,6 +28,8 @@ import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.TrackAvailability
 import com.lladlam.melox.core.plugin.*
+import com.lladlam.melox.ui.glass.MeloXAlertButton
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -83,18 +85,18 @@ internal fun PluginUiEntries(
             }
         }
     }
-    if (choose) AlertDialog(
-        onDismissRequest = { choose = false },
-        title = { Text("插件扩展") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                entries.forEach { (state, entry) ->
-                    TextButton(onClick = { choose = false; opened = state.manifest.sourceId to entry }) { Text("${entry.title} · ${state.manifest.name}") }
-                }
+    if (choose) MeloXAlertDialog(
+        visible = true,
+        onDismiss = { choose = false },
+        title = "插件扩展",
+        buttons = listOf(MeloXAlertButton(label = "关闭", onClick = { choose = false })),
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            entries.forEach { (state, entry) ->
+                TextButton(onClick = { choose = false; opened = state.manifest.sourceId to entry }) { Text("${entry.title} · ${state.manifest.name}") }
             }
-        },
-        confirmButton = { TextButton(onClick = { choose = false }) { Text("关闭") } },
-    )
+        }
+    }
     opened?.let { (sourceId, entry) ->
         val currentState = states[sourceId]?.takeIf { it.status == PluginManager.Status.Enabled }
         if (currentState != null) key(sourceId, entry.id, resource) {

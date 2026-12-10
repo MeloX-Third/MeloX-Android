@@ -40,9 +40,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.lladlam.melox.R
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.MeloXSystemColors
@@ -110,8 +110,7 @@ fun MeloXThirdPartyMusicSourceConsentDialog(
     onAccept: () -> Unit,
 ) {
     var showPolicy by remember { mutableStateOf(false) }
-    MeloXGlassDialog(visible = true, onDismiss = {}) {
-        Text(stringResource(R.string.legal_third_party_title), style = MaterialTheme.typography.titleLarge)
+    MeloXAlertDialog(visible = true, onDismiss = {}, title = stringResource(R.string.legal_third_party_title)) {
         Text(
             stringResource(R.string.legal_third_party_body),
             modifier = Modifier.padding(top = 9.dp),
@@ -259,8 +258,7 @@ fun MeloXFirstLaunchLegalConsent(
     onDecline: () -> Unit,
     onOpenProject: () -> Unit,
 ) {
-    MeloXGlassDialog(visible = true, onDismiss = {}) {
-        Text(stringResource(R.string.legal_welcome), style = MaterialTheme.typography.titleLarge)
+    MeloXAlertDialog(visible = true, onDismiss = {}, title = stringResource(R.string.legal_welcome)) {
         Text(
             text = stringResource(R.string.legal_welcome_body),
             modifier = Modifier.padding(top = 9.dp),

@@ -33,7 +33,7 @@ import com.lladlam.melox.core.plugin.PluginStorage
 import com.lladlam.melox.core.plugin.PluginMusicProvider
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassTextField
 import com.lladlam.melox.ui.glass.MeloXGlassToggle
 import com.lladlam.melox.ui.glass.MeloXIosGroupedList
@@ -130,11 +130,11 @@ private fun PluginAccountContent(manifest: PluginManifest, manager: PluginManage
     }
 
     deleting?.let { account ->
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { if (!busy) deleting = null },
+            title = "删除插件账号",
         ) {
-            Text("删除插件账号", style = MaterialTheme.typography.titleLarge)
             Text(
                 "删除 ${account.displayName} 的本地凭据。收藏、历史和下载保留。",
                 Modifier.padding(top = 12.dp),

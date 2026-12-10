@@ -30,7 +30,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -184,8 +183,7 @@ fun MeloXGlassAlert(
     fieldValue: String? = null,
     onFieldValueChange: ((String) -> Unit)? = null,
 ) {
-    MeloXGlassDialog(visible = visible, onDismiss = onDismiss) {
-        Text(title, style = MeloXTypography.title2.inheritAmbientFamily(), fontWeight = FontWeight.Bold)
+    MeloXAlertDialog(visible = visible, onDismiss = onDismiss, title = title) {
         Text(message, modifier = Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
         if (fieldValue != null && onFieldValueChange != null) {
             MeloXGlassTextField(fieldValue, onFieldValueChange, Modifier.fillMaxWidth().padding(top = 14.dp))

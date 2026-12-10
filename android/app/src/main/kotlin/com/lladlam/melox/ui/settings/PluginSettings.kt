@@ -42,9 +42,9 @@ import com.lladlam.melox.core.plugin.PluginErrors
 import com.lladlam.melox.core.plugin.PluginManager
 import com.lladlam.melox.core.plugin.PluginManifest
 import com.lladlam.melox.core.plugin.PluginPermissions
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
 import com.lladlam.melox.ui.glass.MeloXGlassToggle
 import com.lladlam.melox.ui.glass.MeloXIosGroupedList
 import com.lladlam.melox.ui.glass.MeloXIosListRow
@@ -124,7 +124,7 @@ internal fun PluginSettings() {
             ?: rememberedPublisher
         val newPublisher = pendingPackage?.publisher?.fingerprint ?: "unsigned"
         val changedPublisher = previousPublisher != null && previousPublisher != newPublisher
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = {
                 if (!busy) {
@@ -133,12 +133,9 @@ internal fun PluginSettings() {
                     pendingPackage = null
                 }
             },
+            title = if (previous == null) "安装 ${manifest.name}" else "更新 ${manifest.name}",
             maxHeightFraction = .92f,
         ) {
-            Text(
-                if (previous == null) "安装 ${manifest.name}" else "更新 ${manifest.name}",
-                style = MaterialTheme.typography.titleLarge,
-            )
             Column(
                 Modifier
                     .weight(1f, fill = false)
@@ -237,11 +234,11 @@ internal fun PluginSettings() {
     }
 
     pendingRemoval?.let { id ->
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { if (!busy) pendingRemoval = null },
+            title = "卸载插件？",
         ) {
-            Text("卸载插件？", style = MaterialTheme.typography.titleLarge)
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(id.value, style = MaterialTheme.typography.bodyMedium)
                 Text(
@@ -294,12 +291,12 @@ internal fun PluginSettings() {
     }
 
     diagnostics?.let { lines ->
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { diagnostics = null },
+            title = "插件诊断",
             maxHeightFraction = .85f,
         ) {
-            Text("插件诊断", style = MaterialTheme.typography.titleLarge)
             SelectionContainer(
                 Modifier
                     .weight(1f, fill = false)
@@ -486,12 +483,12 @@ private fun PluginDetailDialog(
     var aggregate by remember(manifest.sourceId) {
         mutableStateOf(manifest.sourceId in MusicProviderSelectionStore.unifiedSourceIds(context))
     }
-    MeloXGlassDialog(
+    MeloXAlertDialog(
         visible = true,
         onDismiss = { if (!busy) onDismiss() },
+        title = manifest.name,
         maxHeightFraction = .92f,
     ) {
-        Text(manifest.name, style = MaterialTheme.typography.titleLarge)
         Column(
             Modifier
                 .weight(1f, fill = false)

@@ -160,7 +160,7 @@ import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.MeloXSymbolVariant
 import com.lladlam.melox.ui.theme.meloXAccent
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
 import com.lladlam.melox.ui.theme.isMeloXDarkTheme
@@ -1843,8 +1843,7 @@ private fun MeloXAppDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    MeloXGlassDialog(visible = true, onDismiss = onDismiss) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
+    MeloXAlertDialog(visible = true, onDismiss = onDismiss, title = title) {
         Text(
             message,
             modifier = Modifier.padding(top = 8.dp),
@@ -1916,15 +1915,12 @@ private fun MeloXUpdateDialog(
 ) {
     // Capped to the safe drawing area: a long release note scrolls inside the
     // panel instead of pushing the buttons off screen.
-    MeloXGlassDialog(
+    MeloXAlertDialog(
         visible = true,
         onDismiss = if (forced) ({}) else onLater,
+        title = if (forced) "必须更新" else stringResource(R.string.app_update_found, release.version),
         maxHeightFraction = 0.92f,
     ) {
-        Text(
-            if (forced) "必须更新" else stringResource(R.string.app_update_found, release.version),
-            style = MaterialTheme.typography.titleLarge,
-        )
         if (forced) {
             Text(
                 securityMessage?.takeIf(String::isNotBlank)

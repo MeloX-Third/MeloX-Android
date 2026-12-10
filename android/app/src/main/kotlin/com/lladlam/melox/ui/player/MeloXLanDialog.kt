@@ -49,7 +49,7 @@ import com.lladlam.melox.lan.MeloXLanRuntime
 import com.lladlam.melox.lan.MeloXLanTrack
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassTextField
 import com.lladlam.melox.ui.glass.MeloXShapes
 import com.lladlam.melox.ui.glass.MeloXSymbol
@@ -189,8 +189,7 @@ internal fun MeloXLanDialog(
         onDismiss()
     }
 
-    MeloXGlassDialog(visible = visible, onDismiss = { dismiss() }) {
-        Text(stringResource(R.string.lan_nearby), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    MeloXAlertDialog(visible = visible, onDismiss = { dismiss() }, title = stringResource(R.string.lan_nearby)) {
         Text(
             stringResource(
                 R.string.lan_local_summary,

@@ -157,6 +157,7 @@ import com.lladlam.melox.ui.hotStringResource
 import com.lladlam.melox.ui.hotText
 import com.lladlam.melox.ui.glass.MeloXActionIcon
 import com.lladlam.melox.ui.glass.MeloXGlassTextField
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
@@ -770,8 +771,7 @@ private fun PrivacySettings(context: android.content.Context) {
         if (algorithmEnabled && consent) LocalRecommendationEngine.startFullAnalysis(context)
     }
     if (showPolicy) {
-        MeloXGlassDialog(visible = true, onDismiss = { if (secondsLeft == 0) showPolicy = false }) {
-            Text(stringResource(R.string.settings_privacy_policy_title), style = MaterialTheme.typography.titleMedium)
+        MeloXAlertDialog(visible = true, onDismiss = { if (secondsLeft == 0) showPolicy = false }, title = stringResource(R.string.settings_privacy_policy_title)) {
             Text(stringResource(R.string.settings_privacy_policy_body), modifier = Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp)
             Spacer(Modifier.height(16.dp))
             SettingsActionButton(if (secondsLeft > 0) "请阅读后等待 ${secondsLeft} 秒" else stringResource(R.string.legal_agree_enable)) {
@@ -785,8 +785,7 @@ private fun PrivacySettings(context: android.content.Context) {
         }
     }
     if (showClearPersonalization) {
-        MeloXGlassDialog(visible = true, onDismiss = { showClearPersonalization = false }) {
-            Text(stringResource(R.string.settings_privacy_clear_title), style = MaterialTheme.typography.titleMedium)
+        MeloXAlertDialog(visible = true, onDismiss = { showClearPersonalization = false }, title = stringResource(R.string.settings_privacy_clear_title)) {
             Text(stringResource(R.string.settings_privacy_clear_body), modifier = Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp)
             Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showClearPersonalization = false }
@@ -1071,8 +1070,7 @@ private fun LanSettings(context: android.content.Context) {
         }
     }
     if (showPortDialog) {
-        MeloXGlassDialog(visible = true, onDismiss = { showPortDialog = false }) {
-            Text(stringResource(R.string.settings_lan_port), style = MaterialTheme.typography.titleLarge)
+        MeloXAlertDialog(visible = true, onDismiss = { showPortDialog = false }, title = stringResource(R.string.settings_lan_port)) {
             Text(
                 stringResource(R.string.settings_lan_port_note),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .56f),
@@ -1230,8 +1228,7 @@ private fun ExperimentalSettings(context: android.content.Context, source: Music
     }
 
     if (showClearBilibiliAssociationsConfirmation) {
-        MeloXGlassDialog(visible = true, onDismiss = { showClearBilibiliAssociationsConfirmation = false }) {
-            Text(stringResource(R.string.settings_bilibili_clear_title), style = MaterialTheme.typography.titleLarge)
+        MeloXAlertDialog(visible = true, onDismiss = { showClearBilibiliAssociationsConfirmation = false }, title = stringResource(R.string.settings_bilibili_clear_title)) {
             Text(stringResource(R.string.settings_bilibili_clear_body), Modifier.padding(top = 8.dp))
             Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showClearBilibiliAssociationsConfirmation = false }
@@ -1299,11 +1296,11 @@ private fun ExperimentalSettings(context: android.content.Context, source: Music
         }
         Spacer(Modifier.height(10.dp))
         SettingsDangerButton(stringResource(R.string.settings_clear_second_accounts)) { showClearPlaybackConfirmation = true }
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = showClearPlaybackConfirmation,
             onDismiss = { showClearPlaybackConfirmation = false },
+            title = stringResource(R.string.settings_clear_second_accounts_title),
         ) {
-            Text(stringResource(R.string.settings_clear_second_accounts_title), style = MaterialTheme.typography.titleMedium)
             Text(
                 stringResource(R.string.settings_clear_second_accounts_body),
                 modifier = Modifier.padding(top = 8.dp),
@@ -1346,11 +1343,11 @@ private fun ExperimentalSettings(context: android.content.Context, source: Music
     SettingsDangerButton(stringResource(R.string.settings_clear_lyric_bindings)) {
         showClearLyricBindingsConfirmation = true
     }
-    MeloXGlassDialog(
+    MeloXAlertDialog(
         visible = showClearLyricBindingsConfirmation,
         onDismiss = { showClearLyricBindingsConfirmation = false },
+        title = stringResource(R.string.settings_clear_lyric_bindings_title),
     ) {
-        Text(stringResource(R.string.settings_clear_lyric_bindings_title), style = MaterialTheme.typography.titleMedium)
         Text(
             stringResource(R.string.settings_clear_lyric_bindings_body),
             modifier = Modifier.padding(top = 8.dp),
@@ -1810,8 +1807,7 @@ private fun AutoMixSettings(context: android.content.Context) {
     }
     }
     if (showSmartQueueIntro) {
-        MeloXGlassDialog(visible = true, onDismiss = { showSmartQueueIntro = false }) {
-            Text(stringResource(R.string.settings_smart_queue), style = MaterialTheme.typography.titleLarge)
+        MeloXAlertDialog(visible = true, onDismiss = { showSmartQueueIntro = false }, title = stringResource(R.string.settings_smart_queue)) {
             Spacer(Modifier.height(12.dp))
             Text(stringResource(R.string.settings_smart_queue_intro))
             Spacer(Modifier.height(8.dp))
@@ -1840,7 +1836,7 @@ private fun AnalysisCacheSettings(context: android.content.Context) {
         SettingsActionButton(stringResource(R.string.settings_clear_analysis_cache)) { showClearConfirmation = true }
     }
     if (showClearConfirmation) {
-        MeloXGlassDialog(visible = true, onDismiss = { showClearConfirmation = false }) {
+        MeloXAlertDialog(visible = true, onDismiss = { showClearConfirmation = false }, title = "") {
             Text(stringResource(R.string.settings_clear_analysis_cache_confirm))
             Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showClearConfirmation = false }
@@ -2795,11 +2791,11 @@ private fun ContentSettings(context: android.content.Context) {
         )
     }
     if (showCrossProviderFallbackNotice) {
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { showCrossProviderFallbackNotice = false },
+            title = stringResource(R.string.settings_content_cross_provider_title),
         ) {
-            Text(stringResource(R.string.settings_content_cross_provider_title), style = MaterialTheme.typography.titleMedium)
             Text(
                 text = stringResource(R.string.settings_content_cross_provider_body),
                 modifier = Modifier.padding(top = 10.dp),
@@ -2840,11 +2836,11 @@ private fun ContentSettings(context: android.content.Context) {
         }
     }
     if (showUnifiedFavoritesSetup) {
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { if (!unifiedFavoritesBusy) showUnifiedFavoritesSetup = false },
+            title = "创建弥乐「我喜欢」",
         ) {
-            Text("创建弥乐「我喜欢」", style = MaterialTheme.typography.titleMedium)
             Text(
                 text = "选择要迁移收藏的音乐源。创建后会得到一个只存在于弥乐内的「我喜欢」歌单；之后任意音源的歌曲都可以在本地收藏到这里。",
                 modifier = Modifier.padding(top = 8.dp),
@@ -3218,8 +3214,7 @@ private fun StorageSettings(context: android.content.Context) {
             "playback_cache" -> stringResource(R.string.settings_storage_confirm_playback_title) to stringResource(R.string.settings_storage_confirm_playback_body)
             else -> stringResource(R.string.settings_storage_confirm_temp_title) to stringResource(R.string.settings_storage_confirm_temp_body)
         }
-        MeloXGlassDialog(visible = true, onDismiss = { confirmation = null }) {
-            Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        MeloXAlertDialog(visible = true, onDismiss = { confirmation = null }, title = title) {
             Text(message, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f))
             Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { confirmation = null }
@@ -4299,11 +4294,11 @@ private fun AboutSettings(context: android.content.Context) {
 
     if (showLogExportInfo) {
         val deviceInfo: MeloXLogDeviceInfo = MeloXLogExporter.collectDeviceInfo(context)
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { showLogExportInfo = false },
+            title = stringResource(R.string.settings_about_export),
         ) {
-            Text(stringResource(R.string.settings_about_export), style = MaterialTheme.typography.titleMedium)
             Text(
                 stringResource(R.string.settings_about_export_body),
                 modifier = Modifier.padding(top = 8.dp),
@@ -4343,8 +4338,7 @@ private fun AboutSettings(context: android.content.Context) {
     }
     if (showReleaseNotes) {
         val notes = remember { MeloXReleaseNotesCatalog.current() }
-        MeloXGlassDialog(visible = true, onDismiss = { showReleaseNotes = false }) {
-            Text(stringResource(R.string.settings_release_notes_title), style = MaterialTheme.typography.titleLarge)
+        MeloXAlertDialog(visible = true, onDismiss = { showReleaseNotes = false }, title = stringResource(R.string.settings_release_notes_title)) {
             Text(
                 stringResource(R.string.settings_release_notes_version, notes.version),
                 modifier = Modifier.padding(top = 6.dp),
@@ -4373,8 +4367,7 @@ private fun AboutSettings(context: android.content.Context) {
         }
     }
     if (showLogViewer) {
-        MeloXGlassDialog(visible = true, onDismiss = { showLogViewer = false }) {
-            Text(stringResource(R.string.settings_about_logs_title), style = MaterialTheme.typography.titleLarge)
+        MeloXAlertDialog(visible = true, onDismiss = { showLogViewer = false }, title = stringResource(R.string.settings_about_logs_title)) {
             if (logViewerLoading) {
                 Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -4590,8 +4583,7 @@ private fun SettingsResetCard() {
     var showConfirmation by remember { mutableStateOf(false) }
     SettingsDangerButton(stringResource(R.string.settings_reset_player)) { showConfirmation = true }
     if (showConfirmation) {
-        MeloXGlassDialog(visible = true, onDismiss = { showConfirmation = false }) {
-            Text(stringResource(R.string.settings_reset_player_confirm_title), style = MaterialTheme.typography.titleLarge)
+        MeloXAlertDialog(visible = true, onDismiss = { showConfirmation = false }, title = stringResource(R.string.settings_reset_player_confirm_title)) {
             Text(stringResource(R.string.settings_reset_player_confirm_body), Modifier.padding(top = 8.dp))
             Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showConfirmation = false }

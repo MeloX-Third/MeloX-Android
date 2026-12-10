@@ -47,7 +47,7 @@ import androidx.core.content.ContextCompat
 import com.lladlam.melox.R
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXShapes
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
@@ -187,15 +187,11 @@ internal fun MeloXModernAudioOutputDialog(
         onDismiss = onDismiss,
     )
 
-    MeloXGlassDialog(
+    MeloXAlertDialog(
         visible = visible && showOutputOptions,
         onDismiss = { showOutputOptions = false },
+        title = stringResource(R.string.player_output_devices),
     ) {
-        Text(
-            stringResource(R.string.player_output_devices),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-        )
         selectedName?.let {
             Text(
                 stringResource(R.string.player_output_current, it),

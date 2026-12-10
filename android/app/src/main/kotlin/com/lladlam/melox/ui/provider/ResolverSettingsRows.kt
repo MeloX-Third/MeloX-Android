@@ -35,9 +35,9 @@ import com.lladlam.melox.core.provider.thirdparty.ResolverKind
 import com.lladlam.melox.core.provider.thirdparty.ResolverSettingsStore
 import com.lladlam.melox.core.provider.thirdparty.ResolverTestSongId
 import com.lladlam.melox.core.provider.thirdparty.validResolverEndpoint
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
 import com.lladlam.melox.ui.glass.MeloXGlassTextField
 import com.lladlam.melox.ui.glass.MeloXGlassToggle
 import com.lladlam.melox.ui.glass.MeloXIosListRow
@@ -82,9 +82,8 @@ private fun ResolverSettingsDialog(kind: ResolverKind, onDismiss: () -> Unit, on
     var busy by remember(kind) { mutableStateOf(false) }
     fun draft() = original.copy(endpoint = endpoint.trim(), credential = credential.trim(), servers = servers.trim(), enabled = enabled)
 
-    MeloXGlassDialog(visible = true, onDismiss = { if (!busy) onDismiss() }, maxHeightFraction = .92f) {
+    MeloXAlertDialog(visible = true, onDismiss = { if (!busy) onDismiss() }, title = kind.label, maxHeightFraction = .92f) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text(kind.label, style = MaterialTheme.typography.titleLarge)
             Text(
                 stringResource(when (kind) {
                     ResolverKind.Meting -> R.string.provider_resolver_meting_help

@@ -62,8 +62,7 @@ internal fun YouTubeAccountControls(onRelogin: () -> Unit) {
         )
     }
     if (showChannels) {
-        MeloXGlassDialog(visible = true, onDismiss = { if (!busy) showChannels = false }) {
-            Text(stringResource(R.string.youtube_channel), style = MaterialTheme.typography.titleLarge)
+        MeloXAlertDialog(visible = true, onDismiss = { if (!busy) showChannels = false }, title = stringResource(R.string.youtube_channel)) {
             Spacer(Modifier.height(12.dp))
             Column(Modifier.height(320.dp).verticalScroll(rememberScrollState())) {
                 if (busy) Text(stringResource(R.string.youtube_channels_loading))

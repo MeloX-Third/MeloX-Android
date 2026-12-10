@@ -44,7 +44,7 @@ import com.lladlam.melox.ui.account.BilibiliLoginScreen
 import com.lladlam.melox.ui.account.SpotifyLoginScreen
 import com.lladlam.melox.ui.account.YouTubeLoginScreen
 import com.lladlam.melox.ui.glass.meloXContentSurface
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
 import com.lladlam.melox.ui.glass.MeloXGlassSheet
@@ -387,11 +387,11 @@ fun ProviderSettingsHub(
             ProviderAccountAction.Logout -> stringResource(R.string.provider_logout_body)
             ProviderAccountAction.SwitchAccount -> stringResource(R.string.provider_switch_body)
         }
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { pendingAccountAction = null },
+            title = actionTitle,
         ) {
-            Text(actionTitle, style = MaterialTheme.typography.titleLarge)
             Text(
                 actionBody,
                 modifier = Modifier.padding(top = 8.dp),
@@ -443,8 +443,7 @@ fun ProviderSettingsHub(
     }
 
     if (showLiteVipClaim) {
-        MeloXGlassDialog(visible = true, onDismiss = { showLiteVipClaim = false }) {
-            Text(stringResource(R.string.provider_kugou_lite_daily_vip), style = MaterialTheme.typography.titleLarge)
+        MeloXAlertDialog(visible = true, onDismiss = { showLiteVipClaim = false }, title = stringResource(R.string.provider_kugou_lite_daily_vip)) {
             Text(
                 stringResource(R.string.provider_kugou_lite_daily_vip_body),
                 modifier = Modifier.padding(top = 8.dp),

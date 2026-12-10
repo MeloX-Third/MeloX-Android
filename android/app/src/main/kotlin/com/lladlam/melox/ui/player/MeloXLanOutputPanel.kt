@@ -48,9 +48,9 @@ import com.lladlam.melox.lan.MeloXLanOutputMode
 import com.lladlam.melox.lan.MeloXLanPermissions
 import com.lladlam.melox.lan.MeloXLanRuntime
 import com.lladlam.melox.lan.MeloXLanSession
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
 import com.lladlam.melox.ui.glass.MeloXGlassTextField
 import com.lladlam.melox.ui.glass.MeloXShapes
 import com.lladlam.melox.ui.glass.MeloXSymbol
@@ -328,8 +328,7 @@ internal fun MeloXLanOutputPanel(
         },
     )
 
-    MeloXGlassDialog(visible = visible && pinTarget != null, onDismiss = { pinTarget = null; pin = "" }) {
-        Text(stringResource(R.string.lan_pin_title), fontWeight = FontWeight.Bold)
+    MeloXAlertDialog(visible = visible && pinTarget != null, onDismiss = { pinTarget = null; pin = "" }, title = stringResource(R.string.lan_pin_title)) {
         Text(stringResource(R.string.lan_pin_hint, pinTarget?.name.orEmpty()), fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
         MeloXGlassTextField(
             value = pin,

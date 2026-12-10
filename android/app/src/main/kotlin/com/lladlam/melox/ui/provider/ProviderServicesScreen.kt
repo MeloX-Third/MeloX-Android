@@ -67,7 +67,7 @@ import com.lladlam.melox.ui.account.SpotifyLoginScreen
 import com.lladlam.melox.ui.account.YouTubeLoginScreen
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassToggle
 import com.lladlam.melox.ui.glass.MeloXIosGroupedList
 import com.lladlam.melox.ui.glass.MeloXIosListRow
@@ -535,8 +535,11 @@ fun ProviderServicesScreen(
 
     pendingAction?.let { (source, action) ->
         val isLogout = action == ServicesAccountAction.Logout
-        MeloXGlassDialog(visible = true, onDismiss = { pendingAction = null }) {
-            Text(if (isLogout) stringResource(R.string.provider_logout_confirm, source.displayName) else stringResource(R.string.provider_switch_confirm, source.displayName), style = MaterialTheme.typography.titleLarge)
+        MeloXAlertDialog(
+            visible = true,
+            onDismiss = { pendingAction = null },
+            title = if (isLogout) stringResource(R.string.provider_logout_confirm, source.displayName) else stringResource(R.string.provider_switch_confirm, source.displayName),
+        ) {
             Text(
                 if (isLogout) stringResource(R.string.provider_logout_short_body) else stringResource(R.string.provider_switch_short_body),
                 modifier = Modifier.padding(top = 8.dp),
@@ -594,8 +597,7 @@ fun ProviderServicesScreen(
         )
     }
     if (showLxImportDialog) {
-        MeloXGlassDialog(visible = true, onDismiss = { showLxImportDialog = false }) {
-            Text(stringResource(R.string.provider_import_lx), style = MaterialTheme.typography.titleLarge)
+        MeloXAlertDialog(visible = true, onDismiss = { showLxImportDialog = false }, title = stringResource(R.string.provider_import_lx)) {
             Text(
                 stringResource(R.string.provider_import_lx_hint),
                 modifier = Modifier.padding(top = 8.dp),
@@ -660,8 +662,7 @@ fun ProviderServicesScreen(
         }
     }
     if (showJellyfinDialog) {
-        MeloXGlassDialog(visible = true, onDismiss = { if (!jellyfinBusy) showJellyfinDialog = false }) {
-            Text(stringResource(R.string.provider_connect_jellyfin), style = MaterialTheme.typography.titleLarge)
+        MeloXAlertDialog(visible = true, onDismiss = { if (!jellyfinBusy) showJellyfinDialog = false }, title = stringResource(R.string.provider_connect_jellyfin)) {
             Text(stringResource(R.string.provider_jellyfin_hint), modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f), fontSize = 13.sp, lineHeight = 19.sp)
             MeloXGlassTextField(jellyfinServerUrl, { jellyfinServerUrl = it }, Modifier.fillMaxWidth().padding(top = 12.dp), placeholder = { Text("https://music.example.com") }, singleLine = true)
             MeloXGlassTextField(jellyfinUsername, { jellyfinUsername = it }, Modifier.fillMaxWidth().padding(top = 10.dp), placeholder = { Text(stringResource(R.string.provider_username)) }, singleLine = true)
