@@ -35,8 +35,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -70,6 +68,8 @@ import com.lladlam.melox.core.network.MeloXPrivateMessage
 import com.lladlam.melox.core.network.MeloXPrivateMessageResource
 import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
 import com.lladlam.melox.core.network.NeteaseSearchClient
+import com.lladlam.melox.ui.glass.MeloXGlassSelectionItem
+import com.lladlam.melox.ui.glass.MeloXGlassSelectionMenu
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.MeloXIosGroupedList
@@ -665,7 +665,18 @@ private fun MessageBubble(
                 letterSpacing = 1.sp,
             )
         }
-        Box {
+        MeloXGlassSelectionMenu(
+            expanded = menuExpanded,
+            onExpandedChange = { menuExpanded = it },
+            items = listOf(
+                MeloXGlassSelectionItem(stringResource(R.string.message_copy)) {
+                    val summary = message.text.ifBlank { message.resource?.title.orEmpty() }
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.message_clipboard_label), summary))
+                },
+            ),
+            legacyHideAnchor = false,
+        ) { openMenu ->
             Column(
                 modifier = Modifier
                     .widthIn(max = 320.dp)
@@ -694,7 +705,7 @@ private fun MessageBubble(
                         }
                         drawPath(path, bubbleColor)
                     }
-                    .combinedClickable(onClick = {}, onLongClick = { menuExpanded = true })
+                    .combinedClickable(onClick = {}, onLongClick = openMenu)
                     .padding(start = if (outgoing) 13.dp else 37.dp, end = if (outgoing) 37.dp else 13.dp)
                     .padding(top = 9.dp, bottom = 23.dp),
             ) {
@@ -705,17 +716,6 @@ private fun MessageBubble(
                     fontSize = 15.sp,
                     lineHeight = 18.sp,
                     modifier = Modifier.padding(top = if (message.resource == null) 0.dp else 8.dp),
-                )
-            }
-            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.message_copy)) },
-                    onClick = {
-                        val summary = message.text.ifBlank { message.resource?.title.orEmpty() }
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.message_clipboard_label), summary))
-                        menuExpanded = false
-                    },
                 )
             }
         }

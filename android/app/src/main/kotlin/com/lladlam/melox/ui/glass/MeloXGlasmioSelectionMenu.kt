@@ -57,8 +57,13 @@ internal fun MeloXGlasmioSelectionMenu(
             modifier = modifier,
             backdrop = backdrop,
             exportChildBackdrop = false,
-            anchorEnabled = anchorEnabled,
-            anchor = anchor,
+            // The shared wrappers already own the click/long-press gesture for
+            // their anchors. Disable Glasmio's built-in hold-to-open gesture so
+            // it cannot fire on top of the caller's gesture (notably the
+            // long-press-only message bubble), while still using the anchor for
+            // source capture and morphing.
+            anchorEnabled = false,
+            anchor = { _ -> anchor { if (anchorEnabled) onExpandedChange(!expanded) } },
         ) { childBackdrop, close ->
             Column(
                 Modifier.verticalScroll(scroll, enabled = scroll.maxValue > 0),

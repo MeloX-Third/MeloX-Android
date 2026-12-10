@@ -295,7 +295,7 @@ internal fun MeloXPopupGlassMenu(
 }
 
 @Composable
-internal fun MeloXPopupMenuItem(title: String, checked: Boolean, enabled: Boolean, onClick: () -> Unit) {
+internal fun MeloXPopupMenuItem(title: String, checked: Boolean?, enabled: Boolean, onClick: () -> Unit) {
     val scope = rememberCoroutineScope()
     val highlight = remember(scope) { PublicInteractiveHighlight(scope) }
     Row(
@@ -305,7 +305,7 @@ internal fun MeloXPopupMenuItem(title: String, checked: Boolean, enabled: Boolea
             .background(Color.Black.copy(alpha = .15f * highlight.pressProgress), MeloXShapes.capsule)
             .semantics(mergeDescendants = true) {
                 if (!enabled) disabled()
-                if (checked) selected = true
+                if (checked == true) selected = true
             }
             .clickable(
                 enabled = enabled,
@@ -319,16 +319,22 @@ internal fun MeloXPopupMenuItem(title: String, checked: Boolean, enabled: Boolea
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
-            if (checked) {
-                MeloXSymbolIcon(
-                    MeloXSymbol.Check,
-                    Modifier.size(17.dp),
-                    MaterialTheme.colorScheme.onSurface,
-                )
+        if (checked != null) {
+            Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                if (checked) {
+                    MeloXSymbolIcon(
+                        MeloXSymbol.Check,
+                        Modifier.size(17.dp),
+                        MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
         }
-        Text(title, style = MeloXTypography.body.inheritAmbientFamily(), modifier = Modifier.weight(1f).padding(start = 8.dp))
+        Text(
+            title,
+            style = MeloXTypography.body.inheritAmbientFamily(),
+            modifier = Modifier.weight(1f).padding(start = if (checked != null) 8.dp else 0.dp),
+        )
     }
 }
 

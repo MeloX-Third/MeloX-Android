@@ -30,7 +30,7 @@ import com.lladlam.melox.ui.animation.MeloXMotion
  */
 data class MeloXGlassSelectionItem(
     val title: String,
-    val checked: Boolean = false,
+    val checked: Boolean? = null,
     val enabled: Boolean = true,
     val onClick: () -> Unit,
 )
