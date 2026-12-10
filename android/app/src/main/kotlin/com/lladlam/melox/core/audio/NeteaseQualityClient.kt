@@ -246,7 +246,10 @@ class NeteaseQualityClient(
             )
         }
 
-        val keys = listOf("l", "m", "h", "sq", "hr", "je", "sk", "jm")
+        val keys = listOf("l", "m", "h", "sq", "hr", "je", "sk", "jm", "dl")
+        val privilege = song.optJSONObject("privilege")
+        val privilegeFlags = (privilege?.optInt("flag") ?: 0).takeIf { it > 0 } ?: 0
+        
         return SongAudioAvailability(
             standard = resource("l"),
             medium = resource("m"),
@@ -256,6 +259,8 @@ class NeteaseQualityClient(
             highDefinitionSurround = resource("je"),
             immersiveSurround = resource("sk"),
             ultraClearMaster = resource("jm"),
+            dolby = resource("dl"),
+            privilegeFlags = privilegeFlags,
             isKnown = keys.any(song::has),
         )
     }

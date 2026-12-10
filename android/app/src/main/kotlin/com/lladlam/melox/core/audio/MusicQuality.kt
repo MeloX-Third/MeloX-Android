@@ -60,6 +60,9 @@ data class SongAudioAvailability(
     val highDefinitionSurround: SongAudioResource? = null,
     val immersiveSurround: SongAudioResource? = null,
     val ultraClearMaster: SongAudioResource? = null,
+    val dolby: SongAudioResource? = null,
+    /** Privilege flags: hires=4096, dolby=16384, jymaster=65536, surround=131072, immersive=262144 */
+    val privilegeFlags: Int = 0,
     val isKnown: Boolean = false,
 ) {
     fun supports(apiLevel: String): Boolean? {
@@ -68,10 +71,11 @@ data class SongAudioAvailability(
             "standard" -> standard != null
             "exhigh" -> high != null
             "lossless" -> lossless != null
-            "hires" -> hiResolution != null
-            "jyeffect" -> highDefinitionSurround != null
-            "sky" -> immersiveSurround != null
-            "jymaster" -> ultraClearMaster != null
+            "hires" -> (hiResolution != null && hiResolution.hasValidFields()) || (privilegeFlags and 0x1000 != 0)
+            "jyeffect" -> (highDefinitionSurround != null && highDefinitionSurround.hasValidFields()) || (privilegeFlags and 0x20000 != 0)
+            "sky" -> (immersiveSurround != null && immersiveSurround.hasValidFields()) || (privilegeFlags and 0x40000 != 0)
+            "jymaster" -> (ultraClearMaster != null && ultraClearMaster.hasValidFields()) || (privilegeFlags and 0x10000 != 0)
+            "dolby" -> (dolby != null && dolby.hasValidFields()) || (privilegeFlags and 0x4000 != 0)
             else -> false
         }
     }
@@ -80,6 +84,9 @@ data class SongAudioAvailability(
         val Unknown = SongAudioAvailability()
     }
 }
+
+private fun SongAudioResource?.hasValidFields(): Boolean =
+    this != null && (bitrate != null || sampleRate != null || size != null)
 
 object MusicQualityPreferences {
     private const val PREFERENCES_NAME = "melox_playback"
