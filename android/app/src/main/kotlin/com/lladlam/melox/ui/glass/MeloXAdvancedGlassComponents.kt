@@ -183,14 +183,14 @@ fun MeloXGlassAlert(
     fieldValue: String? = null,
     onFieldValueChange: ((String) -> Unit)? = null,
 ) {
-    MeloXAlertDialog(visible = visible, onDismiss = onDismiss, title = title) {
+    MeloXAlertDialog(visible = visible, onDismiss = onDismiss, title = title) { close ->
         Text(message, modifier = Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
         if (fieldValue != null && onFieldValueChange != null) {
             MeloXGlassTextField(fieldValue, onFieldValueChange, Modifier.fillMaxWidth().padding(top = 14.dp))
         }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MeloXGlassButton(onDismiss, Modifier.weight(1f), contentPadding = PaddingValues(vertical = 11.dp)) { Text("取消") }
-            MeloXGlassButton(onConfirm, Modifier.weight(1f), style = MeloXGlassButtonStyle.BorderedProminent, contentPadding = PaddingValues(vertical = 11.dp)) { Text(confirmTitle) }
+            MeloXGlassButton({ close(onDismiss) }, Modifier.weight(1f), contentPadding = PaddingValues(vertical = 11.dp)) { Text("取消") }
+            MeloXGlassButton({ close(onConfirm) }, Modifier.weight(1f), style = MeloXGlassButtonStyle.BorderedProminent, contentPadding = PaddingValues(vertical = 11.dp)) { Text(confirmTitle) }
         }
     }
 }

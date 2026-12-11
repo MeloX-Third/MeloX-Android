@@ -168,8 +168,8 @@ internal fun MeloXProviderSongActionsOverlay(
     var favoriteKnownState by remember(identity) { mutableStateOf<Boolean?>(null) }
     var favoriteWorking by remember(identity) { mutableStateOf(false) }
     var writablePlaylists by remember(identity, provider) { mutableStateOf<List<MusicPlaylistSummary>>(emptyList()) }
-    var showCreatePlaylist by remember(identity, visible, page) { mutableStateOf(false) }
-    var newPlaylistName by androidx.compose.runtime.saveable.rememberSaveable(identity, visible, page) { mutableStateOf("") }
+    var showCreatePlaylist by remember(identity, visible) { mutableStateOf(false) }
+    var newPlaylistName by androidx.compose.runtime.saveable.rememberSaveable(identity, visible) { mutableStateOf("") }
     var playlistsLoading by remember(identity, provider) { mutableStateOf(false) }
     var playlistWriteWorking by remember(identity, provider) { mutableStateOf(false) }
     var actionStatus by remember(identity) { mutableStateOf<String?>(null) }
@@ -195,6 +195,61 @@ internal fun MeloXProviderSongActionsOverlay(
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (failure: Exception) { actionError = failure.message }
         }
+    }
+
+    MeloXAlertDialog(
+        visible = visible && showCreatePlaylist,
+        dismissEnabled = !playlistWriteWorking,
+        onDismiss = { if (!playlistWriteWorking) showCreatePlaylist = false },
+        title = stringResource(R.string.player_new_playlist),
+        buttons = listOf(
+            MeloXAlertButton(
+                label = stringResource(android.R.string.cancel),
+                onClick = { showCreatePlaylist = false },
+                cancel = true,
+                enabled = !playlistWriteWorking,
+            ),
+            MeloXAlertButton(
+                label = stringResource(R.string.player_create_and_add),
+                onClick = {
+                    if (playlistWriteWorking) return@MeloXAlertButton
+                    val create = playlistCreateCapability ?: return@MeloXAlertButton
+                    if (registry[identity.sourceId] !== provider) return@MeloXAlertButton
+                    val write = playlistWriteCapability ?: return@MeloXAlertButton
+                    val name = newPlaylistName.trim().ifBlank {
+                        context.getString(R.string.player_new_playlist)
+                    }
+                    playlistWriteWorking = true
+                    actionError = null
+                    actionStatus = null
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                val created = create.createPlaylist(name)
+                                check(registry[identity.sourceId] === provider) { "音源状态已变化" }
+                                write.addTrackToPlaylist(actionTrack, created)
+                                created
+                            }
+                        }.onSuccess { created ->
+                            showCreatePlaylist = false
+                            actionStatus = context.getString(R.string.player_added_to_playlist, created.title)
+                            page = ProviderSongActionPage.Main
+                        }.onFailure { failure ->
+                            actionError = failure.message ?: context.getString(R.string.player_playlist_create_failed)
+                        }
+                        playlistWriteWorking = false
+                    }
+                },
+                enabled = !playlistWriteWorking,
+            ),
+        ),
+    ) {
+        OutlinedTextField(
+            value = newPlaylistName,
+            onValueChange = { newPlaylistName = it },
+            singleLine = true,
+            label = { Text(stringResource(R.string.player_playlist_name)) },
+        )
     }
 
     BackHandler(enabled = visible) {
@@ -585,61 +640,6 @@ internal fun MeloXProviderSongActionsOverlay(
                             }
                         }
                         ProviderActionStatus(actionStatus, actionError)
-                        if (showCreatePlaylist) {
-                            MeloXAlertDialog(
-                                visible = true,
-                                onDismiss = { if (!playlistWriteWorking) showCreatePlaylist = false },
-                                title = stringResource(R.string.player_new_playlist),
-                                buttons = listOf(
-                                    MeloXAlertButton(
-                                        label = stringResource(android.R.string.cancel),
-                                        onClick = { showCreatePlaylist = false },
-                                        cancel = true,
-                                        enabled = !playlistWriteWorking,
-                                    ),
-                                    MeloXAlertButton(
-                                        label = stringResource(R.string.player_create_and_add),
-                                        onClick = {
-                                            if (playlistWriteWorking) return@MeloXAlertButton
-                                            val create = playlistCreateCapability ?: return@MeloXAlertButton
-                                            if (registry[identity.sourceId] !== provider) return@MeloXAlertButton
-                                            val write = playlistWriteCapability ?: return@MeloXAlertButton
-                                            val name = newPlaylistName.trim().ifBlank {
-                                                context.getString(R.string.player_new_playlist)
-                                            }
-                                            playlistWriteWorking = true
-                                            actionError = null
-                                            actionStatus = null
-                                            scope.launch {
-                                                runCatching {
-                                                    withContext(Dispatchers.IO) {
-                                                        val created = create.createPlaylist(name)
-                                                        check(registry[identity.sourceId] === provider) { "音源状态已变化" }
-                                                        write.addTrackToPlaylist(actionTrack, created)
-                                                        created
-                                                    }
-                                                }.onSuccess { created ->
-                                                    showCreatePlaylist = false
-                                                    actionStatus = context.getString(R.string.player_added_to_playlist, created.title)
-                                                    page = ProviderSongActionPage.Main
-                                                }.onFailure { failure ->
-                                                    actionError = failure.message ?: context.getString(R.string.player_playlist_create_failed)
-                                                }
-                                                playlistWriteWorking = false
-                                            }
-                                        },
-                                        enabled = !playlistWriteWorking,
-                                    ),
-                                ),
-                            ) {
-                                OutlinedTextField(
-                                    value = newPlaylistName,
-                                    onValueChange = { newPlaylistName = it },
-                                    singleLine = true,
-                                    label = { Text(stringResource(R.string.player_playlist_name)) },
-                                )
-                            }
-                        }
                     }
         }
     }

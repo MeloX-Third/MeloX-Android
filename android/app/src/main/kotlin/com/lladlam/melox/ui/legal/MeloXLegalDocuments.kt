@@ -110,7 +110,7 @@ fun MeloXThirdPartyMusicSourceConsentDialog(
     onAccept: () -> Unit,
 ) {
     var showPolicy by remember { mutableStateOf(false) }
-    MeloXAlertDialog(visible = true, onDismiss = {}, title = stringResource(R.string.legal_third_party_title)) {
+    MeloXAlertDialog(visible = true, dismissEnabled = false, onDismiss = {}, title = stringResource(R.string.legal_third_party_title)) { close ->
         Text(
             stringResource(R.string.legal_third_party_body),
             modifier = Modifier.padding(top = 9.dp),
@@ -133,12 +133,12 @@ fun MeloXThirdPartyMusicSourceConsentDialog(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             MeloXGlassButton(
-                onClick = onReject,
+                onClick = { close(onReject) },
                 modifier = Modifier.weight(1f),
                 style = MeloXGlassButtonStyle.Plain,
             ) { Text(stringResource(R.string.legal_disagree)) }
             MeloXGlassButton(
-                onClick = onAccept,
+                onClick = { close(onAccept) },
                 modifier = Modifier.weight(1f),
                 style = MeloXGlassButtonStyle.BorderedProminent,
             ) { Text(stringResource(R.string.legal_agree_enable)) }
@@ -258,7 +258,7 @@ fun MeloXFirstLaunchLegalConsent(
     onDecline: () -> Unit,
     onOpenProject: () -> Unit,
 ) {
-    MeloXAlertDialog(visible = true, onDismiss = {}, title = stringResource(R.string.legal_welcome)) {
+    MeloXAlertDialog(visible = true, dismissEnabled = false, onDismiss = {}, title = stringResource(R.string.legal_welcome)) { close ->
         Text(
             text = stringResource(R.string.legal_welcome_body),
             modifier = Modifier.padding(top = 9.dp),
@@ -309,7 +309,7 @@ fun MeloXFirstLaunchLegalConsent(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             MeloXGlassButton(
-                onClick = onDecline,
+                onClick = { close(onDecline) },
                 modifier = Modifier.weight(1f),
                 style = MeloXGlassButtonStyle.Plain,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
@@ -321,7 +321,7 @@ fun MeloXFirstLaunchLegalConsent(
                 )
             }
             MeloXGlassButton(
-                onClick = onAgree,
+                onClick = { close(onAgree) },
                 modifier = Modifier.weight(1f),
                 style = MeloXGlassButtonStyle.BorderedProminent,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),

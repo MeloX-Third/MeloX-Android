@@ -32,7 +32,7 @@ fun MeloXCloudControlConsentDialog(
     onAccept: () -> Unit,
 ) {
     var showPolicy by remember { mutableStateOf(false) }
-    MeloXAlertDialog(visible = true, onDismiss = {}, title = "欢迎使用MeloX！") {
+    MeloXAlertDialog(visible = true, dismissEnabled = false, onDismiss = {}, title = "欢迎使用MeloX！") { close ->
         Text(
             MELOX_CLOUD_CONTROL_MESSAGE,
             modifier = Modifier.padding(top = 9.dp),
@@ -55,12 +55,12 @@ fun MeloXCloudControlConsentDialog(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             MeloXGlassButton(
-                onClick = onReject,
+                onClick = { close(onReject) },
                 modifier = Modifier.weight(1f),
                 style = MeloXGlassButtonStyle.Plain,
             ) { Text("拒绝") }
             MeloXGlassButton(
-                onClick = onAccept,
+                onClick = { close(onAccept) },
                 modifier = Modifier.weight(1f),
                 style = MeloXGlassButtonStyle.BorderedProminent,
             ) { Text("确定") }

@@ -29,7 +29,7 @@ fun MeloXRemoteNoticeDialog(
         "warning" -> "兼容性提醒" to Color(0xFFFF9F0A)
         else -> "音乐源通知" to MeloXSystemColors.Blue
     }
-    MeloXAlertDialog(visible = true, onDismiss = onAcknowledge, title = notice.title) {
+    MeloXAlertDialog(visible = true, onDismiss = onAcknowledge, title = notice.title) { close ->
         Text(
             text = level,
             modifier = Modifier
@@ -48,7 +48,7 @@ fun MeloXRemoteNoticeDialog(
         )
         Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
             MeloXGlassButton(
-                onClick = onAcknowledge,
+                onClick = { close(onAcknowledge) },
                 modifier = Modifier.fillMaxWidth(),
                 style = MeloXGlassButtonStyle.BorderedProminent,
             ) { Text("我知道了") }

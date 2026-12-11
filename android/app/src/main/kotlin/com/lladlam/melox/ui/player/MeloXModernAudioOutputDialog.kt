@@ -191,7 +191,7 @@ internal fun MeloXModernAudioOutputDialog(
         visible = visible && showOutputOptions,
         onDismiss = { showOutputOptions = false },
         title = stringResource(R.string.player_output_devices),
-    ) {
+    ) { close ->
         selectedName?.let {
             Text(
                 stringResource(R.string.player_output_current, it),
@@ -231,9 +231,9 @@ internal fun MeloXModernAudioOutputDialog(
                                 if (activeRouter != null && builtin != null &&
                                     selectAudioOutput(activeRouter, builtin)
                                 ) {
-                                    onDismiss()
+                                    close(onDismiss)
                                 } else if (showSystemAudioOutputSwitcher(context)) {
-                                    onDismiss()
+                                    close(onDismiss)
                                 } else {
                                     error = context.getString(R.string.player_output_unavailable)
                                 }
@@ -241,10 +241,10 @@ internal fun MeloXModernAudioOutputDialog(
                             }
                             val activeRouter = router
                             if (activeRouter != null && selectAudioOutput(activeRouter, option.route)) {
-                                onDismiss()
+                                close(onDismiss)
                             } else {
                                 error = context.getString(R.string.player_output_switch_failed)
-                                if (showSystemAudioOutputSwitcher(context)) onDismiss()
+                                if (showSystemAudioOutputSwitcher(context)) close(onDismiss)
                             }
                         }
                         .padding(horizontal = 8.dp, vertical = 11.dp),

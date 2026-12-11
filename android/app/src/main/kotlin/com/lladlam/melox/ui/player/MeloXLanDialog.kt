@@ -189,7 +189,7 @@ internal fun MeloXLanDialog(
         onDismiss()
     }
 
-    MeloXAlertDialog(visible = visible, onDismiss = { dismiss() }, title = stringResource(R.string.lan_nearby)) {
+    MeloXAlertDialog(visible = visible, onDismiss = { dismiss() }, title = stringResource(R.string.lan_nearby)) { close ->
         Text(
             stringResource(
                 R.string.lan_local_summary,
@@ -475,7 +475,7 @@ internal fun MeloXLanDialog(
                 shape = MeloXShapes.capsule,
             ) { Text(stringResource(if (scanning) R.string.lan_scanning else R.string.lan_scan), fontSize = 13.sp) }
             MeloXGlassButton(
-                onClick = { dismiss() },
+                onClick = { close(::dismiss) },
                 modifier = Modifier.width(92.dp),
                 style = MeloXGlassButtonStyle.BorderedProminent,
                 shape = MeloXShapes.capsule,
