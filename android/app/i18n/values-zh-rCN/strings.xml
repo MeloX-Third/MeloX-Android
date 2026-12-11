@@ -81,6 +81,7 @@
     <string name="player_artwork_default">默认专辑封面</string>
     <string name="player_quality_title">音质</string>
     <string name="player_quality_current">当前音质：%1$s</string>
+    <string name="player_quality_unconfirmed">未确认</string>
     <string name="player_quality_downloaded">已下载音频</string>
     <string name="player_quality_actual_source">实际音源：%1$s</string>
     <string name="player_quality_source">%1$s 音源</string>
@@ -1077,6 +1078,10 @@
     <string name="settings_storage_clear_all">清理所有可重建缓存</string>
     <string name="settings_storage_clear_network">清理网络与图片缓存</string>
     <string name="settings_storage_clear_playback">清理播放缓存</string>
+    <string name="settings_download_folder">手动下载文件夹</string>
+    <string name="settings_download_folder_default">使用应用存储</string>
+    <string name="settings_download_folder_reset">新下载改用应用存储</string>
+    <string name="settings_download_folder_failed">无法访问所选下载文件夹</string>
     <string name="settings_storage_download_lyrics">下载歌词</string>
     <string name="settings_storage_download_lyrics_note">下载歌曲时同时保存歌词；默认开启，可在此关闭。封面始终随歌曲保存。</string>
     <string name="settings_storage_auto_cache">按播放次数自动缓存</string>

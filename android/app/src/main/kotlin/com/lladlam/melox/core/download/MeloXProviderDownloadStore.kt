@@ -50,6 +50,7 @@ data class MeloXProviderDownloadedSong(
     val format: String? = null,
     val bitrate: Int? = null,
     val downloadedAt: Long,
+    val storageUri: String? = null,
 )
 
 data class MeloXProviderActiveDownload(
@@ -136,7 +137,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
     }
 
     fun isDownloaded(id: MusicResourceId): Boolean = recordsByKey[key(id)]?.let { record ->
-        File(directory, record.fileName).isFile
+        record.storageUri != null || File(directory, record.fileName).isFile
     } == true
 
     fun isDownloading(id: MusicResourceId): Boolean = activeDownloads[key(id)] == true
@@ -165,23 +166,28 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             jobs[idKey] = cleanup
             cleanup.start()
         }
-        recordsByKey.remove(idKey)?.let { record ->
-            File(directory, record.fileName).delete()
+        val removed = recordsByKey.remove(idKey)
+        removed?.let { record ->
+            if (record.storageUri == null) File(directory, record.fileName).delete()
             lyricsFile(id).delete()
             downloads.removeAll { key(it.track.id) == idKey }
         }
         scope.launch(Dispatchers.IO) {
-            try { restoreReady.await(); writeIndex() }
+            try {
+                restoreReady.await()
+                removed?.storageUri?.let { DownloadFolderStorage.delete(app, Uri.parse(it)) }
+                writeIndex()
+            }
             catch (_: Exception) { withContext(Dispatchers.Main.immediate) {
                 taskRecoveryError = "下载索引更新失败，删除状态尚未保存；请检查存储空间后重试。"
             } }
         }
     }
 
-    fun localPlaybackUri(id: MusicResourceId): Uri? = recordsByKey[key(id)]
-        ?.let { File(directory, it.fileName) }
-        ?.takeIf(File::isFile)
-        ?.let(Uri::fromFile)
+    fun localPlaybackUri(id: MusicResourceId): Uri? = recordsByKey[key(id)]?.let { record ->
+        record.storageUri?.let(Uri::parse)
+            ?: File(directory, record.fileName).takeIf(File::isFile)?.let(Uri::fromFile)
+    }
 
     fun start(track: MusicTrack, quality: AudioQualityTier = AudioQualityTier.Standard) = start(track, quality, null)
 
@@ -197,11 +203,13 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         activeDownloads[idKey] = true
         activeProgress[idKey] = MeloXProviderActiveDownload(track, quality)
         downloadErrors.remove(idKey)
+        val folder = DownloadFolderStorage.selected(app)
         val entered = java.util.concurrent.atomic.AtomicBoolean()
         val downloadJob = scope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
             entered.set(true)
             var acquired = false
             var saved = false
+            var publishedUri: Uri? = null
             var publishedRecord: MeloXProviderDownloadedSong? = null
             var indexCommitted = false
             var accountScope = expectedAccountScope
@@ -237,16 +245,24 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     lyrics.delete()
                 }
                 val fileName = destination.name
+                val completedBytes = destination.length()
+                val owner = kotlinx.coroutines.currentCoroutineContext()[Job]!!
+                if (folder != null) {
+                    publishedUri = DownloadFolderStorage.publish(
+                        app, folder, destination, "${track.title} - ${track.artistText}.${destination.extension}", owner::ensureActive,
+                    )
+                }
                 val record = MeloXProviderDownloadedSong(
                     track = track,
                     quality = playable.actualQuality ?: quality,
                     fileName = fileName,
-                    byteCount = destination.length(),
+                    byteCount = completedBytes,
                     format = playable.format,
                     bitrate = playable.bitrate,
                     downloadedAt = System.currentTimeMillis(),
+                    storageUri = publishedUri?.toString(),
                 )
-                val owner = kotlinx.coroutines.currentCoroutineContext()[Job]!!
+                if (publishedUri != null && !DownloadFolderStorage.exists(app, publishedUri!!)) error("下载文件无法从所选文件夹读取")
                 // Once publication begins, finish (or roll back) the durable index before
                 // cancellation cleanup decides whether the promoted audio file is committed.
                 withContext(kotlinx.coroutines.NonCancellable) {
@@ -260,6 +276,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     }
                     writeIndex()
                     indexCommitted = true
+                    if (publishedUri != null) destination.delete()
                 }
                 val removed = runCatching { taskStore.remove(track.id, attempt.revision) }.isSuccess
                 if (!removed) withContext(Dispatchers.Main.immediate) { taskRecoveryError = "下载已保存，但任务记录清理失败；下次启动会重新核对。" }
@@ -273,6 +290,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                         }
                     }
                     if (!indexCommitted) clearUncommittedFiles(idKey)
+                    if (!indexCommitted) publishedUri?.let { DownloadFolderStorage.delete(app, it) }
                     val removed = runCatching { taskStore.remove(track.id, attempt.revision) }.isSuccess
                     withContext(Dispatchers.Main.immediate) {
                         if (removed) { attempts.remove(idKey); downloadErrors.remove(idKey) }
@@ -294,6 +312,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     downloadErrors[idKey] = com.lladlam.melox.core.plugin.PluginErrors.message(if (persisted) code else "PERSISTENCE_FAILED")
                 }
             } finally {
+                if (!indexCommitted) publishedUri?.let { DownloadFolderStorage.delete(app, it) }
                 if (acquired) downloadSlots.release()
                 if (idKey in removedIndexKeys) clearPartialFiles(idKey)
             }
@@ -489,17 +508,19 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     } else ProviderTrackMetadata.Empty,
                 )
                 if (track.id != MusicResourceId(source, id)) continue
+                val storageUri = json.optString("storageUri").takeIf(String::isNotBlank)
                 val file = File(directory, fileName)
-                if (file.isFile) add(
+                if (storageUri != null || file.isFile) add(
                     MeloXProviderDownloadedSong(
                         track = track,
                         quality = AudioQualityTier.entries.firstOrNull { it.name == json.optString("quality") }
                             ?: AudioQualityTier.Standard,
                         fileName = fileName,
-                        byteCount = file.length(),
+                        byteCount = if (storageUri != null) json.optLong("byteCount", 0L) else file.length(),
                         format = json.optString("format").takeIf(String::isNotBlank),
                         bitrate = json.optInt("bitrate").takeIf { it > 0 },
                         downloadedAt = json.optLong("downloadedAt"),
+                        storageUri = storageUri,
                     ),
                 )
                 } catch (_: Exception) { /* Preserve opaque row in readRawIndex; other records remain usable. */ }
@@ -522,6 +543,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 put("durationMs", track.durationMs ?: 0L)
                 put("quality", record.quality.name)
                 put("fileName", record.fileName)
+                put("storageUri", record.storageUri.orEmpty())
                 put("byteCount", record.byteCount)
                 put("format", record.format.orEmpty())
                 put("bitrate", record.bitrate ?: 0)
@@ -548,9 +570,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         }
     } catch (_: java.io.FileNotFoundException) { JSONArray() }
 
-    private fun completedDownloadsBytes(): Long = recordsByKey.values.sumOf { record ->
-        runCatching { File(directory, record.fileName).length() }.getOrDefault(0L).coerceAtLeast(0L)
-    }
+    private fun completedDownloadsBytes(): Long = recordsByKey.values.sumOf { it.byteCount }
 
     private fun extensionFor(format: String?): String = when (format?.lowercase()) {
         "mp3" -> "mp3"

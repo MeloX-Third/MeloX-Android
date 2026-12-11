@@ -119,6 +119,7 @@ import com.lladlam.melox.playback.ProviderPlaybackQualityRuntime
 import com.lladlam.melox.playback.CrossProviderPlaybackPreferences
 import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.audio.MusicQualityPreferences
+import com.lladlam.melox.core.download.DownloadFolderStorage
 import com.lladlam.melox.core.download.MeloXDownloadStore
 import com.lladlam.melox.core.network.MeloXMessageContact
 import com.lladlam.melox.core.network.MeloXPrivateMessage
@@ -770,31 +771,27 @@ private fun PrivacySettings(context: android.content.Context) {
     SettingsActionButton(stringResource(R.string.settings_privacy_start_full)) {
         if (algorithmEnabled && consent) LocalRecommendationEngine.startFullAnalysis(context)
     }
-    if (showPolicy) {
-        MeloXAlertDialog(visible = true, onDismiss = { if (secondsLeft == 0) showPolicy = false }, title = stringResource(R.string.settings_privacy_policy_title)) {
-            Text(stringResource(R.string.settings_privacy_policy_body), modifier = Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp)
-            Spacer(Modifier.height(16.dp))
-            SettingsActionButton(if (secondsLeft > 0) "请阅读后等待 ${secondsLeft} 秒" else stringResource(R.string.legal_agree_enable)) {
-                if (secondsLeft == 0) {
-                    consent = true; showPolicy = false
-                    LocalRecommendationStore.setPersonalizationConsent(context, true)
-                    LocalRecommendationStore.setConsentAt(context, System.currentTimeMillis())
-                    if (algorithmEnabled) LocalRecommendationEngine.start(context)
-                }
+    MeloXAlertDialog(visible = showPolicy, dismissEnabled = secondsLeft == 0, onDismiss = { if (secondsLeft == 0) showPolicy = false }, title = stringResource(R.string.settings_privacy_policy_title)) {
+        Text(stringResource(R.string.settings_privacy_policy_body), modifier = Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp)
+        Spacer(Modifier.height(16.dp))
+        SettingsActionButton(if (secondsLeft > 0) "请阅读后等待 ${secondsLeft} 秒" else stringResource(R.string.legal_agree_enable)) {
+            if (secondsLeft == 0) {
+                consent = true; showPolicy = false
+                LocalRecommendationStore.setPersonalizationConsent(context, true)
+                LocalRecommendationStore.setConsentAt(context, System.currentTimeMillis())
+                if (algorithmEnabled) LocalRecommendationEngine.start(context)
             }
         }
     }
-    if (showClearPersonalization) {
-        MeloXAlertDialog(visible = true, onDismiss = { showClearPersonalization = false }, title = stringResource(R.string.settings_privacy_clear_title)) {
-            Text(stringResource(R.string.settings_privacy_clear_body), modifier = Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp)
-            Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showClearPersonalization = false }
-                SettingsDangerButton(stringResource(R.string.settings_privacy_clear_confirm), Modifier.weight(1f)) {
-                    LocalRecommendationEngine.stop()
-                    LocalRecommendationStore.clearPersonalization(context)
-                    consent = false
-                    showClearPersonalization = false
-                }
+    MeloXAlertDialog(visible = showClearPersonalization, onDismiss = { showClearPersonalization = false }, title = stringResource(R.string.settings_privacy_clear_title)) {
+        Text(stringResource(R.string.settings_privacy_clear_body), modifier = Modifier.padding(top = 10.dp), fontSize = 13.sp, lineHeight = 19.sp)
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showClearPersonalization = false }
+            SettingsDangerButton(stringResource(R.string.settings_privacy_clear_confirm), Modifier.weight(1f)) {
+                LocalRecommendationEngine.stop()
+                LocalRecommendationStore.clearPersonalization(context)
+                consent = false
+                showClearPersonalization = false
             }
         }
     }
@@ -1069,32 +1066,30 @@ private fun LanSettings(context: android.content.Context) {
             }
         }
     }
-    if (showPortDialog) {
-        MeloXAlertDialog(visible = true, onDismiss = { showPortDialog = false }, title = stringResource(R.string.settings_lan_port)) {
-            Text(
-                stringResource(R.string.settings_lan_port_note),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .56f),
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-            Spacer(Modifier.height(10.dp))
-            MeloXGlassTextField(
-                value = portText,
-                onValueChange = { value -> portText = value.filter(Char::isDigit).take(5) },
-                placeholder = { Text("47831") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) {
-                    showPortDialog = false
+    MeloXAlertDialog(visible = showPortDialog, onDismiss = { showPortDialog = false }, title = stringResource(R.string.settings_lan_port)) {
+        Text(
+            stringResource(R.string.settings_lan_port_note),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .56f),
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        Spacer(Modifier.height(10.dp))
+        MeloXGlassTextField(
+            value = portText,
+            onValueChange = { value -> portText = value.filter(Char::isDigit).take(5) },
+            placeholder = { Text("47831") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) {
+                showPortDialog = false
+            }
+            SettingsActionButton(stringResource(R.string.action_done), Modifier.weight(1f)) {
+                val requested = portText.toIntOrNull()
+                if (requested != null && requested in 1024..65535) {
+                    port = MeloXLanRuntime.setPort(context, requested)
                 }
-                SettingsActionButton(stringResource(R.string.action_done), Modifier.weight(1f)) {
-                    val requested = portText.toIntOrNull()
-                    if (requested != null && requested in 1024..65535) {
-                        port = MeloXLanRuntime.setPort(context, requested)
-                    }
-                    showPortDialog = false
-                }
+                showPortDialog = false
             }
         }
     }
@@ -1227,15 +1222,13 @@ private fun ExperimentalSettings(context: android.content.Context, source: Music
         Spacer(Modifier.height(10.dp))
     }
 
-    if (showClearBilibiliAssociationsConfirmation) {
-        MeloXAlertDialog(visible = true, onDismiss = { showClearBilibiliAssociationsConfirmation = false }, title = stringResource(R.string.settings_bilibili_clear_title)) {
-            Text(stringResource(R.string.settings_bilibili_clear_body), Modifier.padding(top = 8.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showClearBilibiliAssociationsConfirmation = false }
-                SettingsActionButton(stringResource(R.string.provider_clear), Modifier.weight(1f)) {
-                    BilibiliPlaybackAssociationStore.clear(context)
-                    showClearBilibiliAssociationsConfirmation = false
-                }
+    MeloXAlertDialog(visible = showClearBilibiliAssociationsConfirmation, onDismiss = { showClearBilibiliAssociationsConfirmation = false }, title = stringResource(R.string.settings_bilibili_clear_title)) {
+        Text(stringResource(R.string.settings_bilibili_clear_body), Modifier.padding(top = 8.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showClearBilibiliAssociationsConfirmation = false }
+            SettingsActionButton(stringResource(R.string.provider_clear), Modifier.weight(1f)) {
+                BilibiliPlaybackAssociationStore.clear(context)
+                showClearBilibiliAssociationsConfirmation = false
             }
         }
     }
@@ -1806,24 +1799,22 @@ private fun AutoMixSettings(context: android.content.Context) {
         }
     }
     }
-    if (showSmartQueueIntro) {
-        MeloXAlertDialog(visible = true, onDismiss = { showSmartQueueIntro = false }, title = stringResource(R.string.settings_smart_queue)) {
-            Spacer(Modifier.height(12.dp))
-            Text(stringResource(R.string.settings_smart_queue_intro))
-            Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.settings_smart_queue_rules), fontWeight = FontWeight.Bold)
-            Text(stringResource(R.string.settings_smart_queue_rule_closest))
-            Text(stringResource(R.string.settings_smart_queue_rule_unique))
-            Text(stringResource(R.string.settings_smart_queue_rule_background))
-            Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showSmartQueueIntro = false }
-                SettingsActionButton(stringResource(R.string.settings_action_enable), Modifier.weight(1f)) {
-                    MeloXPlaybackModePreferences.setSmartQueue(context, true)
-                    MeloXSettingsRuntime.smartQueueEnabled = true
-                    MeloXSettingsPreferences.setBoolean(context, "smart_queue_intro_shown", true)
-                    showSmartQueueIntro = false
-                }
+    MeloXAlertDialog(visible = showSmartQueueIntro, onDismiss = { showSmartQueueIntro = false }, title = stringResource(R.string.settings_smart_queue)) {
+        Spacer(Modifier.height(12.dp))
+        Text(stringResource(R.string.settings_smart_queue_intro))
+        Spacer(Modifier.height(8.dp))
+        Text(stringResource(R.string.settings_smart_queue_rules), fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.settings_smart_queue_rule_closest))
+        Text(stringResource(R.string.settings_smart_queue_rule_unique))
+        Text(stringResource(R.string.settings_smart_queue_rule_background))
+        Spacer(Modifier.height(18.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showSmartQueueIntro = false }
+            SettingsActionButton(stringResource(R.string.settings_action_enable), Modifier.weight(1f)) {
+                MeloXPlaybackModePreferences.setSmartQueue(context, true)
+                MeloXSettingsRuntime.smartQueueEnabled = true
+                MeloXSettingsPreferences.setBoolean(context, "smart_queue_intro_shown", true)
+                showSmartQueueIntro = false
             }
         }
     }
@@ -1835,15 +1826,13 @@ private fun AnalysisCacheSettings(context: android.content.Context) {
     SettingsGlassGroup {
         SettingsActionButton(stringResource(R.string.settings_clear_analysis_cache)) { showClearConfirmation = true }
     }
-    if (showClearConfirmation) {
-        MeloXAlertDialog(visible = true, onDismiss = { showClearConfirmation = false }, title = "") {
-            Text(stringResource(R.string.settings_clear_analysis_cache_confirm))
-            Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showClearConfirmation = false }
-                SettingsActionButton(stringResource(R.string.settings_privacy_clear_confirm), Modifier.weight(1f)) {
-                    MeloXAudioAnalysisPreferences.clearAll(context)
-                    showClearConfirmation = false
-                }
+    MeloXAlertDialog(visible = showClearConfirmation, onDismiss = { showClearConfirmation = false }, title = "") {
+        Text(stringResource(R.string.settings_clear_analysis_cache_confirm))
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showClearConfirmation = false }
+            SettingsActionButton(stringResource(R.string.settings_privacy_clear_confirm), Modifier.weight(1f)) {
+                MeloXAudioAnalysisPreferences.clearAll(context)
+                showClearConfirmation = false
             }
         }
     }
@@ -2790,138 +2779,135 @@ private fun ContentSettings(context: android.content.Context) {
             stringResource(R.string.settings_content_cross_provider_active),
         )
     }
-    if (showCrossProviderFallbackNotice) {
-        MeloXAlertDialog(
-            visible = true,
-            onDismiss = { showCrossProviderFallbackNotice = false },
-            title = stringResource(R.string.settings_content_cross_provider_title),
+    MeloXAlertDialog(
+        visible = showCrossProviderFallbackNotice,
+        onDismiss = { showCrossProviderFallbackNotice = false },
+        title = stringResource(R.string.settings_content_cross_provider_title),
+    ) {
+        Text(
+            text = stringResource(R.string.settings_content_cross_provider_body),
+            modifier = Modifier.padding(top = 10.dp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f),
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
+        Text(
+            text = stringResource(R.string.settings_content_cross_provider_match),
+            modifier = Modifier.padding(top = 8.dp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f),
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
+        Text(
+            text = stringResource(R.string.settings_content_cross_provider_terms),
+            modifier = Modifier.padding(top = 8.dp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .56f),
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+        )
+        MeloXLegalLinks(modifier = Modifier.padding(top = 6.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = stringResource(R.string.settings_content_cross_provider_body),
-                modifier = Modifier.padding(top = 10.dp),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-            )
-            Text(
-                text = stringResource(R.string.settings_content_cross_provider_match),
-                modifier = Modifier.padding(top = 8.dp),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-            )
-            Text(
-                text = stringResource(R.string.settings_content_cross_provider_terms),
-                modifier = Modifier.padding(top = 8.dp),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .56f),
-                fontSize = 12.sp,
-                lineHeight = 18.sp,
-            )
-            MeloXLegalLinks(modifier = Modifier.padding(top = 6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) {
-                    showCrossProviderFallbackNotice = false
-                }
-                SettingsActionButton(stringResource(R.string.settings_content_cross_provider_enable), Modifier.weight(1f)) {
-                    crossProviderFallback = true
-                    CrossProviderPlaybackPreferences.setEnabled(context, true)
-                    showCrossProviderFallbackNotice = false
-                }
+            SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) {
+                showCrossProviderFallbackNotice = false
+            }
+            SettingsActionButton(stringResource(R.string.settings_content_cross_provider_enable), Modifier.weight(1f)) {
+                crossProviderFallback = true
+                CrossProviderPlaybackPreferences.setEnabled(context, true)
+                showCrossProviderFallbackNotice = false
             }
         }
     }
-    if (showUnifiedFavoritesSetup) {
-        MeloXAlertDialog(
-            visible = true,
-            onDismiss = { if (!unifiedFavoritesBusy) showUnifiedFavoritesSetup = false },
-            title = "创建弥乐「我喜欢」",
+    MeloXAlertDialog(
+        visible = showUnifiedFavoritesSetup,
+        dismissEnabled = !unifiedFavoritesBusy,
+        onDismiss = { if (!unifiedFavoritesBusy) showUnifiedFavoritesSetup = false },
+        title = "创建弥乐「我喜欢」",
+    ) {
+        Text(
+            text = "选择要迁移收藏的音乐源。创建后会得到一个只存在于弥乐内的「我喜欢」歌单；之后任意音源的歌曲都可以在本地收藏到这里。",
+            modifier = Modifier.padding(top = 8.dp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f),
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 300.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(top = 6.dp),
         ) {
-            Text(
-                text = "选择要迁移收藏的音乐源。创建后会得到一个只存在于弥乐内的「我喜欢」歌单；之后任意音源的歌曲都可以在本地收藏到这里。",
-                modifier = Modifier.padding(top = 8.dp),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .72f),
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 300.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(top = 6.dp),
-            ) {
-                if (migrationCandidates.isEmpty()) {
-                    Text(
-                        "当前没有已登录且可读取收藏的音乐源；也可以先创建空歌单，之后手动收藏。",
-                        modifier = Modifier.padding(vertical = 12.dp),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f),
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                    )
-                }
-                migrationCandidates.forEach { state ->
-                    SettingsChoiceRow(
-                        title = state.source.displayName,
-                        selected = state.source in selectedMigrationSources,
-                        onClick = {
-                            selectedMigrationSources = if (state.source in selectedMigrationSources) {
-                                selectedMigrationSources - state.source
-                            } else {
-                                selectedMigrationSources + state.source
-                            }
-                        },
-                    )
-                }
+            if (migrationCandidates.isEmpty()) {
+                Text(
+                    "当前没有已登录且可读取收藏的音乐源；也可以先创建空歌单，之后手动收藏。",
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f),
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                )
             }
-            if (unifiedFavoritesBusy) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Text("正在读取并整理收藏…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
-                }
+            migrationCandidates.forEach { state ->
+                SettingsChoiceRow(
+                    title = state.source.displayName,
+                    selected = state.source in selectedMigrationSources,
+                    onClick = {
+                        selectedMigrationSources = if (state.source in selectedMigrationSources) {
+                            selectedMigrationSources - state.source
+                        } else {
+                            selectedMigrationSources + state.source
+                        }
+                    },
+                )
             }
+        }
+        if (unifiedFavoritesBusy) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) {
-                    if (!unifiedFavoritesBusy) showUnifiedFavoritesSetup = false
-                }
-                SettingsActionButton(
-                    if (unifiedFavoritesBusy) "迁移中…" else "创建并迁移",
-                    Modifier.weight(1f),
-                ) {
-                    if (unifiedFavoritesBusy) return@SettingsActionButton
-                    unifiedFavoritesBusy = true
-                    scope.launch {
-                        runCatching {
-                            MeloXUnifiedFavorites.initialize(app, selectedMigrationSources)
-                        }.onSuccess { report ->
-                            unifiedFavoritesEnabled = true
-                            showUnifiedFavoritesSetup = false
-                            unifiedFavoritesNotice = buildString {
-                                append("已创建「我喜欢」，共 ${report.total} 首")
-                                if (report.failures.isNotEmpty()) {
-                                    append("。未迁移：")
-                                    append(report.failures.joinToString("；") { failure ->
-                                        "${failure.source.displayName}：${failure.message}"
-                                    })
-                                }
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text("正在读取并整理收藏…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) {
+                if (!unifiedFavoritesBusy) showUnifiedFavoritesSetup = false
+            }
+            SettingsActionButton(
+                if (unifiedFavoritesBusy) "迁移中…" else "创建并迁移",
+                Modifier.weight(1f),
+            ) {
+                if (unifiedFavoritesBusy) return@SettingsActionButton
+                unifiedFavoritesBusy = true
+                scope.launch {
+                    runCatching {
+                        MeloXUnifiedFavorites.initialize(app, selectedMigrationSources)
+                    }.onSuccess { report ->
+                        unifiedFavoritesEnabled = true
+                        showUnifiedFavoritesSetup = false
+                        unifiedFavoritesNotice = buildString {
+                            append("已创建「我喜欢」，共 ${report.total} 首")
+                            if (report.failures.isNotEmpty()) {
+                                append("。未迁移：")
+                                append(report.failures.joinToString("；") { failure ->
+                                    "${failure.source.displayName}：${failure.message}"
+                                })
                             }
-                        }.onFailure { failure ->
-                            showUnifiedFavoritesSetup = false
-                            unifiedFavoritesNotice = failure.message ?: "创建「我喜欢」失败"
                         }
-                        unifiedFavoritesBusy = false
+                    }.onFailure { failure ->
+                        showUnifiedFavoritesSetup = false
+                        unifiedFavoritesNotice = failure.message ?: "创建「我喜欢」失败"
                     }
+                    unifiedFavoritesBusy = false
                 }
             }
         }
@@ -3069,6 +3055,14 @@ private fun StorageSettings(context: android.content.Context) {
     LaunchedEffect(Unit) { refresh() }
 
     var autoCache by remember { mutableStateOf(MeloXSettingsPreferences.boolean(context, "downloads_auto_cache", false)) }
+    var selectedDownloadFolder by remember { mutableStateOf(MeloXSettingsPreferences.string(context, DownloadFolderStorage.preferenceKey)) }
+    val downloadFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            MeloXSettingsPreferences.setString(context, DownloadFolderStorage.preferenceKey, uri.toString())
+            selectedDownloadFolder = uri.toString()
+        }.onFailure { maintenanceMessage = it.message ?: context.getString(R.string.settings_download_folder_failed) }
+    }
 
     val deviceUsed = (usage.deviceTotal - usage.deviceAvailable).coerceAtLeast(0L)
     val deviceFraction = if (usage.deviceTotal > 0L) deviceUsed.toFloat() / usage.deviceTotal else 0f
@@ -3136,6 +3130,22 @@ private fun StorageSettings(context: android.content.Context) {
     Spacer(Modifier.height(18.dp))
 
     SettingsGlassGroup {
+        StorageActionRow(MeloXSymbol.Storage, stringResource(R.string.settings_download_folder), true) {
+            downloadFolderLauncher.launch(selectedDownloadFolder.takeIf(String::isNotBlank)?.let(Uri::parse))
+        }
+        Text(
+            selectedDownloadFolder.takeIf(String::isNotBlank)?.let { uri ->
+                runCatching { android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(uri)).substringAfter(':') }.getOrNull()?.takeIf(String::isNotBlank)
+            } ?: stringResource(R.string.settings_download_folder_default),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .52f), fontSize = 12.sp,
+        )
+        if (selectedDownloadFolder.isNotBlank()) {
+            StorageActionRow(MeloXSymbol.Xmark, stringResource(R.string.settings_download_folder_reset), true) {
+                selectedDownloadFolder = ""
+                MeloXSettingsPreferences.setString(context, DownloadFolderStorage.preferenceKey, "")
+            }
+        }
         SettingsToggleRow(context, stringResource(R.string.settings_storage_download_lyrics), "download_lyrics", true, stringResource(R.string.settings_storage_download_lyrics_note), grouped = true)
         SettingsExternalToggleRow(stringResource(R.string.settings_storage_auto_cache), autoCache, stringResource(R.string.settings_storage_auto_cache_note), grouped = true) {
             autoCache = it
@@ -3214,23 +3224,25 @@ private fun StorageSettings(context: android.content.Context) {
             "playback_cache" -> stringResource(R.string.settings_storage_confirm_playback_title) to stringResource(R.string.settings_storage_confirm_playback_body)
             else -> stringResource(R.string.settings_storage_confirm_temp_title) to stringResource(R.string.settings_storage_confirm_temp_body)
         }
-        MeloXAlertDialog(visible = true, onDismiss = { confirmation = null }, title = title) {
+        MeloXAlertDialog(visible = true, onDismiss = { confirmation = null }, title = title) { close ->
             Text(message, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f))
             Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { confirmation = null }
+                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { close { confirmation = null } }
                 SettingsActionButton(stringResource(R.string.settings_storage_clear), Modifier.weight(1f)) {
-                    confirmation = null
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            when (action) {
-                                "all_cache" -> { MeloXHttpClient.clearCache(); MeloXMediaCache.clear(context) }
-                                "network_cache" -> MeloXHttpClient.clearCache()
-                                "playback_cache" -> MeloXMediaCache.clear(context)
-                                else -> context.cacheDir.resolve("automix_analysis").deleteRecursively()
+                    close {
+                        confirmation = null
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                when (action) {
+                                    "all_cache" -> { MeloXHttpClient.clearCache(); MeloXMediaCache.clear(context) }
+                                    "network_cache" -> MeloXHttpClient.clearCache()
+                                    "playback_cache" -> MeloXMediaCache.clear(context)
+                                    else -> context.cacheDir.resolve("automix_analysis").deleteRecursively()
+                                }
                             }
+                            maintenanceMessage = "清理完成"
+                            refresh()
                         }
-                        maintenanceMessage = "清理完成"
-                        refresh()
                     }
                 }
             }
@@ -4292,106 +4304,100 @@ private fun AboutSettings(context: android.content.Context) {
         if (!exportingLogs) showLogExportInfo = true
     }
 
-    if (showLogExportInfo) {
+    MeloXAlertDialog(
+        visible = showLogExportInfo,
+        onDismiss = { showLogExportInfo = false },
+        title = stringResource(R.string.settings_about_export),
+    ) {
         val deviceInfo: MeloXLogDeviceInfo = MeloXLogExporter.collectDeviceInfo(context)
-        MeloXAlertDialog(
-            visible = true,
-            onDismiss = { showLogExportInfo = false },
-            title = stringResource(R.string.settings_about_export),
+        Text(
+            stringResource(R.string.settings_about_export_body),
+            modifier = Modifier.padding(top = 8.dp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .64f),
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 14.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .045f))
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            Text("Android 版本：${deviceInfo.androidVersion}", fontSize = 13.sp)
+            Text("手机型号：${deviceInfo.phoneModel}", fontSize = 13.sp)
+            Text("系统版本：${deviceInfo.systemVersion}", fontSize = 13.sp)
             Text(
-                stringResource(R.string.settings_about_export_body),
-                modifier = Modifier.padding(top = 8.dp),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .64f),
+                "已登录音乐源：${deviceInfo.loggedMusicSources.takeIf { it.isNotEmpty() }?.joinToString("、") ?: "无"}",
                 fontSize = 13.sp,
-                lineHeight = 19.sp,
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 14.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .045f))
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text("Android 版本：${deviceInfo.androidVersion}", fontSize = 13.sp)
-                Text("手机型号：${deviceInfo.phoneModel}", fontSize = 13.sp)
-                Text("系统版本：${deviceInfo.systemVersion}", fontSize = 13.sp)
-                Text(
-                    "已登录音乐源：${deviceInfo.loggedMusicSources.takeIf { it.isNotEmpty() }?.joinToString("、") ?: "无"}",
-                    fontSize = 13.sp,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showLogExportInfo = false }
-                SettingsActionButton(stringResource(R.string.settings_about_choose_location), Modifier.weight(1f)) {
-                    showLogExportInfo = false
-                    exportingLogs = true
-                    exportLogsLauncher.launch("MeloX-logs-${System.currentTimeMillis()}.txt")
-                }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showLogExportInfo = false }
+            SettingsActionButton(stringResource(R.string.settings_about_choose_location), Modifier.weight(1f)) {
+                showLogExportInfo = false
+                exportingLogs = true
+                exportLogsLauncher.launch("MeloX-logs-${System.currentTimeMillis()}.txt")
             }
         }
     }
-    if (showReleaseNotes) {
+    MeloXAlertDialog(visible = showReleaseNotes, onDismiss = { showReleaseNotes = false }, title = stringResource(R.string.settings_release_notes_title)) {
         val notes = remember { MeloXReleaseNotesCatalog.current() }
-        MeloXAlertDialog(visible = true, onDismiss = { showReleaseNotes = false }, title = stringResource(R.string.settings_release_notes_title)) {
-            Text(
-                stringResource(R.string.settings_release_notes_version, notes.version),
-                modifier = Modifier.padding(top = 6.dp),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f),
-                fontSize = 13.sp,
-            )
+        Text(
+            stringResource(R.string.settings_release_notes_version, notes.version),
+            modifier = Modifier.padding(top = 6.dp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f),
+            fontSize = 13.sp,
+        )
+        Column(
+            Modifier
+                .padding(top = 12.dp)
+                .height(320.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            notes.entries.forEach { entry ->
+                Text(
+                    "• $entry",
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .78f),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                )
+            }
+        }
+        SettingsActionButton(stringResource(R.string.action_done), Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            showReleaseNotes = false
+        }
+    }
+    MeloXAlertDialog(visible = showLogViewer, onDismiss = { showLogViewer = false }, title = stringResource(R.string.settings_about_logs_title)) {
+        if (logViewerLoading) {
+            Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.settings_about_exporting), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f))
+            }
+        } else {
             Column(
                 Modifier
                     .padding(top = 12.dp)
-                    .height(320.dp)
+                    .height(360.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                notes.entries.forEach { entry ->
-                    Text(
-                        "• $entry",
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .78f),
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                    )
-                }
-            }
-            SettingsActionButton(stringResource(R.string.action_done), Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                showReleaseNotes = false
+                Text(
+                    logViewerText.orEmpty(),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .78f),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                )
             }
         }
-    }
-    if (showLogViewer) {
-        MeloXAlertDialog(visible = true, onDismiss = { showLogViewer = false }, title = stringResource(R.string.settings_about_logs_title)) {
-            if (logViewerLoading) {
-                Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Text(stringResource(R.string.settings_about_exporting), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f))
-                }
-            } else {
-                Column(
-                    Modifier
-                        .padding(top = 12.dp)
-                        .height(360.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Text(
-                        logViewerText.orEmpty(),
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .78f),
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                    )
-                }
-            }
-            SettingsActionButton(stringResource(R.string.action_done), Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                showLogViewer = false
-            }
+        SettingsActionButton(stringResource(R.string.action_done), Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            showLogViewer = false
         }
     }
 }
@@ -4582,19 +4588,17 @@ private fun SettingsResetCard() {
     val context = LocalContext.current
     var showConfirmation by remember { mutableStateOf(false) }
     SettingsDangerButton(stringResource(R.string.settings_reset_player)) { showConfirmation = true }
-    if (showConfirmation) {
-        MeloXAlertDialog(visible = true, onDismiss = { showConfirmation = false }, title = stringResource(R.string.settings_reset_player_confirm_title)) {
-            Text(stringResource(R.string.settings_reset_player_confirm_body), Modifier.padding(top = 8.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showConfirmation = false }
-                SettingsActionButton(stringResource(R.string.settings_reset_player_confirm_action), Modifier.weight(1f)) {
-                    // Only player/lyrics/AutoMix preferences are reset. Accounts,
-                    // downloads, legal consent and saved app-wide settings stay.
-                    MeloXSettingsPreferences.resetRecommendedPlayerSettings(context)
-                    MeloXPlaybackModePreferences.reset(context)
-                    PlaybackCommands.changeQuality(context, MusicQuality.Standard)
-                    showConfirmation = false
-                }
+    MeloXAlertDialog(visible = showConfirmation, onDismiss = { showConfirmation = false }, title = stringResource(R.string.settings_reset_player_confirm_title)) {
+        Text(stringResource(R.string.settings_reset_player_confirm_body), Modifier.padding(top = 8.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingsActionButton(stringResource(R.string.action_cancel), Modifier.weight(1f)) { showConfirmation = false }
+            SettingsActionButton(stringResource(R.string.settings_reset_player_confirm_action), Modifier.weight(1f)) {
+                // Only player/lyrics/AutoMix preferences are reset. Accounts,
+                // downloads, legal consent and saved app-wide settings stay.
+                MeloXSettingsPreferences.resetRecommendedPlayerSettings(context)
+                MeloXPlaybackModePreferences.reset(context)
+                PlaybackCommands.changeQuality(context, MusicQuality.Standard)
+                showConfirmation = false
             }
         }
     }

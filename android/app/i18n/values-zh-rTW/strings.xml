@@ -63,6 +63,7 @@
     <string name="player_artwork_default">預設專輯封面</string>
     <string name="player_quality_title">音質</string>
     <string name="player_quality_current">當前音質：%1$s</string>
+    <string name="player_quality_unconfirmed">未確認</string>
     <string name="player_quality_downloaded">已下載音訊</string>
     <string name="player_quality_actual_source">實際音源：%1$s</string>
     <string name="player_quality_source">%1$s 音源</string>
@@ -1013,6 +1014,10 @@
     <string name="settings_storage_clear_all">清理所有可重建快取</string>
     <string name="settings_storage_clear_network">清理網路與圖片快取</string>
     <string name="settings_storage_clear_playback">清理播放快取</string>
+    <string name="settings_download_folder">手動下載資料夾</string>
+    <string name="settings_download_folder_default">使用應用程式儲存空間</string>
+    <string name="settings_download_folder_reset">新下載改用應用程式儲存空間</string>
+    <string name="settings_download_folder_failed">無法存取所選下載資料夾</string>
     <string name="settings_storage_download_lyrics">下載歌詞</string>
     <string name="settings_storage_download_lyrics_note">下載歌曲時同時儲存歌詞；預設開啟，可在此關閉。封面始終隨歌曲儲存。</string>
     <string name="settings_storage_auto_cache">按播放次數自動快取</string>

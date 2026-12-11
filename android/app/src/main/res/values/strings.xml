@@ -89,6 +89,7 @@
     <string name="player_artwork_default">Default album artwork</string>
     <string name="player_quality_title">Audio quality</string>
     <string name="player_quality_current">Current quality: %1$s</string>
+    <string name="player_quality_unconfirmed">Unconfirmed</string>
     <string name="player_quality_downloaded">Downloaded audio</string>
     <string name="player_quality_actual_source">Actual source: %1$s</string>
     <string name="player_quality_source">%1$s source</string>
@@ -1111,6 +1112,10 @@
     <string name="settings_storage_clear_all">Clear all rebuildable cache</string>
     <string name="settings_storage_clear_network">Clear network and image cache</string>
     <string name="settings_storage_clear_playback">Clear playback cache</string>
+    <string name="settings_download_folder">Download folder for manually saved songs</string>
+    <string name="settings_download_folder_default">Use app storage</string>
+    <string name="settings_download_folder_reset">Use app storage for new downloads</string>
+    <string name="settings_download_folder_failed">Could not access the selected download folder</string>
     <string name="settings_storage_download_lyrics">Download lyrics</string>
     <string name="settings_storage_download_lyrics_note">Save lyrics when a song is downloaded. On by default; you can turn it off here. Artwork is always saved with the song.</string>
     <string name="settings_storage_auto_cache">Cache automatically by play count</string>
