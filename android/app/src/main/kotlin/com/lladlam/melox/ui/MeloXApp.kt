@@ -1843,7 +1843,7 @@ private fun MeloXAppDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    MeloXAlertDialog(visible = true, onDismiss = onDismiss, title = title) {
+    MeloXAlertDialog(visible = true, onDismiss = onDismiss, title = title) { close ->
         Text(
             message,
             modifier = Modifier.padding(top = 8.dp),
@@ -1863,14 +1863,14 @@ private fun MeloXAppDialog(
             horizontalArrangement = Arrangement.Center,
         ) {
             MeloXGlassButton(
-                onClick = onDismiss,
+                onClick = { close(onDismiss) },
                 modifier = Modifier.widthIn(min = DialogActionButtonMinWidth),
                 style = MeloXGlassButtonStyle.Plain,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             ) { Text(dismissLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Spacer(Modifier.width(10.dp))
             MeloXGlassButton(
-                onClick = onConfirm,
+                onClick = { close(onConfirm) },
                 modifier = Modifier.widthIn(min = DialogActionButtonMinWidth),
                 style = MeloXGlassButtonStyle.BorderedProminent,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -1917,10 +1917,11 @@ private fun MeloXUpdateDialog(
     // panel instead of pushing the buttons off screen.
     MeloXAlertDialog(
         visible = true,
-        onDismiss = if (forced) ({}) else onLater,
+        dismissEnabled = !forced,
+        onDismiss = onLater,
         title = if (forced) "必须更新" else stringResource(R.string.app_update_found, release.version),
         maxHeightFraction = 0.92f,
-    ) {
+    ) { close ->
         if (forced) {
             Text(
                 securityMessage?.takeIf(String::isNotBlank)
@@ -1959,7 +1960,7 @@ private fun MeloXUpdateDialog(
         ) {
             if (!forced) {
                 MeloXGlassButton(
-                    onClick = onLater,
+                    onClick = { close(onLater) },
                     modifier = Modifier.widthIn(min = DialogActionButtonMinWidth),
                     style = MeloXGlassButtonStyle.Plain,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -1967,7 +1968,7 @@ private fun MeloXUpdateDialog(
                 Spacer(Modifier.width(10.dp))
             }
             MeloXGlassButton(
-                onClick = onConfirm,
+                onClick = { if (forced) onConfirm() else close(onConfirm) },
                 modifier = Modifier.widthIn(min = DialogActionButtonMinWidth),
                 style = MeloXGlassButtonStyle.BorderedProminent,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),

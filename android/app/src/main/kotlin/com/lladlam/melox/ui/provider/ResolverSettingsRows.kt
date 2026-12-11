@@ -82,7 +82,7 @@ private fun ResolverSettingsDialog(kind: ResolverKind, onDismiss: () -> Unit, on
     var busy by remember(kind) { mutableStateOf(false) }
     fun draft() = original.copy(endpoint = endpoint.trim(), credential = credential.trim(), servers = servers.trim(), enabled = enabled)
 
-    MeloXAlertDialog(visible = true, onDismiss = { if (!busy) onDismiss() }, title = kind.label, maxHeightFraction = .92f) {
+    MeloXAlertDialog(visible = true, dismissEnabled = !busy, onDismiss = { if (!busy) onDismiss() }, title = kind.label, maxHeightFraction = .92f) { close ->
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(
                 stringResource(when (kind) {
@@ -159,7 +159,7 @@ private fun ResolverSettingsDialog(kind: ResolverKind, onDismiss: () -> Unit, on
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MeloXGlassButton(onClick = { ResolverSettingsStore.clear(context, kind); onSaved() }, enabled = !busy,
+                MeloXGlassButton(onClick = { ResolverSettingsStore.clear(context, kind); close(onSaved) }, enabled = !busy,
                     modifier = Modifier.weight(1f), style = MeloXGlassButtonStyle.Plain) { Text(stringResource(R.string.provider_clear)) }
                 MeloXGlassButton(onClick = {
                     val settings = draft()
@@ -168,7 +168,7 @@ private fun ResolverSettingsDialog(kind: ResolverKind, onDismiss: () -> Unit, on
                         status = context.getString(R.string.provider_resolver_invalid)
                     } else {
                         ResolverSettingsStore.write(context, settings)
-                        onSaved()
+                        close(onSaved)
                     }
                 }, enabled = !busy, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.provider_save)) }
             }

@@ -126,6 +126,7 @@ internal fun PluginSettings() {
         val changedPublisher = previousPublisher != null && previousPublisher != newPublisher
         MeloXAlertDialog(
             visible = true,
+            dismissEnabled = !busy,
             onDismiss = {
                 if (!busy) {
                     pendingManifest = null
@@ -135,7 +136,7 @@ internal fun PluginSettings() {
             },
             title = if (previous == null) "安装 ${manifest.name}" else "更新 ${manifest.name}",
             maxHeightFraction = .92f,
-        ) {
+        ) { close ->
             Column(
                 Modifier
                     .weight(1f, fill = false)
@@ -200,9 +201,11 @@ internal fun PluginSettings() {
             ) {
                 MeloXGlassButton(
                     onClick = {
-                        pendingManifest = null
-                        pendingArchive = null
-                        pendingPackage = null
+                        close {
+                            pendingManifest = null
+                            pendingArchive = null
+                            pendingPackage = null
+                        }
                     },
                     enabled = !busy,
                     modifier = Modifier.weight(1f),
@@ -210,18 +213,20 @@ internal fun PluginSettings() {
                 ) { Text("取消") }
                 MeloXGlassButton(
                     onClick = {
-                        val archive = pendingArchive
-                        if (archive != null) {
-                            val approvedHash = if (changedPublisher && publisherChangeApproved) {
-                                pendingPackage?.archiveSha256
-                            } else null
-                            pendingManifest = null
-                            pendingArchive = null
-                            pendingPackage = null
-                            perform {
-                                if (previous == null) manager.install(archive, approvedHash)
-                                else manager.update(manifest.sourceId, archive, approvedManifest = manifest,
-                                    approvedPublisherArchive = approvedHash)
+                        close {
+                            val archive = pendingArchive
+                            if (archive != null) {
+                                val approvedHash = if (changedPublisher && publisherChangeApproved) {
+                                    pendingPackage?.archiveSha256
+                                } else null
+                                pendingManifest = null
+                                pendingArchive = null
+                                pendingPackage = null
+                                perform {
+                                    if (previous == null) manager.install(archive, approvedHash)
+                                    else manager.update(manifest.sourceId, archive, approvedManifest = manifest,
+                                        approvedPublisherArchive = approvedHash)
+                                }
                             }
                         }
                     },
@@ -236,9 +241,10 @@ internal fun PluginSettings() {
     pendingRemoval?.let { id ->
         MeloXAlertDialog(
             visible = true,
+            dismissEnabled = !busy,
             onDismiss = { if (!busy) pendingRemoval = null },
             title = "卸载插件？",
-        ) {
+        ) { close ->
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(id.value, style = MaterialTheme.typography.bodyMedium)
                 Text(
@@ -260,26 +266,28 @@ internal fun PluginSettings() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MeloXGlassButton(
-                    onClick = { pendingRemoval = null },
+                    onClick = { close { pendingRemoval = null } },
                     enabled = !busy,
                     modifier = Modifier.weight(1f),
                     style = MeloXGlassButtonStyle.Plain,
                 ) { Text("取消") }
                 MeloXGlassButton(
                     onClick = {
-                        val clean = cleanPrivateData
-                        pendingRemoval = null
-                        perform {
-                            // Clear private data first: if it fails, the plugin remains
-                            // installed and the user can retry from the same entry.
-                            if (clean) {
-                                val vault = com.lladlam.melox.core.plugin.PluginAccountVault(context, id)
-                                val accounts = vault.accounts().map { it.id }
-                                com.lladlam.melox.core.plugin.PluginStorage.clear(context, id, accounts)
-                                vault.clear()
-                                PluginLan.clearOrigin(context, id)
+                        close {
+                            val clean = cleanPrivateData
+                            pendingRemoval = null
+                            perform {
+                                // Clear private data first: if it fails, the plugin remains
+                                // installed and the user can retry from the same entry.
+                                if (clean) {
+                                    val vault = com.lladlam.melox.core.plugin.PluginAccountVault(context, id)
+                                    val accounts = vault.accounts().map { it.id }
+                                    com.lladlam.melox.core.plugin.PluginStorage.clear(context, id, accounts)
+                                    vault.clear()
+                                    PluginLan.clearOrigin(context, id)
+                                }
+                                manager.uninstall(id)
                             }
-                            manager.uninstall(id)
                         }
                     },
                     enabled = !busy,
@@ -296,7 +304,7 @@ internal fun PluginSettings() {
             onDismiss = { diagnostics = null },
             title = "插件诊断",
             maxHeightFraction = .85f,
-        ) {
+        ) { close ->
             SelectionContainer(
                 Modifier
                     .weight(1f, fill = false)
@@ -327,7 +335,7 @@ internal fun PluginSettings() {
                     style = MeloXGlassButtonStyle.Plain,
                 ) { Text("清除记录") }
                 MeloXGlassButton(
-                    onClick = { diagnostics = null },
+                    onClick = { close { diagnostics = null } },
                     modifier = Modifier.weight(1f),
                     style = MeloXGlassButtonStyle.Bordered,
                 ) { Text("关闭") }
@@ -485,10 +493,11 @@ private fun PluginDetailDialog(
     }
     MeloXAlertDialog(
         visible = true,
+        dismissEnabled = !busy,
         onDismiss = { if (!busy) onDismiss() },
         title = manifest.name,
         maxHeightFraction = .92f,
-    ) {
+    ) { close ->
         Column(
             Modifier
                 .weight(1f, fill = false)
@@ -642,7 +651,7 @@ private fun PluginDetailDialog(
                     ) { Text(if (plugin.status == PluginManager.Status.Enabled) "禁用" else "启用") }
                 }
                 MeloXGlassButton(
-                    onClick = onUninstall,
+                    onClick = { close(onUninstall) },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                     style = MeloXGlassButtonStyle.Destructive,
@@ -654,7 +663,7 @@ private fun PluginDetailDialog(
             Modifier.fillMaxWidth().padding(top = 12.dp),
         ) {
             MeloXGlassButton(
-                onClick = onDismiss,
+                onClick = { close(onDismiss) },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
                 style = MeloXGlassButtonStyle.Bordered,

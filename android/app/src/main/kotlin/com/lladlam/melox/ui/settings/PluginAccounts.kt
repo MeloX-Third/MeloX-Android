@@ -132,9 +132,10 @@ private fun PluginAccountContent(manifest: PluginManifest, manager: PluginManage
     deleting?.let { account ->
         MeloXAlertDialog(
             visible = true,
+            dismissEnabled = !busy,
             onDismiss = { if (!busy) deleting = null },
             title = "删除插件账号",
-        ) {
+        ) { close ->
             Text(
                 "删除 ${account.displayName} 的本地凭据。收藏、历史和下载保留。",
                 Modifier.padding(top = 12.dp),
@@ -154,18 +155,20 @@ private fun PluginAccountContent(manifest: PluginManifest, manager: PluginManage
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MeloXGlassButton(
-                    onClick = { deleting = null },
+                    onClick = { close { deleting = null } },
                     enabled = !busy,
                     modifier = Modifier.weight(1f),
                     style = MeloXGlassButtonStyle.Plain,
                 ) { Text("取消") }
                 MeloXGlassButton(
                     onClick = {
-                        val removeStorage = clearStorage
-                        deleting = null
-                        action {
-                            vault.remove(account.id)
-                            if (removeStorage) PluginStorage.clearAccount(context, manifest.sourceId, account.id)
+                        close {
+                            val removeStorage = clearStorage
+                            deleting = null
+                            action {
+                                vault.remove(account.id)
+                                if (removeStorage) PluginStorage.clearAccount(context, manifest.sourceId, account.id)
+                            }
                         }
                     },
                     enabled = !busy,

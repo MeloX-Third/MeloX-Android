@@ -176,8 +176,9 @@ private fun PluginCatalogContent(
                 createError = null
                 createOpen = true
             }) { Text(stringResource(R.string.player_create_playlist)) }
-            if (createOpen) MeloXAlertDialog(
-                visible = true,
+            MeloXAlertDialog(
+                visible = createOpen,
+                dismissEnabled = !mutationBusy,
                 onDismiss = { if (!mutationBusy) createOpen = false },
                 title = stringResource(R.string.player_new_playlist),
                 buttons = listOf(
@@ -231,8 +232,9 @@ private fun PluginCatalogContent(
                 TextButton(enabled = !mutationBusy, onClick = { deleteError = null; deleteOpen = true }) {
                     Text(stringResource(R.string.player_delete_playlist))
                 }
-                if (deleteOpen) MeloXAlertDialog(
-                    visible = true,
+                MeloXAlertDialog(
+                    visible = deleteOpen,
+                    dismissEnabled = !mutationBusy,
                     onDismiss = { if (!mutationBusy) deleteOpen = false },
                     title = stringResource(R.string.player_delete_playlist),
                     buttons = listOf(
@@ -270,8 +272,9 @@ private fun PluginCatalogContent(
                 TextButton(enabled = !mutationBusy, onClick = { removeError = null; removeOpen = true }) {
                     Text(stringResource(R.string.player_remove_from_playlist))
                 }
-                if (removeOpen) MeloXAlertDialog(
-                    visible = true,
+                MeloXAlertDialog(
+                    visible = removeOpen,
+                    dismissEnabled = !mutationBusy,
                     onDismiss = { if (!mutationBusy) removeOpen = false },
                     title = stringResource(R.string.player_remove_from_playlist),
                     buttons = listOf(
@@ -310,8 +313,9 @@ private fun PluginCatalogContent(
                 TextButton(enabled = !mutationBusy, onClick = { reorderError = null; reorderOpen = true }) {
                     Text(stringResource(R.string.plugin_playlist_reorder))
                 }
-                if (reorderOpen) MeloXAlertDialog(
-                    visible = true,
+                MeloXAlertDialog(
+                    visible = reorderOpen,
+                    dismissEnabled = !mutationBusy,
                     onDismiss = { if (!mutationBusy) reorderOpen = false },
                     title = stringResource(R.string.plugin_playlist_reorder),
                     buttons = listOf(

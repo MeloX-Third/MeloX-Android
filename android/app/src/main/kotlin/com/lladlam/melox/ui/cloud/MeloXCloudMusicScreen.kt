@@ -212,7 +212,7 @@ fun MeloXCloudMusicScreen(
             visible = true,
             onDismiss = { uploadError = null },
             title = stringResource(R.string.cloud_upload_failed),
-        ) {
+        ) { close ->
             Text(
                 message,
                 modifier = Modifier.padding(top = 8.dp),
@@ -223,7 +223,7 @@ fun MeloXCloudMusicScreen(
                 horizontalArrangement = Arrangement.End,
             ) {
                 MeloXGlassButton(
-                    onClick = { uploadError = null },
+                    onClick = { close { uploadError = null } },
                     style = MeloXGlassButtonStyle.Plain,
                 ) { Text(stringResource(R.string.action_done)) }
             }
@@ -235,7 +235,7 @@ fun MeloXCloudMusicScreen(
             visible = true,
             onDismiss = { pendingDelete = null },
             title = stringResource(R.string.cloud_delete_title),
-        ) {
+        ) { close ->
             Text(
                 stringResource(R.string.cloud_delete_body, target.song.name),
                 modifier = Modifier.padding(top = 8.dp),
@@ -246,32 +246,34 @@ fun MeloXCloudMusicScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MeloXGlassButton(
-                    onClick = { pendingDelete = null },
+                    onClick = { close { pendingDelete = null } },
                     modifier = Modifier.weight(1f),
                     style = MeloXGlassButtonStyle.Plain,
                 ) { Text(stringResource(R.string.action_cancel)) }
                 MeloXGlassButton(
                     onClick = {
-                        pendingDelete = null
-                        scope.launch {
-                            runCatching { client.deleteCloudSong(target.id) }
-                                .onSuccess {
-                                    values = values.filterNot { it.id == target.id }
-                                    totalCount = (totalCount - 1).coerceAtLeast(0)
-                                    nextOffset = values.size
-                                    usedBytes = (usedBytes - target.fileSize).coerceAtLeast(0L)
-                                    quota = if (maxBytes > 0L) {
-                                        app.getString(
-                                            R.string.cloud_song_count,
-                                            formatBytes(usedBytes),
-                                            formatBytes(maxBytes),
-                                            totalCount,
-                                        )
-                                    } else {
-                                        app.getString(R.string.cloud_song_total, totalCount)
+                        close {
+                            pendingDelete = null
+                            scope.launch {
+                                runCatching { client.deleteCloudSong(target.id) }
+                                    .onSuccess {
+                                        values = values.filterNot { it.id == target.id }
+                                        totalCount = (totalCount - 1).coerceAtLeast(0)
+                                        nextOffset = values.size
+                                        usedBytes = (usedBytes - target.fileSize).coerceAtLeast(0L)
+                                        quota = if (maxBytes > 0L) {
+                                            app.getString(
+                                                R.string.cloud_song_count,
+                                                formatBytes(usedBytes),
+                                                formatBytes(maxBytes),
+                                                totalCount,
+                                            )
+                                        } else {
+                                            app.getString(R.string.cloud_song_total, totalCount)
+                                        }
                                     }
-                                }
-                                .onFailure { error = it.message ?: app.getString(R.string.cloud_delete_failed) }
+                                    .onFailure { error = it.message ?: app.getString(R.string.cloud_delete_failed) }
+                            }
                         }
                     },
                     modifier = Modifier.weight(1f),

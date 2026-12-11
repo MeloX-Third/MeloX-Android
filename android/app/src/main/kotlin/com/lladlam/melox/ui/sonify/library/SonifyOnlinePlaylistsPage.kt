@@ -182,102 +182,101 @@ internal fun SonifyOnlinePlaylistsPage(
         }
     }
 
-    if (showCreate) {
-        MeloXAlertDialog(
-            visible = true,
-            onDismiss = { if (!createBusy) showCreate = false },
-            title = "新建歌单",
-            buttons = listOf(
-                MeloXAlertButton(
-                    label = "取消",
-                    onClick = { showCreate = false },
-                    cancel = true,
-                    enabled = !createBusy,
-                ),
-                MeloXAlertButton(
-                    label = "创建",
-                    onClick = {
-                        val create = onCreate ?: return@MeloXAlertButton
-                        createBusy = true
-                        createError = null
-                        scope.launch {
-                            create(createName.trim())
-                                .onSuccess {
-                                    showCreate = false
-                                    createName = ""
-                                }
-                                .onFailure { createError = it.message ?: "创建歌单失败" }
-                            createBusy = false
-                        }
-                    },
-                    enabled = !createBusy && createName.isNotBlank() && onCreate != null,
-                ),
+    MeloXAlertDialog(
+        visible = showCreate,
+        dismissEnabled = !createBusy,
+        onDismiss = { if (!createBusy) showCreate = false },
+        title = "新建歌单",
+        buttons = listOf(
+            MeloXAlertButton(
+                label = "取消",
+                onClick = { showCreate = false },
+                cancel = true,
+                enabled = !createBusy,
             ),
-        ) {
-            Column {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .padding(horizontal = 2.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (createName.isBlank()) {
-                        Text("歌单名称", modifier = Modifier.alpha(0.45f))
+            MeloXAlertButton(
+                label = "创建",
+                onClick = {
+                    val create = onCreate ?: return@MeloXAlertButton
+                    createBusy = true
+                    createError = null
+                    scope.launch {
+                        create(createName.trim())
+                            .onSuccess {
+                                showCreate = false
+                                createName = ""
+                            }
+                            .onFailure { createError = it.message ?: "创建歌单失败" }
+                        createBusy = false
                     }
-                    BasicTextField(
-                        value = createName,
-                        onValueChange = { createName = it },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 16.sp,
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                },
+                enabled = !createBusy && createName.isNotBlank() && onCreate != null,
+            ),
+        ),
+    ) {
+        Column {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .padding(horizontal = 2.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (createName.isBlank()) {
+                    Text("歌单名称", modifier = Modifier.alpha(0.45f))
                 }
-                createError?.let { message ->
-                    Text(
-                        message,
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
+                BasicTextField(
+                    value = createName,
+                    onValueChange = { createName = it },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 16.sp,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            createError?.let { message ->
+                Text(
+                    message,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
             }
         }
     }
 
-    deleteTarget?.let { target ->
-        MeloXAlertDialog(
-            visible = true,
-            onDismiss = { if (!deleteBusy) deleteTarget = null },
-            title = "删除歌单",
-            buttons = listOf(
-                MeloXAlertButton(
-                    label = "取消",
-                    onClick = { deleteTarget = null },
-                    cancel = true,
-                    enabled = !deleteBusy,
-                ),
-                MeloXAlertButton(
-                    label = "删除",
-                    onClick = {
-                        val remove = onDelete ?: return@MeloXAlertButton
-                        deleteBusy = true
-                        scope.launch {
-                            remove(target)
-                            deleteBusy = false
-                            deleteTarget = null
-                        }
-                    },
-                    enabled = !deleteBusy && onDelete != null,
-                    destructive = true,
-                ),
+    MeloXAlertDialog(
+        visible = deleteTarget != null,
+        dismissEnabled = !deleteBusy,
+        onDismiss = { if (!deleteBusy) deleteTarget = null },
+        title = "删除歌单",
+        buttons = listOf(
+            MeloXAlertButton(
+                label = "取消",
+                onClick = { deleteTarget = null },
+                cancel = true,
+                enabled = !deleteBusy,
             ),
-        ) {
-            Text("确定删除「${target.summary.name}」？此操作不可撤销。")
-        }
+            MeloXAlertButton(
+                label = "删除",
+                onClick = {
+                    val target = deleteTarget ?: return@MeloXAlertButton
+                    val remove = onDelete ?: return@MeloXAlertButton
+                    deleteBusy = true
+                    scope.launch {
+                        remove(target)
+                        deleteBusy = false
+                        deleteTarget = null
+                    }
+                },
+                enabled = !deleteBusy && onDelete != null,
+                destructive = true,
+            ),
+        ),
+    ) {
+        Text("确定删除「${deleteTarget?.summary?.name.orEmpty()}」？此操作不可撤销。")
     }
 }

@@ -23,14 +23,16 @@ import com.lladlam.melox.ui.theme.parseMeloXAccent
 internal fun MeloXAccentSettings(context: Context) {
     var open by remember { mutableStateOf(false) }
     val saved = MeloXSettingsRuntime.accentHex
-    MeloXIosListRow(title = stringResource(R.string.settings_accent_color),
-        detail = saved.ifEmpty { stringResource(R.string.settings_accent_default) }, onClick = { open = true })
-    if (!open) return
     var hex by remember { mutableStateOf(saved.ifEmpty { "#FF3B30" }) }
+    MeloXIosListRow(title = stringResource(R.string.settings_accent_color),
+        detail = saved.ifEmpty { stringResource(R.string.settings_accent_default) }, onClick = {
+            hex = saved.ifEmpty { "#FF3B30" }
+            open = true
+        })
     val parsed = parseMeloXAccent(hex)
     val preview = parsed ?: Color(0xFFFF3B30)
     MeloXAlertDialog(
-        visible = true,
+        visible = open,
         onDismiss = { open = false },
         title = stringResource(R.string.settings_accent_color),
         buttons = listOf(

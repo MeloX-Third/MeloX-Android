@@ -85,8 +85,8 @@ internal fun PluginUiEntries(
             }
         }
     }
-    if (choose) MeloXAlertDialog(
-        visible = true,
+    MeloXAlertDialog(
+        visible = choose,
         onDismiss = { choose = false },
         title = "插件扩展",
         buttons = listOf(MeloXAlertButton(label = "关闭", onClick = { choose = false })),
