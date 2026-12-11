@@ -53,9 +53,7 @@ class NeteaseQualityClient(
                 uri = "/api/v3/song/detail",
                 data = JSONObject().put("c", songs.toString()),
             )
-            val song = response.optJSONArray("songs")?.optJSONObject(0)
-                ?: return@runCatching SongAudioAvailability.Unknown
-            parseAvailability(song)
+            parseAvailability(response, songId)
         }.getOrDefault(SongAudioAvailability.Unknown)
     }
 
@@ -95,6 +93,7 @@ class NeteaseQualityClient(
                     data = payload,
                     authenticated = loggedIn,
                     cookieHeaderOverride = currentCookie.takeIf(String::isNotBlank),
+                    clientOsOverride = "pc".takeIf { candidate == MusicQuality.Dolby },
                 )
                 val sources = response.optJSONArray("data") ?: JSONArray()
                 val source = (0 until sources.length())
@@ -115,14 +114,14 @@ class NeteaseQualityClient(
                         throw IOException("no URL for ${candidate.apiLevel}")
                     }
 
-                val actual = MusicQuality.fromApiLevel(
-                    source.optString("level").takeIf(String::isNotBlank),
-                ) ?: candidate
+                val actual = resolvedQuality(source, candidate)
 
                 MusicQualityRuntime.recordActual(
                     songId = songId,
                     requested = requestedQuality,
                     actual = actual,
+                    bitrate = source.optInt("br").takeIf { it > 0 },
+                    format = source.optString("type").takeIf(String::isNotBlank),
                 )
                 Log.i(
                     TAG,
@@ -150,6 +149,8 @@ class NeteaseQualityClient(
             songId = songId,
             requested = requestedQuality,
             actual = MusicQuality.Standard,
+            bitrate = null,
+            format = "mp3",
         )
         Log.w(TAG, "Playback quality fallback: song=$songId requested=${requestedQuality.apiLevel} actual=standard authenticated=false")
         return NeteasePlaybackSource(
@@ -175,6 +176,62 @@ class NeteaseQualityClient(
             )
             loggedIn -> IOException("网易云音频接口请求失败", lastError)
             else -> null
+        }
+
+        fun resolvedQuality(source: JSONObject, candidate: MusicQuality): MusicQuality {
+            MusicQuality.fromApiLevel(source.optString("level"))?.let { return it }
+            if (candidate == MusicQuality.Dolby) {
+                throw IOException("网易云未确认杜比全景声音质")
+            }
+            return candidate
+        }
+
+        fun parseAvailability(response: JSONObject, songId: Long): SongAudioAvailability {
+            fun findSong(rows: JSONArray?): JSONObject? = rows?.let { entries ->
+                (0 until entries.length()).asSequence()
+                    .mapNotNull(entries::optJSONObject)
+                    .firstOrNull { it.optLong("id") == songId }
+            }
+
+            val song = findSong(response.optJSONArray("songs")) ?: return SongAudioAvailability.Unknown
+            val privilege = findSong(response.optJSONArray("privileges"))
+            val embeddedPrivilege = song.optJSONObject("privilege")
+
+            fun maxQuality(privilege: JSONObject?): MusicQuality? {
+                if (privilege == null) return null
+                val level = privilege.optString("playMaxBrLevel").takeUnless { it.isBlank() || it == "null" }
+                    ?: privilege.optString("maxBrLevel")
+                return MusicQuality.fromApiLevel(level)
+            }
+
+            fun resource(key: String): SongAudioResource? {
+                val value = song.optJSONObject(key) ?: return null
+                return SongAudioResource(
+                    bitrate = value.optInt("br").takeIf { it > 0 },
+                    sampleRate = value.optInt("sr").takeIf { it > 0 },
+                    size = value.optLong("size").takeIf { it > 0L },
+                )
+            }
+
+            val keys = listOf("l", "m", "h", "sq", "hr", "je", "sk", "jm", "dl")
+            val privilegeFlags = (privilege?.optInt("flag") ?: 0).coerceAtLeast(0) or
+                (embeddedPrivilege?.optInt("flag") ?: 0).coerceAtLeast(0)
+            val maxQuality = maxQuality(privilege) ?: maxQuality(embeddedPrivilege)
+
+            return SongAudioAvailability(
+                standard = resource("l"),
+                medium = resource("m"),
+                high = resource("h"),
+                lossless = resource("sq"),
+                hiResolution = resource("hr"),
+                highDefinitionSurround = resource("je"),
+                immersiveSurround = resource("sk"),
+                ultraClearMaster = resource("jm"),
+                dolby = resource("dl"),
+                privilegeFlags = privilegeFlags,
+                isKnown = keys.any(song::has) || maxQuality != null,
+                maxQuality = maxQuality,
+            )
         }
 
         /** NetEase may return a valid HTTP URL for a 30-second preview. */
@@ -212,6 +269,7 @@ class NeteaseQualityClient(
                     data = payload,
                     authenticated = loggedIn,
                     cookieHeaderOverride = cookieProvider().takeIf(String::isNotBlank),
+                    clientOsOverride = "pc".takeIf { candidate == MusicQuality.Dolby },
                 )
                 val data = response.optJSONObject("data")
                     ?: response.optJSONArray("data")?.optJSONObject(0)
@@ -219,7 +277,7 @@ class NeteaseQualityClient(
                 if (isPreviewSource(data)) throw IOException("网易云返回试听下载音源")
                 val rawUrl = data.optString("url").takeIf(::isUsableHttpUrl)
                     ?: throw IOException("download route returned no URL")
-                val actual = MusicQuality.fromApiLevel(data.optString("level").takeIf(String::isNotBlank)) ?: candidate
+                val actual = resolvedQuality(data, candidate)
                 return NeteasePlaybackSource(
                     url = secureUrl(rawUrl),
                     bitrate = data.optInt("br").takeIf { it > 0 },
@@ -236,40 +294,12 @@ class NeteaseQualityClient(
             .getOrElse { throw IOException("无法取得下载音源", lastError ?: it) }
     }
 
-    private fun parseAvailability(song: JSONObject): SongAudioAvailability {
-        fun resource(key: String): SongAudioResource? {
-            val value = song.optJSONObject(key) ?: return null
-            return SongAudioResource(
-                bitrate = value.optInt("br").takeIf { it > 0 },
-                sampleRate = value.optInt("sr").takeIf { it > 0 },
-                size = value.optLong("size").takeIf { it > 0L },
-            )
-        }
-
-        val keys = listOf("l", "m", "h", "sq", "hr", "je", "sk", "jm", "dl")
-        val privilege = song.optJSONObject("privilege")
-        val privilegeFlags = (privilege?.optInt("flag") ?: 0).takeIf { it > 0 } ?: 0
-        
-        return SongAudioAvailability(
-            standard = resource("l"),
-            medium = resource("m"),
-            high = resource("h"),
-            lossless = resource("sq"),
-            hiResolution = resource("hr"),
-            highDefinitionSurround = resource("je"),
-            immersiveSurround = resource("sk"),
-            ultraClearMaster = resource("jm"),
-            dolby = resource("dl"),
-            privilegeFlags = privilegeFlags,
-            isKnown = keys.any(song::has),
-        )
-    }
-
     private fun eapi(
         uri: String,
         data: JSONObject,
         authenticated: Boolean? = null,
         cookieHeaderOverride: String? = null,
+        clientOsOverride: String? = null,
     ): JSONObject {
         val timestampMillis = System.currentTimeMillis()
         val cookieHeader = cookieHeaderOverride ?: cookieProvider()
@@ -289,6 +319,8 @@ class NeteaseQualityClient(
                 .put("requestId", "${timestampMillis}_0000")
                 .put("__csrf", "")
         }
+
+        clientOsOverride?.let { header.put("os", it) }
 
         val requestData = JSONObject(data.toString())
             .put("header", header)
@@ -314,7 +346,7 @@ class NeteaseQualityClient(
             )
             .header("Accept", "*/*")
 
-        if (useAuthenticatedSession) {
+        if (useAuthenticatedSession || clientOsOverride != null) {
             requestBuilder.header("Cookie", encodedCookieHeader(header))
         }
 

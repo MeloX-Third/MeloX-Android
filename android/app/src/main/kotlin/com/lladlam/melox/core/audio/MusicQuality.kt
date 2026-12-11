@@ -14,7 +14,8 @@ enum class MusicQuality(
     HiResolution("hires", "Hi-Res"),
     HighDefinitionSurround("jyeffect", "高清环绕声"),
     ImmersiveSurround("sky", "沉浸环绕声"),
-    UltraClearMaster("jymaster", "超清母带");
+    UltraClearMaster("jymaster", "超清母带"),
+    Dolby("dolby", "杜比全景声");
 
     val requiresImmersiveType: Boolean
         get() = this == ImmersiveSurround
@@ -34,6 +35,7 @@ enum class MusicQuality(
                 Standard,
             )
             UltraClearMaster -> listOf(UltraClearMaster, HiResolution, Lossless, High, Standard)
+            Dolby -> listOf(Dolby, Lossless, High, Standard)
         }
 
     fun playbackCandidates(availability: SongAudioAvailability): List<MusicQuality> =
@@ -64,19 +66,23 @@ data class SongAudioAvailability(
     /** Privilege flags: hires=4096, dolby=16384, jymaster=65536, surround=131072, immersive=262144 */
     val privilegeFlags: Int = 0,
     val isKnown: Boolean = false,
+    val maxQuality: MusicQuality? = null,
 ) {
     fun supports(apiLevel: String): Boolean? {
         if (!isKnown) return null
-        return when (apiLevel) {
-            "standard" -> standard != null
-            "exhigh" -> high != null
-            "lossless" -> lossless != null
-            "hires" -> (hiResolution != null && hiResolution.hasValidFields()) || (privilegeFlags and 0x1000 != 0)
-            "jyeffect" -> (highDefinitionSurround != null && highDefinitionSurround.hasValidFields()) || (privilegeFlags and 0x20000 != 0)
-            "sky" -> (immersiveSurround != null && immersiveSurround.hasValidFields()) || (privilegeFlags and 0x40000 != 0)
-            "jymaster" -> (ultraClearMaster != null && ultraClearMaster.hasValidFields()) || (privilegeFlags and 0x10000 != 0)
-            "dolby" -> (dolby != null && dolby.hasValidFields()) || (privilegeFlags and 0x4000 != 0)
-            else -> false
+        val quality = MusicQuality.fromApiLevel(apiLevel) ?: return false
+        if (quality == maxQuality) return true
+        val conventionalFallbacks = maxQuality?.playbackFallbacks.orEmpty()
+        return when (quality) {
+            MusicQuality.Standard -> standard != null || high != null || lossless != null || quality in conventionalFallbacks
+            MusicQuality.High -> high != null || quality in conventionalFallbacks
+            MusicQuality.Lossless -> lossless != null || quality in conventionalFallbacks
+            MusicQuality.HiResolution -> hiResolution.hasValidFields() || privilegeFlags and 0x1000 != 0
+            MusicQuality.HighDefinitionSurround -> highDefinitionSurround.hasValidFields() || privilegeFlags and 0x20000 != 0
+            MusicQuality.ImmersiveSurround -> immersiveSurround.hasValidFields() || privilegeFlags and 0x40000 != 0
+            MusicQuality.UltraClearMaster -> ultraClearMaster.hasValidFields() || privilegeFlags and 0x10000 != 0
+            // Song detail can omit Dolby metadata. Let the playback endpoint negotiate it.
+            MusicQuality.Dolby -> true.takeIf { dolby.hasValidFields() || privilegeFlags and 0x4000 != 0 }
         }
     }
 
@@ -118,6 +124,8 @@ object MusicQualityRuntime {
     private data class QualityRecord(
         val requested: MusicQuality,
         val actual: MusicQuality,
+        val bitrate: Int?,
+        val format: String?,
     )
 
     @Volatile
@@ -125,12 +133,18 @@ object MusicQualityRuntime {
 
     private val actualBySong = ConcurrentHashMap<Long, QualityRecord>()
 
-    fun recordActual(songId: Long, requested: MusicQuality, actual: MusicQuality) {
+    fun recordActual(
+        songId: Long,
+        requested: MusicQuality,
+        actual: MusicQuality,
+        bitrate: Int? = null,
+        format: String? = null,
+    ) {
         // Background analysis can resolve the same song at Standard while the
         // foreground decoder keeps playing Hi-Res. Never let that secondary
         // request replace the quality reported for the user's active selection.
         if (requested == selected) {
-            actualBySong[songId] = QualityRecord(requested, actual)
+            actualBySong[songId] = QualityRecord(requested, actual, bitrate, format)
         }
     }
 
@@ -139,6 +153,12 @@ object MusicQualityRuntime {
             ?.let(actualBySong::get)
             ?.takeIf { it.requested == selected }
             ?.actual
+
+    fun bitrateFor(songId: Long?): Int? = songId?.let(actualBySong::get)
+        ?.takeIf { it.requested == selected }?.bitrate
+
+    fun formatFor(songId: Long?): String? = songId?.let(actualBySong::get)
+        ?.takeIf { it.requested == selected }?.format
 
     fun clear(songId: Long? = null) {
         if (songId == null) actualBySong.clear() else actualBySong.remove(songId)

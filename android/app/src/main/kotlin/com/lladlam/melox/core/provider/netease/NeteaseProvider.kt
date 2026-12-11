@@ -2,6 +2,7 @@ package com.lladlam.melox.core.provider.netease
 
 import android.content.Context
 import com.lladlam.melox.core.audio.MusicQuality
+import com.lladlam.melox.core.audio.MusicQualityRuntime
 import com.lladlam.melox.core.audio.NeteaseQualityClient
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.library.NeteaseLibraryClient
@@ -149,7 +150,15 @@ class NeteaseProvider(
         quality: AudioQualityTier,
     ): PlaybackResolution = withContext(Dispatchers.IO) {
         val requested = quality.toNeteaseQuality()
-        val result = qualityClient.playbackSourceBlocking(track.requireNeteaseId(), requested)
+        val songId = track.requireNeteaseId()
+        val result = qualityClient.playbackSourceBlocking(songId, requested)
+        MusicQualityRuntime.recordActual(
+            songId = songId,
+            requested = requested,
+            actual = result.quality ?: requested,
+            bitrate = result.bitrate,
+            format = result.format,
+        )
         PlaybackResolution.Playable(
             url = result.url,
             requestedQuality = quality,
@@ -184,6 +193,7 @@ private fun MusicQuality.toTier(): AudioQualityTier = when (this) {
     MusicQuality.Lossless -> AudioQualityTier.Lossless
     MusicQuality.HiResolution -> AudioQualityTier.HiResolution
     MusicQuality.HighDefinitionSurround,
-    MusicQuality.ImmersiveSurround -> AudioQualityTier.Immersive
+    MusicQuality.ImmersiveSurround,
+    MusicQuality.Dolby -> AudioQualityTier.Immersive
     MusicQuality.UltraClearMaster -> AudioQualityTier.Master
 }

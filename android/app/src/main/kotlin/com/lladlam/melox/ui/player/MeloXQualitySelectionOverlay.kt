@@ -1,10 +1,9 @@
 package com.lladlam.melox.ui.player
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lladlam.melox.R
 import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.audio.MusicQualityPreferences
@@ -33,8 +31,8 @@ import com.lladlam.melox.playback.PlaybackTrackIdentity
 import com.lladlam.melox.playback.CrossProviderPlaybackRuntime
 import com.lladlam.melox.playback.ProviderPlaybackQualityRuntime
 import com.lladlam.melox.core.music.provider.PlaybackAccountStore
-import com.lladlam.melox.ui.glass.MeloXGlassButton
-import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
+import io.github.neoruaa.glasmio.ui.GlasmioButton
 import com.lladlam.melox.ui.meloXHaptic
 import com.lladlam.melox.ui.meloXSelectionHaptic
 import kotlinx.coroutines.delay
@@ -68,6 +66,9 @@ internal fun MeloXQualitySelectionOverlay(
     var providerActual by remember(state.mediaId, visible) {
         mutableStateOf(ProviderPlaybackQualityRuntime.actualFor(identity))
     }
+    var playbackBitrate by remember(state.mediaId, visible) {
+        mutableStateOf(songId?.let(MusicQualityRuntime::bitrateFor))
+    }
     var fallbackSource by remember(state.mediaId, visible) {
         mutableStateOf(CrossProviderPlaybackRuntime.sourceFor(songId))
     }
@@ -79,6 +80,7 @@ internal fun MeloXQualitySelectionOverlay(
         if (!visible) return@LaunchedEffect
         while (visible) {
             providerActual = ProviderPlaybackQualityRuntime.actualFor(identity)
+            playbackBitrate = songId?.let(MusicQualityRuntime::bitrateFor)
             delay(180L)
         }
     }
@@ -105,81 +107,86 @@ internal fun MeloXQualitySelectionOverlay(
         }
     }
 
-    BackHandler(enabled = visible, onBack = onDismiss)
-
     val selected = downloadedQuality ?: MusicQualityPreferences.read(context)
-    val actualQuality = when {
-        downloadedQuality != null -> downloadedQuality
-        source == MusicSource.Netease -> MusicQualityRuntime.actualFor(songId)
-            ?: providerActual?.toMusicQuality()
-            ?: selected
-        providerActual != null -> providerActual!!.toMusicQuality() ?: selected
-        else -> selected
-    }
+    val reportedQuality = downloadedQuality ?: MusicQualityRuntime.actualFor(songId)
+        ?: providerActual?.toMusicQuality()
+        ?: (selected.takeIf { it == MusicQuality.Dolby }?.playbackFallbacks?.getOrNull(1))
+    val actualQuality = reportedQuality ?: selected.takeUnless { it == MusicQuality.Dolby }
     val sourceLabel = when {
         downloadedQuality != null -> stringResource(R.string.player_quality_downloaded)
         fallbackSource != null -> stringResource(R.string.player_quality_actual_source, fallbackSource!!.displayName)
         source != MusicSource.Netease -> stringResource(R.string.player_quality_source, sourceId.displayName)
         else -> stringResource(R.string.player_quality_current_playback)
     }
-    val details = qualityDetails(
-        context = context,
-        resource = availability.resourceFor(actualQuality),
-        quality = actualQuality,
-        source = sourceId,
-        downloaded = downloadedQuality != null,
-    )
+    val details = actualQuality?.let { quality ->
+        qualityDetails(
+            context = context,
+            resource = availability.resourceFor(quality)?.let { metadata ->
+                val actualBitrate = if (source == MusicSource.Netease) playbackBitrate else null
+                if (actualBitrate != null) metadata.copy(bitrate = actualBitrate) else metadata
+            } ?: playbackBitrate?.let { bitrate ->
+                SongAudioResource(bitrate, null, null)
+            },
+            quality = quality,
+            source = sourceId,
+            downloaded = downloadedQuality != null,
+        )
+    }
 
     val haptic = meloXHaptic()
-    val panelForeground = androidx.compose.ui.graphics.Color.White
-    MeloXGlassCenterOverlay(
+    MeloXAlertDialog(
         visible = visible,
         onDismiss = onDismiss,
-    ) {
-        Text(
-            stringResource(R.string.player_quality_title),
-            style = MaterialTheme.typography.titleLarge,
-            color = panelForeground,
-        )
-        Text(
-            text = stringResource(R.string.player_quality_current, actualQuality.title),
-            modifier = Modifier.padding(top = 9.dp),
-            color = panelForeground.copy(alpha = 0.78f),
-            fontSize = 14.sp,
-        )
-        Text(
-            text = details,
-            modifier = Modifier.padding(top = 4.dp),
-            color = panelForeground.copy(alpha = 0.72f),
-            fontSize = 14.sp,
-        )
-        Text(
-            text = sourceLabel,
-            modifier = Modifier.padding(top = 4.dp),
-            color = panelForeground.copy(alpha = 0.56f),
-            fontSize = 12.sp,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        title = stringResource(R.string.player_quality_title),
+        buttons = emptyList(),
+    ) { close ->
+        val foreground = LocalContentColor.current
+        Column(Modifier.padding(horizontal = 8.dp).padding(bottom = 16.dp)) {
+            Text(
+                text = stringResource(
+                    R.string.player_quality_current,
+                    actualQuality?.title ?: stringResource(R.string.player_quality_unconfirmed),
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = foreground,
+            )
+            if (details != null) {
+                Text(
+                    text = details,
+                    modifier = Modifier.padding(top = 4.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = foreground.copy(alpha = 0.8f),
+                )
+            }
+            Text(
+                text = sourceLabel,
+                modifier = Modifier.padding(top = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = foreground.copy(alpha = 0.7f),
+            )
+        }
+        androidx.compose.foundation.layout.Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
         ) {
-            MeloXGlassButton(
+            GlasmioButton(
                 onClick = {
                     meloXSelectionHaptic(haptic)
-                    onDismiss()
-                    onOpenPlaybackSettings()
+                    close { onOpenPlaybackSettings() }
                 },
                 modifier = Modifier.weight(1f),
-                style = MeloXGlassButtonStyle.Bordered,
-            ) { Text(stringResource(R.string.player_quality_settings)) }
-            MeloXGlassButton(
+                emphasis = io.github.neoruaa.glasmio.glass.GlassEmphasis.Regular,
+                content = { Text(stringResource(R.string.player_quality_settings)) },
+            )
+            GlasmioButton(
                 onClick = {
                     meloXSelectionHaptic(haptic)
-                    onDismiss()
+                    close(onDismiss)
                 },
                 modifier = Modifier.weight(1f),
-                style = MeloXGlassButtonStyle.BorderedProminent,
-            ) { Text(stringResource(R.string.player_quality_confirm)) }
+                emphasis = io.github.neoruaa.glasmio.glass.GlassEmphasis.Prominent,
+                content = { Text(stringResource(R.string.player_quality_confirm)) },
+            )
         }
     }
 }
@@ -192,6 +199,7 @@ private fun SongAudioAvailability.resourceFor(quality: MusicQuality): SongAudioR
     MusicQuality.HighDefinitionSurround -> highDefinitionSurround
     MusicQuality.ImmersiveSurround -> immersiveSurround
     MusicQuality.UltraClearMaster -> ultraClearMaster
+    MusicQuality.Dolby -> dolby
 }
 
 private fun qualityDetails(
@@ -204,11 +212,13 @@ private fun qualityDetails(
     if (downloaded) return context.getString(R.string.player_quality_local_file)
     val details = buildList {
         resource?.bitrate?.let { add("${it / 1000} kbps") }
+
         resource?.sampleRate?.let { add("${it / 1_000.0} kHz") }
         when (quality) {
             MusicQuality.HighDefinitionSurround,
             MusicQuality.ImmersiveSurround,
             -> add(context.getString(R.string.player_quality_channels_51))
+            MusicQuality.Dolby -> add(context.getString(R.string.player_quality_channels_51))
             else -> if (source.builtIn == MusicSource.Netease) add(context.getString(R.string.player_quality_channels_2))
         }
     }
