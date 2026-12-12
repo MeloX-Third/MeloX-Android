@@ -49,9 +49,9 @@ The **Windows** and **Linux** editions are in their final verification stage. Th
 
 > MeloX Android is an unofficial open-source project. It is not affiliated with, partnered with, or authorized by NetEase Cloud Music, Xiaomi, Apple, or their related companies.
 
-## Current version: 0.7.5
+## Current version: 0.8.0
 
-`0.7.5` (versionCode **30**, 2026-11-17) completes the Apple Music appearance migration, adds the first-run appearance picker, download progress and MeloX Favorites, improves lyric recognition and fixes several layout/navigation issues.
+`0.8.0` (versionCode **31**, 2026-12-12) rolls up the cover-tinted and HDR lyric work, cross-window glass sampling, editable plugin playlists and the quality-negotiation fixes. The Apple Music appearance migration and the rest of the 0.7.5 scope stay as they were.
 
 - Apple Music UI: Home, Library, Explore, Artist and library secondary pages now use the migrated appearance, liquid glass, hero palette/reflection and page transitions. Dark page backgrounds are pure black.
 - Library: online section first; Local Music only contains downloads. Added download progress with Apple-style bars, saved albums, MeloX Favorites and batch downloads.
@@ -63,9 +63,9 @@ The **Windows** and **Linux** editions are in their final verification stage. Th
 - Version history: [CHANGELOG.md](CHANGELOG.md)
 - This release: [docs/releases/0.7.5.md](docs/releases/0.7.5.md)
 
-## What's new since 0.7.5
+## 0.8.0 highlights
 
-`0.7.5` is still the released build; everything below is on `main` and has not been tagged yet.
+Everything below shipped in `0.8.0`.
 
 - **Lyrics.** Backing vocals are attached to their lead line with their own window, and the three regressions around them are fixed (row dimming while the backing sings, never collapsing, never lighting up once the lead line ended). Translation matching was rewritten, the cascade got a minimum scroll duration plus ease-out, sung characters mix 30% of the cover's dominant colour, the sweep interpolates between player callbacks, and Android 14+ can highlight the sung line in HDR (up to 2.2x SDR white). The lyrics detail page also gained system / floating lyric entries.
 - **Playback.** Audio offload, screen-off polling throttled, fast-skip debounce, persisted queue order, AutoMix aligned with iOS, Hi-Res+ entitlement flags and Dolby/master fallbacks that report the negotiated tier and bitrate instead of "unconfirmed".
