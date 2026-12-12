@@ -110,7 +110,9 @@ fun MeloXBottomSearchToolbar(
             value = value,
             onValueChange = onValueChange,
             modifier = Modifier.weight(1f),
-            placeholder = { Text(placeholder, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f)) },
+            placeholder = placeholder,
+            // 外层已经画了胶囊，别再套一层 Glasmio 材质。
+            useGlasmioMaterial = false,
         )
         MeloXGlassIconButton(MeloXSymbol.Xmark, onClose, contentDescription = "关闭搜索")
     }

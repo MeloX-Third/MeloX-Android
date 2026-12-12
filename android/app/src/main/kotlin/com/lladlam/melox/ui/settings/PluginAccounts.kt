@@ -207,7 +207,7 @@ private fun PluginAccountContent(manifest: PluginManifest, manager: PluginManage
                 label,
                 { label = it },
                 Modifier.fillMaxWidth(),
-                placeholder = { Text("账号名称") },
+                placeholder = "账号名称",
                 enabled = !busy,
             )
             when (authentication.type) {
@@ -216,7 +216,7 @@ private fun PluginAccountContent(manifest: PluginManifest, manager: PluginManage
                         token,
                         { token = it },
                         Modifier.fillMaxWidth(),
-                        placeholder = { Text(if (authentication.header.equals("Cookie", true)) authentication.prefix.removeSuffix("=") else "API Token") },
+                        placeholder = if (authentication.header.equals("Cookie", true)) authentication.prefix.removeSuffix("=") else "API Token",
                         enabled = !busy,
                         visualTransformation = PasswordVisualTransformation(),
                     )
@@ -240,7 +240,7 @@ private fun PluginAccountContent(manifest: PluginManifest, manager: PluginManage
                             token,
                             { token = it },
                             Modifier.fillMaxWidth(),
-                            placeholder = { Text("粘贴完整 Cookie（自动提取 ${authentication.fields.joinToString()}）") },
+                            placeholder = "粘贴完整 Cookie（自动提取 ${authentication.fields.joinToString()}）",
                             enabled = !busy,
                             visualTransformation = PasswordVisualTransformation(),
                         )
@@ -268,7 +268,7 @@ private fun PluginAccountContent(manifest: PluginManifest, manager: PluginManage
                                 sessionFields[field].orEmpty(),
                                 { sessionFields[field] = it },
                                 Modifier.fillMaxWidth(),
-                                placeholder = { Text(field) },
+                                placeholder = field,
                                 enabled = !busy,
                                 visualTransformation = PasswordVisualTransformation(),
                             )

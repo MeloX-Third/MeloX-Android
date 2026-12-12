@@ -1,5 +1,6 @@
 package com.lladlam.melox.ui.glass
 
+import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
@@ -32,6 +33,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.SolidColor
+import io.github.neoruaa.glasmio.ui.GlasmioSwitch
+import io.github.neoruaa.glasmio.ui.GlasmioTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -186,9 +189,33 @@ fun MeloXGlassIconButton(
     }
 }
 
-/** Compact iOS-style switch used by settings and provider controls. */
+/**
+ * Compact iOS-style switch used by settings and provider controls.
+ *
+ * Android 12+ 走 Glasmio 的原生 control-lens（按压形变 + 折射都在库内），
+ * 12 以下保留本文件里的手写实现。
+ */
 @Composable
 fun MeloXGlassToggle(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    if (MeloXGlasmioComponents.switchEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        GlasmioSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = modifier,
+            enabled = enabled,
+        )
+    } else {
+        MeloXLegacyGlassToggle(checked, onCheckedChange, enabled, modifier)
+    }
+}
+
+@Composable
+private fun MeloXLegacyGlassToggle(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true,
@@ -364,12 +391,79 @@ fun MeloXGlassToggle(
     }
 }
 
+/**
+ * Glass text field.
+ *
+ * Android 12+ 走 Glasmio 的原生输入框（自带材质与聚焦反馈）；两种情况仍用本文件
+ * 的手写实现：
+ * ① Android 11 及以下；
+ * ② 调用方传了 `leadingContent`（Glasmio 的输入框只有 trailing 槽，把图标塞在胶囊
+ *    外面会错位 —— 搜索框那种「左放大镜」的形态继续用旧实现）。
+ *
+ * ⚠ 占位符是**字符串**而不是 composable：库只收字符串。调用方要给占位文字上色 /
+ *   多行的，请改用 `placeholderText` 之外的排版（或直接放弃自定义样式）。
+ */
 @Composable
 fun MeloXGlassTextField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    placeholder: @Composable (() -> Unit)? = null,
+    placeholder: String? = null,
+    leadingContent: @Composable (() -> Unit)? = null,
+    trailingContent: @Composable (() -> Unit)? = null,
+    enabled: Boolean = true,
+    singleLine: Boolean = true,
+    textStyle: TextStyle = TextStyle.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    onFocusChanged: ((Boolean) -> Unit)? = null,
+    /**
+     * 外层已经有一块玻璃面（例如搜索栏自己画了胶囊）时传 false：否则会套两层材质。
+     */
+    useGlasmioMaterial: Boolean = true,
+) {
+    val useGlasmio = MeloXGlasmioComponents.textFieldEnabled && useGlasmioMaterial &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        androidx.compose.ui.platform.LocalView.current.isHardwareAccelerated &&
+        leadingContent == null
+    if (useGlasmio) {
+        GlasmioTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = modifier,
+            placeholder = placeholder.orEmpty(),
+            enabled = enabled,
+            trailing = trailingContent,
+            visualTransformation = visualTransformation,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+        )
+    } else {
+        MeloXLegacyGlassTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = modifier,
+            placeholder = placeholder,
+            leadingContent = leadingContent,
+            trailingContent = trailingContent,
+            enabled = enabled,
+            singleLine = singleLine,
+            textStyle = textStyle,
+            visualTransformation = visualTransformation,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+            onFocusChanged = onFocusChanged,
+        )
+    }
+}
+
+@Composable
+private fun MeloXLegacyGlassTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
     leadingContent: @Composable (() -> Unit)? = null,
     trailingContent: @Composable (() -> Unit)? = null,
     enabled: Boolean = true,
@@ -421,7 +515,14 @@ fun MeloXGlassTextField(
                 .onFocusChanged { onFocusChanged?.invoke(it.isFocused) },
             decorationBox = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
-                    if (value.isBlank()) placeholder?.invoke()
+                    if (value.isBlank() && !placeholder.isNullOrBlank()) {
+                        Text(
+                            text = placeholder,
+                            style = resolvedTextStyle.merge(
+                                TextStyle(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f)),
+                            ),
+                        )
+                    }
                     innerTextField()
                 }
             },

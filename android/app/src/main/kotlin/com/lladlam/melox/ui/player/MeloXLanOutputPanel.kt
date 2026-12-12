@@ -328,7 +328,7 @@ internal fun MeloXLanOutputPanel(
         MeloXGlassTextField(
             value = pin,
             onValueChange = { pin = it.filter(Char::isDigit).take(4) },
-            placeholder = { Text(stringResource(R.string.lan_pin_hint_short)) },
+            placeholder = stringResource(R.string.lan_pin_hint_short),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
         )
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

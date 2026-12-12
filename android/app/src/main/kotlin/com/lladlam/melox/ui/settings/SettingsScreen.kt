@@ -454,7 +454,7 @@ private fun SettingsSearchField(value: String, onValueChange: (String) -> Unit) 
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = .55f),
             )
         },
-        placeholder = { Text(stringResource(R.string.settings_search_placeholder), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f), fontSize = 16.sp) },
+        placeholder = stringResource(R.string.settings_search_placeholder),
         textStyle = androidx.compose.ui.text.TextStyle(
             color = MaterialTheme.colorScheme.onSurface,
             fontSize = 16.sp,
@@ -1077,7 +1077,7 @@ private fun LanSettings(context: android.content.Context) {
         MeloXGlassTextField(
             value = portText,
             onValueChange = { value -> portText = value.filter(Char::isDigit).take(5) },
-            placeholder = { Text("47831") },
+            placeholder = "47831",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2946,7 +2946,7 @@ private fun ListenTogetherSettings(context: android.content.Context) {
         MeloXGlassTextField(
             value = invitation,
             onValueChange = { invitation = it },
-            placeholder = { Text(stringResource(R.string.settings_listen_paste), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .4f)) },
+            placeholder = stringResource(R.string.settings_listen_paste),
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(10.dp))

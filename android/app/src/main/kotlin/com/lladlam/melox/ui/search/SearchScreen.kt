@@ -1090,13 +1090,7 @@ private fun SearchField(
                 contentDescription = stringResource(if (focused) R.string.action_back else R.string.tab_search),
             )
         },
-        placeholder = {
-            Text(
-                stringResource(R.string.search_placeholder),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f),
-                fontSize = 17.sp,
-            )
-        },
+        placeholder = stringResource(R.string.search_placeholder),
         trailingContent = {
             Row {
                 if (value.isNotBlank()) {

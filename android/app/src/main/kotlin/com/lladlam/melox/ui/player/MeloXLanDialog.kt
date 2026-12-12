@@ -220,7 +220,7 @@ internal fun MeloXLanDialog(
                 MeloXGlassTextField(
                     value = pin,
                     onValueChange = { value -> pin = value.filter(Char::isDigit).take(4) },
-                    placeholder = { Text(stringResource(R.string.lan_pin_hint_short)) },
+                    placeholder = stringResource(R.string.lan_pin_hint_short),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

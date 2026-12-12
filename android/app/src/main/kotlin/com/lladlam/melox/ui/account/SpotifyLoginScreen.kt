@@ -96,7 +96,7 @@ fun SpotifyLoginScreen(onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
                 value = clientIdInput,
                 onValueChange = { clientIdInput = it },
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(stringResource(R.string.account_spotify_client_placeholder), maxLines = 1) },
+                placeholder = stringResource(R.string.account_spotify_client_placeholder),
                 singleLine = true,
             )
             if (clientIdInput.isNotBlank()) {

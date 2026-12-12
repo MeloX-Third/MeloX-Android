@@ -99,7 +99,7 @@ private fun ResolverSettingsDialog(kind: ResolverKind, onDismiss: () -> Unit, on
             }
             Text(stringResource(R.string.provider_resolver_endpoint), Modifier.padding(top = 12.dp))
             MeloXGlassTextField(endpoint, { endpoint = it }, Modifier.fillMaxWidth(), enabled = !busy,
-                placeholder = { Text(if (kind == ResolverKind.Meting) "https://example.com/api.php" else "https://example.com") })
+                placeholder = if (kind == ResolverKind.Meting) "https://example.com/api.php" else "https://example.com")
             if (kind != ResolverKind.Unm) {
                 OutlinedTextField(
                     value = credential, onValueChange = { credential = it }, enabled = !busy,
@@ -113,7 +113,7 @@ private fun ResolverSettingsDialog(kind: ResolverKind, onDismiss: () -> Unit, on
             }
             Text(stringResource(R.string.provider_resolver_test_help, ResolverTestSongId.toString()), Modifier.padding(top = 14.dp))
             MeloXGlassTextField(songId, { songId = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(), enabled = !busy,
-                placeholder = { Text(stringResource(R.string.provider_resolver_song_id)) })
+                placeholder = stringResource(R.string.provider_resolver_song_id))
             MeloXGlassButton(
                 onClick = {
                     val id = songId.toLongOrNull()

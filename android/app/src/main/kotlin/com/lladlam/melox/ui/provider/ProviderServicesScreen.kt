@@ -617,7 +617,7 @@ fun ProviderServicesScreen(
             value = lxImportUrl,
             onValueChange = { lxImportUrl = it },
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            placeholder = { Text("https://.../source.js") },
+            placeholder = "https://.../source.js",
             singleLine = true,
         )
         lxImportError?.let {
@@ -663,9 +663,9 @@ fun ProviderServicesScreen(
     }
     MeloXAlertDialog(visible = showJellyfinDialog, dismissEnabled = !jellyfinBusy, onDismiss = { if (!jellyfinBusy) showJellyfinDialog = false }, title = stringResource(R.string.provider_connect_jellyfin)) {
         Text(stringResource(R.string.provider_jellyfin_hint), modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f), fontSize = 13.sp, lineHeight = 19.sp)
-        MeloXGlassTextField(jellyfinServerUrl, { jellyfinServerUrl = it }, Modifier.fillMaxWidth().padding(top = 12.dp), placeholder = { Text("https://music.example.com") }, singleLine = true)
-        MeloXGlassTextField(jellyfinUsername, { jellyfinUsername = it }, Modifier.fillMaxWidth().padding(top = 10.dp), placeholder = { Text(stringResource(R.string.provider_username)) }, singleLine = true)
-        MeloXGlassTextField(jellyfinPassword, { jellyfinPassword = it }, Modifier.fillMaxWidth().padding(top = 10.dp), placeholder = { Text(stringResource(R.string.provider_password)) }, singleLine = true)
+        MeloXGlassTextField(jellyfinServerUrl, { jellyfinServerUrl = it }, Modifier.fillMaxWidth().padding(top = 12.dp), placeholder = "https://music.example.com", singleLine = true)
+        MeloXGlassTextField(jellyfinUsername, { jellyfinUsername = it }, Modifier.fillMaxWidth().padding(top = 10.dp), placeholder = stringResource(R.string.provider_username), singleLine = true)
+        MeloXGlassTextField(jellyfinPassword, { jellyfinPassword = it }, Modifier.fillMaxWidth().padding(top = 10.dp), placeholder = stringResource(R.string.provider_password), singleLine = true)
         Row(
             Modifier.fillMaxWidth().padding(top = 10.dp).clickable { jellyfinTrustServer = !jellyfinTrustServer },
             verticalAlignment = Alignment.CenterVertically,

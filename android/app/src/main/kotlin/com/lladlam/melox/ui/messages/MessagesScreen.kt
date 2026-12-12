@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -59,6 +60,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lladlam.melox.ui.glass.MeloXGlasmioComponents
+import io.github.neoruaa.glasmio.ui.GlasmioMessageBubble
 import coil3.compose.AsyncImage
 import com.kyant.shapes.Capsule
 import com.lladlam.melox.R
@@ -677,6 +680,35 @@ private fun MessageBubble(
             ),
             legacyHideAnchor = false,
         ) { openMenu ->
+            // 气泡内容（资源卡片 + 文本+时间）两种实现共用。
+            val bubbleBody: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+                message.resource?.let { MessageResourceCard(it, outgoing) }
+                if (message.text.isNotBlank()) Text(
+                    message.text,
+                    color = contentColor,
+                    fontSize = 15.sp,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.padding(top = if (message.resource == null) 0.dp else 8.dp),
+                )
+            }
+            if (MeloXGlasmioComponents.messageBubbleEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                GlasmioMessageBubble(
+                    outgoing = outgoing,
+                    modifier = Modifier
+                        .widthIn(max = 320.dp)
+                        .combinedClickable(onClick = {}, onLongClick = openMenu),
+                    color = bubbleColor,
+                    contentColor = contentColor,
+                    showTail = true,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        start = 13.dp,
+                        end = 13.dp,
+                        top = 9.dp,
+                        bottom = 9.dp,
+                    ),
+                    content = bubbleBody,
+                )
+            } else {
             Column(
                 modifier = Modifier
                     .widthIn(max = 320.dp)
@@ -708,15 +740,8 @@ private fun MessageBubble(
                     .combinedClickable(onClick = {}, onLongClick = openMenu)
                     .padding(start = if (outgoing) 13.dp else 37.dp, end = if (outgoing) 37.dp else 13.dp)
                     .padding(top = 9.dp, bottom = 23.dp),
-            ) {
-                message.resource?.let { MessageResourceCard(it, outgoing) }
-                if (message.text.isNotBlank()) Text(
-                    message.text,
-                    color = contentColor,
-                    fontSize = 15.sp,
-                    lineHeight = 18.sp,
-                    modifier = Modifier.padding(top = if (message.resource == null) 0.dp else 8.dp),
-                )
+                content = bubbleBody,
+            )
             }
         }
     }
