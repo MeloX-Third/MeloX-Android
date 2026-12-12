@@ -17,6 +17,25 @@
   Native Android port of MeloX, built with Kotlin and Jetpack Compose
 </p>
 
+## Screenshots
+
+Captured on a Xiaomi 2602BRT18C (HyperOS 4.0.5, Android 17) running `0.7.5`; the interface language is Simplified Chinese.
+
+| Home | Library | Settings |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/01-home.jpg" width="230" alt="Home screen"> | <img src="docs/screenshots/02-library.jpg" width="230" alt="Library screen"> | <img src="docs/screenshots/03-settings.jpg" width="230" alt="Settings screen"> |
+| Greeting title with For You and daily recommendations, floating mini player, glass tab bar and the floating search button. | Online section first, then local music (downloads only); each row opens its own list page. | Account card, grouped app settings, in-page settings search, mini player and tab bar. |
+
+| Playlist detail | Lyrics (portrait) |
+|:---:|:---:|
+| <img src="docs/screenshots/04-playlist-detail.jpg" width="230" alt="Playlist detail"> | <img src="docs/screenshots/05-lyrics-portrait.jpg" width="230" alt="Lyrics in portrait"> |
+| Liked Music: hero artwork with a glass back button, share and more, track count, shuffle/play, and the current track in the accent color. | Word-by-word highlight with translation, distance-based blur on the neighbouring lines, progress bar, negotiated quality badge (Hi-Res) and transport controls. |
+
+| Lyrics (landscape) | Split screen |
+|:---:|:---:|
+| <img src="docs/screenshots/06-lyrics-landscape.jpg" width="430" alt="Lyrics in landscape"> | <img src="docs/screenshots/07-split-screen.jpg" width="430" alt="Split screen mode"> |
+| Landscape player: cover on the left, enlarged current line plus translation on the right, trailing lines blurred by distance. | Split-screen mode keeps a primary page and a secondary settings page side by side, with the navigation bar and mini player pinned to the corners chosen in Settings. |
+
 ## Other platform editions
 
 The **Windows** and **Linux** editions are in their final verification stage. The **Wear OS** watch edition is made by OnlineMo. Please Star these projects:

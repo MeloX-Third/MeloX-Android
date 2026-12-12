@@ -17,6 +17,25 @@
   使用 Kotlin + Jetpack Compose 构建的弥乐原生 Android 迁移版
 </p>
 
+## 实机截图
+
+截图取自 Xiaomi 2602BRT18C（HyperOS 4.0.5 / Android 17）上运行的 `0.7.5`，界面语言为简体中文。
+
+| 主页 | 资料库 | 设置 |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/01-home.jpg" width="230" alt="主页"> | <img src="docs/screenshots/02-library.jpg" width="230" alt="资料库"> | <img src="docs/screenshots/03-settings.jpg" width="230" alt="设置"> |
+| 随时间变化的问候大标题、「为你推荐」与「每日推荐」、悬浮迷你播放器、玻璃底部标签栏和右下角搜索键。 | 在线音乐在前、本地音乐（仅下载内容）在后，每一行进入各自的列表页。 | 账号卡片、分组应用设置、页内设置搜索，以及迷你播放器与标签栏。 |
+
+| 歌单详情 | 竖屏歌词 |
+|:---:|:---:|
+| <img src="docs/screenshots/04-playlist-detail.jpg" width="230" alt="歌单详情"> | <img src="docs/screenshots/05-lyrics-portrait.jpg" width="230" alt="竖屏歌词"> |
+| 「我喜欢的音乐」：玻璃返回／分享／更多圆形按钮、曲目数与播放次数、随机与播放按钮，当前曲目以强调色高亮。 | 逐字点亮 + 翻译，相邻行按距离模糊，进度条、协商后的音质标签（Hi-Res）与传输控制键。 |
+
+| 横屏歌词 | 横屏分屏模式 |
+|:---:|:---:|
+| <img src="docs/screenshots/06-lyrics-landscape.jpg" width="430" alt="横屏歌词"> | <img src="docs/screenshots/07-split-screen.jpg" width="430" alt="横屏分屏模式"> |
+| 横屏播放页：左侧封面，右侧放大当前行并显示翻译，远处行按距离模糊。 | 分屏模式下左侧为一级页、右侧为二级页（此图为「通用」设置），导航栏与迷你播放器按设置固定在左下／右下。 |
+
 ## 其他平台版本
 
 **Windows** 与 **Linux** 版本已处于最终验证阶段；**Wear OS** 手表版本由 OnlineMo 制作。欢迎 Star 这些项目：
