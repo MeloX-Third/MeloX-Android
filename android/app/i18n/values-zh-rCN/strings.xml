@@ -1410,6 +1410,13 @@
     <string name="settings_lyrics_word_by_word">逐字歌词（YRC）</string>
     <string name="settings_lyrics_pseudo_timing">普通 LRC 生成逐字时间</string>
     <string name="settings_lyrics_pseudo_timing_note">按 Unicode 字素分配行时长，不覆盖真实 YRC。</string>
+    <string name="settings_lyrics_sung_tint">已唱歌词随封面上色</string>
+    <string name="settings_lyrics_sung_tint_note">已唱的字混入 30% 封面主色，而不是纯白，于是每首歌的高亮颜色都不同。</string>
+    <string name="settings_lyrics_smooth_position">逐字扫光平滑推进</string>
+    <string name="settings_lyrics_smooth_position_note">在播放器两次回调之间插值歌词位置，120Hz 屏上的扫光不再一顿一顿。</string>
+    <string name="settings_lyrics_hdr">歌词 HDR 高光</string>
+    <string name="settings_lyrics_hdr_note">Android 14 以上把窗口切到 HDR，已唱的字可以比 SDR 白更亮；屏幕不支持时自动退回普通渲染。</string>
+    <string name="settings_lyrics_hdr_strength">HDR 高光强度</string>
     <string name="settings_lyrics_tap_seek">点击歌词跳转进度</string>
     <string name="settings_lyrics_long_press_share">长按歌词分享</string>
     <string name="settings_lyrics_interlude">间奏倒计时</string>

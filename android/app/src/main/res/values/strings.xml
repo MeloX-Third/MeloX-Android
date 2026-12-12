@@ -1463,6 +1463,13 @@
     <string name="settings_lyrics_pseudo_timing_note">Splits each line by Unicode grapheme. Real YRC timing is left unchanged.</string>
     <string name="settings_lyrics_recognition_fallback">使用听歌识曲识别歌词</string>
     <string name="settings_lyrics_recognition_fallback_note">所有歌词源都失败时，从当前音源解析音频文件，随机截取两段 3 秒音频发送到听歌识曲，再用识别结果查找歌词。</string>
+    <string name="settings_lyrics_sung_tint">Tint sung lyrics with the cover</string>
+    <string name="settings_lyrics_sung_tint_note">Sung characters mix 30% of the cover\'s dominant colour instead of pure white, so each song paints its own highlight.</string>
+    <string name="settings_lyrics_smooth_position">Smooth word-by-word sweep</string>
+    <string name="settings_lyrics_smooth_position_note">Interpolates the lyric position between player callbacks so the sweep keeps moving on 120 Hz screens instead of stepping.</string>
+    <string name="settings_lyrics_hdr">HDR lyric highlight</string>
+    <string name="settings_lyrics_hdr_note">Switches the window to HDR on Android 14+ so the sung line can go brighter than SDR white. Falls back to the normal rendering when the display does not support it.</string>
+    <string name="settings_lyrics_hdr_strength">HDR highlight strength</string>
     <string name="settings_lyrics_tap_seek">Tap a line to seek</string>
     <string name="settings_lyrics_long_press_share">Long-press a line to share</string>
     <string name="settings_lyrics_interlude">Interlude countdown</string>

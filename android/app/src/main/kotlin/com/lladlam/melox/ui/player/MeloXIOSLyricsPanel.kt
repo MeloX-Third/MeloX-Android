@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -780,9 +781,24 @@ private fun MeloXAppleMusicLyricsPanel(
     }
     var colorHighlightedIndex by remember(document) { mutableIntStateOf(highlightedIndex) }
     var activeTimedLineIndexes by remember(document) { mutableStateOf(emptySet<Int>()) }
+    // B：帧内插值。播放器回报的位置是离散的，逐字扫光直接吃它会在两次回调之间停顿。
+    val smoothPosition = remember(mediaId) { MeloXLyricSmoothPosition() }
     val playbackTimeProvider = remember(mediaId, timedAdvanceMs) {
-        { renderedPositionState.longValue + timedAdvanceMs }
+        {
+            val real = renderedPositionState.longValue
+            val position = if (MeloXSettingsRuntime.lyricSmoothPosition) {
+                smoothPosition.read(real, state.isPlaying, 1f)
+            } else {
+                real
+            }
+            position + timedAdvanceMs
+        }
     }
+    // A：已唱字随封面上色；C：HDR 高光（API 34+ 且开关打开才动窗口）。
+    val sungColor = rememberLyricSungColor(state.artworkUrl)
+    val hdrEnabled = MeloXSettingsRuntime.lyricHdrEffect && MeloXLyricHdr.isSupported()
+    MeloXLyricHdrWindow(hdrEnabled)
+    val hdrBoost = if (hdrEnabled) MeloXLyricHdr.boost(MeloXSettingsRuntime.lyricHdrStrength) else 1f
 
     // Update the line index only when it actually changes. The per-frame time is
     // read later from Canvas, so the 60 Hz clock invalidates drawing rather than
@@ -1565,8 +1581,11 @@ private fun MeloXAppleMusicLyricsPanel(
                 val edgeFadeTopPx = with(density) { edgeFadeTop.toPx() }
                 val edgeFadeBottomPx = with(density) { edgeFadeBottom.toPx() }
                 val edgeFadeTerminalPx = with(density) { edgeFadeBottomTerminal.toPx() }
-                val hasEdgeFade = edgeFadeTopPx > 0f || edgeFadeBottomPx > 0f ||
-                    edgeFadeTerminalPx > 0f
+                // ⚠ HDR 生效时不能走 `CompositingStrategy.Offscreen` 的渐隐遮罩：
+                //   离屏图层是 8 位，会把超过 SDR 白的高光截断（Sonify 用逐行 alpha 绕开，
+                //   我们这里先整块关掉渐隐，观感差异只在最上/最下几行）。
+                val hasEdgeFade = (edgeFadeTopPx > 0f || edgeFadeBottomPx > 0f ||
+                    edgeFadeTerminalPx > 0f) && hdrBoost <= 1.001f
                 Layout(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1773,6 +1792,8 @@ private fun MeloXAppleMusicLyricsPanel(
                             visualOffsetPx = visualOffset,
                             // 伴唱在唱时整行常亮，不再跟着主歌词的时间窗变暗。
                             rowAlpha = if (accompanimentActive) 1f else quantizedRowAlpha,
+                            sungColor = sungColor,
+                            hdrBoost = hdrBoost,
                             // ★ 2026-11-03（第 31 轮）：传**平滑后**的半径。`distanceBlur` 与
                             //   `focusBlur` 已经在 `smoothBlurDp` 里取过 `max`，而下游只做
                             //   `max(distanceBlurDp, focusBlurDp, edgeBlurDp)`，所以这里
@@ -1926,6 +1947,8 @@ private fun meloxQuantizeLayerScale(scale: Float): Float {
 private fun MeloXUpstreamLyricLine(
     line: LyricLine,
     playbackTimeProvider: () -> Long,
+    sungColor: Color = Color.White,
+    hdrBoost: Float = 1f,
     supportsTimedLyrics: Boolean,
     fontScale: Float,
     reduceMotion: Boolean,
@@ -2034,6 +2057,8 @@ private fun MeloXUpstreamLyricLine(
                 renderingQuality = renderingQuality,
                 softBlurDp = quantizedBlur,
                 modifier = leadOpacity.fillMaxWidth(),
+                sungColor = sungColor,
+                hdrBoost = hdrBoost,
             )
         }
 
@@ -2613,6 +2638,9 @@ private fun MeloXGlyphLyricText(
     renderingQuality: MeloXLyricsRenderingQuality,
     softBlurDp: Float = 0f,
     modifier: Modifier = Modifier,
+    // A：已唱字的颜色（白 / 封面混色）；C：>1 时用 HDR shader 画超出 SDR 白的高光。
+    sungColor: Color = Color.White,
+    hdrBoost: Float = 1f,
 ) {
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val flipped = line.agent?.alignment == com.lladlam.melox.core.lyrics.LyricAgentAlignment.Flipped
@@ -2696,6 +2724,10 @@ private fun MeloXGlyphLyricText(
                     Typeface.create(fontTypeface, if (lyricWeight.weight >= 600) Typeface.BOLD else Typeface.NORMAL)
                 }
             }
+        }
+        val sungArgb = sungColor.toArgb()
+        val hdrShader = remember(sungArgb, hdrBoost) {
+            MeloXLyricHdr.shader(sungArgb, hdrBoost)
         }
         val blurMask = remember(softBlurDp, density) {
             val radiusPx = with(density) { softBlurDp.dp.toPx() }
@@ -2794,11 +2826,11 @@ private fun MeloXGlyphLyricText(
                 if (rowReveal > 0f) {
                     if (isRtl) {
                         clipRect(left = size.width * (1f - rowReveal)) {
-                            drawText(layout, color = Color.White)
+                            drawText(layout, color = sungColor)
                         }
                     } else {
                         clipRect(right = size.width * rowReveal) {
-                            drawText(layout, color = Color.White)
+                            drawText(layout, color = sungColor)
                         }
                     }
                 }
@@ -2829,11 +2861,14 @@ private fun MeloXGlyphLyricText(
                         pivot = bounds.center,
                     )
                 }) {
-                    fun drawGlyph(alpha: Float) {
+                    fun drawGlyph(alpha: Float, lifted: Boolean = false) {
                         // The measured position and baseline come from the
                         // complete Compose layout, but only this glyph is
                         // rasterized. Both layers share this transformed
                         // coordinate space, matching MeloX iOS's runContext.
+                        glyphPaint.color = sungArgb
+                        // 只有「已唱」那一层走高光；未唱底字保持普通白，避免整行发亮。
+                        glyphPaint.shader = if (lifted) hdrShader else null
                         glyphPaint.alpha = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
                         drawContext.canvas.nativeCanvas.drawText(
                             glyph.text,
@@ -2910,7 +2945,8 @@ private fun MeloXGlyphLyricText(
                                     right = solidRight,
                                     bottom = bounds.bottom,
                                 ) {
-                                    drawGlyph(alpha)
+                                    // 已唱层走高光（HDR 时用扩展亮度 shader）。
+                                    drawGlyph(alpha, lifted = true)
                                 }
                             }
 

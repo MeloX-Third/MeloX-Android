@@ -278,6 +278,18 @@ object MeloXSettingsRuntime {
         internal set
     var lyricGlowEnabled by mutableStateOf(true)
         internal set
+    /** 已唱字是否随封面主色（Sonify 的 30% 混色做法）。 */
+    var lyricSungCoverTint by mutableStateOf(true)
+        internal set
+    /** 歌词位置是否做帧内插值（让逐字扫光在两次播放器回调之间也连续推进）。 */
+    var lyricSmoothPosition by mutableStateOf(true)
+        internal set
+    /** 歌词页真 HDR 高光开关（API 34+ 才有意义）。 */
+    var lyricHdrEffect by mutableStateOf(false)
+        internal set
+    /** HDR 强度 0..1，映射到 1..2.2 倍 SDR 白。 */
+    var lyricHdrStrength by mutableStateOf(.6f)
+        internal set
     var lyricLongToneStrength by mutableStateOf(1f)
         internal set
     var lyricWordBounceEnabled by mutableStateOf(false)
@@ -651,6 +663,10 @@ object MeloXSettingsRuntime {
         lyricFocusScale = MeloXSettingsPreferences.float(app, "lyrics_focus_scale", 1.02f).coerceIn(1f, 1.08f)
         lyricInactiveOpacity = MeloXSettingsPreferences.float(app, "lyrics_inactive_opacity", .42f).coerceIn(.15f, .65f)
         lyricGlowStrength = MeloXSettingsPreferences.float(app, "lyrics_glow_strength", 1f).coerceIn(0f, 1.5f)
+        lyricSungCoverTint = MeloXSettingsPreferences.boolean(app, "lyrics_sung_cover_tint", true)
+        lyricSmoothPosition = MeloXSettingsPreferences.boolean(app, "lyrics_smooth_position", true)
+        lyricHdrEffect = MeloXSettingsPreferences.boolean(app, "lyrics_hdr_effect", false)
+        lyricHdrStrength = MeloXSettingsPreferences.float(app, "lyrics_hdr_strength", .6f).coerceIn(0f, 1f)
         lyricGlowEnabled = MeloXSettingsPreferences.boolean(app, "lyrics_glow_enabled", true)
         lyricLongToneStrength = MeloXSettingsPreferences.float(app, "lyrics_long_tone_strength", 1f).coerceIn(0f, 1.5f)
         lyricWordBounceEnabled = MeloXSettingsPreferences.boolean(app, "lyrics_word_bounce_enabled", false)
@@ -1033,6 +1049,10 @@ object MeloXSettingsPreferences {
             "lyrics_focus_scale" -> MeloXSettingsRuntime.lyricFocusScale = value.coerceIn(1f, 1.08f)
             "lyrics_inactive_opacity" -> MeloXSettingsRuntime.lyricInactiveOpacity = value.coerceIn(.15f, .65f)
             "lyrics_glow_strength" -> MeloXSettingsRuntime.lyricGlowStrength = value.coerceIn(0f, 1.5f)
+            "lyrics_sung_cover_tint" -> MeloXSettingsRuntime.lyricSungCoverTint = value > 0f
+            "lyrics_smooth_position" -> MeloXSettingsRuntime.lyricSmoothPosition = value > 0f
+            "lyrics_hdr_effect" -> MeloXSettingsRuntime.lyricHdrEffect = value > 0f
+            "lyrics_hdr_strength" -> MeloXSettingsRuntime.lyricHdrStrength = value.coerceIn(0f, 1f)
             "lyrics_long_tone_strength" -> MeloXSettingsRuntime.lyricLongToneStrength = value.coerceIn(0f, 1.5f)
             "lyrics_highlight_gradient_width" -> MeloXSettingsRuntime.lyricHighlightGradientWidth = value.coerceIn(.4f, 3f)
             "lyrics_highlight_gradient_reduction" -> MeloXSettingsRuntime.lyricHighlightGradientReduction = value.coerceIn(0f, 1f)

@@ -2174,6 +2174,38 @@ private fun LyricsSettings(context: android.content.Context, source: MusicSource
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_qq_bracket_backing), "lyrics_qq_bracket_backing", false, stringResource(R.string.settings_lyrics_qq_bracket_backing_note), grouped = true)
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_tap_seek), "lyrics_tap_seek", true, grouped = true)
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_long_press_share), "lyrics_long_press_share", true, grouped = true)
+        SettingsToggleRow(
+            context,
+            stringResource(R.string.settings_lyrics_sung_tint),
+            "lyrics_sung_cover_tint",
+            true,
+            stringResource(R.string.settings_lyrics_sung_tint_note),
+            grouped = true,
+        )
+        SettingsToggleRow(
+            context,
+            stringResource(R.string.settings_lyrics_smooth_position),
+            "lyrics_smooth_position",
+            true,
+            stringResource(R.string.settings_lyrics_smooth_position_note),
+            grouped = true,
+        )
+        SettingsToggleRow(
+            context,
+            stringResource(R.string.settings_lyrics_hdr),
+            "lyrics_hdr_effect",
+            false,
+            stringResource(R.string.settings_lyrics_hdr_note),
+            grouped = true,
+        )
+        PreferenceFloatSlider(
+            context,
+            stringResource(R.string.settings_lyrics_hdr_strength),
+            "lyrics_hdr_strength",
+            .6f,
+            0f..1f,
+            89,
+        ) { "${(it * 100).toInt()}%" }
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_interlude), "lyrics_interlude_countdown", true, stringResource(R.string.settings_lyrics_interlude_note), grouped = true)
         SettingsToggleRow(context, stringResource(R.string.settings_lyrics_auto_follow), "lyrics_auto_follow", true, grouped = true)
         LyricsChoiceSetting(context, stringResource(R.string.settings_lyrics_follow_delay), "lyrics_follow_delay_ms", 3_000, listOf(1_500, 3_000, 5_000, 8_000), grouped = true) { "${it / 1_000f} 秒" }
