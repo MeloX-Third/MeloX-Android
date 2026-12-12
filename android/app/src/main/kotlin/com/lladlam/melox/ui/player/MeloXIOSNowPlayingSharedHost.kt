@@ -66,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shape
@@ -101,6 +102,12 @@ import com.lladlam.melox.BuildConfig
 import com.lladlam.melox.ui.MeloXSlideShapeCache
 import com.lladlam.melox.ui.MeloXUiMotionRuntime
 import com.lladlam.melox.ui.glass.LocalMeloXBackdrop
+import com.lladlam.melox.ui.glass.LocalPlayerGlasmioBackdrop
+import com.lladlam.melox.ui.glass.LocalMeloXGlasmioCaptureRequests
+import com.lladlam.melox.ui.glass.MeloXGlasmioCaptureRequests
+import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop as glasmioLayerBackdrop
+import io.github.neoruaa.glasmio.glass.trackBackdropPosition
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop as rememberGlasmioLayerBackdrop
 import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
 import com.lladlam.melox.ui.settings.MeloXPlayerBackgroundMode
 import com.lladlam.melox.ui.settings.MeloXPlayerShell
@@ -323,6 +330,12 @@ fun MeloXIOSNowPlayingSharedHost(
     // the fully composed Now Playing scene from outside that recording layer.
     // ⚠ `playerControlBackdrop` 由 MeloXApp 层传入（见函数签名），本处只录制、不创建。
     val actionsBackdrop = rememberLayerBackdrop()
+    // Glasmio 玻璃（弹窗 / 音质浮层）采样的播放器画面。与 kyant 的 actionsBackdrop 并存：
+    // kyant 给 Compose 原生玻璃用，这一份给挂在 GlasmioBackdropProvider 下的 Glasmio 玻璃用。
+    val glasmioPlayerBackdrop = rememberGlasmioLayerBackdrop(rememberGraphicsLayer())
+    // 跨窗口采样器只在帧号变化时重新取图；播放页一直在动（封面/进度），
+    // 不给它活帧号，弹窗里的播放页画面就会停在打开那一刻。
+    val glasmioPlayerFrame = com.lladlam.melox.ui.glass.rememberGlasmioLiveFrame(true)
 
     // ⚠ 2026-10-02 回归上游原版：必须用 `meloXPlayerLinearFloatSpec()`（= FastOutSlowInEasing）。
     //   本地原先是 `MeloXIOSExpandEasing`（CubicBezier 0.32/0.72/0/1，decelerate：起步猛、
@@ -955,7 +968,11 @@ fun MeloXIOSNowPlayingSharedHost(
                 .fillMaxSize()
                 .then(
                     if (actionsBackdropNeeded) {
-                        Modifier.layerBackdrop(actionsBackdrop)
+                        Modifier
+                            .layerBackdrop(actionsBackdrop)
+                            .glasmioLayerBackdrop(glasmioPlayerBackdrop)
+                            // 弹窗在独立窗口里采样，必须登记这一层的屏幕位置。
+                            .trackBackdropPosition(glasmioPlayerBackdrop, glasmioPlayerFrame)
                     } else {
                         Modifier
                     },
@@ -1289,8 +1306,13 @@ fun MeloXIOSNowPlayingSharedHost(
                 )
         }
 
+        // 播放页自己就是一个录制宿主：给它的玻璃一个**独立的**取样计数，
+        // 否则弹窗会让最外层整页录制层也开始录（重复录一遍，白白吃帧）。
+        val sceneCaptureRequests = remember { MeloXGlasmioCaptureRequests() }
         CompositionLocalProvider(
             LocalMeloXBackdrop provides actionsBackdrop,
+            LocalPlayerGlasmioBackdrop provides glasmioPlayerBackdrop,
+            LocalMeloXGlasmioCaptureRequests provides sceneCaptureRequests,
             LocalMeloXSongActionsAnchor provides songActionsAnchor,
         ) {
             MeloXNowPlayingActionsSheet(

@@ -32,6 +32,7 @@ import io.github.neoruaa.glasmio.core.defaultGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.render.ProvideGlassMaterialContext
 import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
+import io.github.neoruaa.glasmio.glass.rememberCrossWindowBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonLayout
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
@@ -72,11 +73,17 @@ internal fun MeloXGlasmioAlertDialogImpl(
     val dark = isMeloXDarkTheme()
     val accent = MaterialTheme.colorScheme.primary
     val colors = remember(dark, accent) { defaultGlassColors(isDark = dark, accent = accent) }
-    val backdrop = rememberCanvasBackdrop(MaterialTheme.colorScheme.background)
+    val fallbackBackdrop = rememberCanvasBackdrop(MaterialTheme.colorScheme.background)
+    // ⚠ 弹窗是**独立窗口**：普通 LayerBackdrop 的局部坐标无法映射过去，
+    //   必须经 rememberCrossWindowBackdrop 换算成屏幕坐标，否则玻璃采不到像素。
+    val backdrop = rememberCrossWindowBackdrop(
+        LocalPlayerGlasmioBackdrop.current ?: fallbackBackdrop,
+    )
 
     var closeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val currentDismiss by rememberUpdatedState(onDismiss)
     val shown = visible && closeAction == null
+    MeloXGlasmioCaptureWhile(visible || closeAction != null)
     val close: (() -> Unit) -> Unit = { action ->
         if (visible && closeAction == null) closeAction = action
     }

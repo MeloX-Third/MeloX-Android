@@ -58,6 +58,13 @@ import kotlin.math.tanh
 val LocalMeloXBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
 /**
+ * Glasmio backdrop that records the player scene. Glasmio glass dialogs sample it
+ * when provided, so the glass shows the real player pixels instead of a flat color.
+ */
+val LocalPlayerGlasmioBackdrop =
+    staticCompositionLocalOf<io.github.neoruaa.glasmio.glass.render.Backdrop?> { null }
+
+/**
  * 底部 chrome（底栏 / 播放栏 / 搜索键）共用的**暗度标量 d**：0 = 亮式，1 = 暗式。
  *
  * ⚠ **一切深浅相关的取值都必须由这一个标量推出来**：`lerp(亮端点, 暗端点, d)`。

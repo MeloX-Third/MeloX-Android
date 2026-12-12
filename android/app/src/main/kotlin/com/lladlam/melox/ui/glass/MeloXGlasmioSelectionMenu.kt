@@ -41,8 +41,13 @@ internal fun MeloXGlasmioSelectionMenu(
         defaultGlassColors(isDark = isDark, accent = accent)
     }
     val glassAppearance = remember { GlassAppearance(liquidGlassEnabled = true) }
-    val backdrop = rememberCanvasBackdrop(MaterialTheme.colorScheme.background)
+    val fallbackBackdrop = rememberCanvasBackdrop(MaterialTheme.colorScheme.background)
+    // 菜单是 Popup（独立窗口），同样需要跨窗口坐标换算。
+    val backdrop = io.github.neoruaa.glasmio.glass.rememberCrossWindowBackdrop(
+        LocalPlayerGlasmioBackdrop.current ?: fallbackBackdrop,
+    )
     val scroll = rememberScrollState()
+    MeloXGlasmioCaptureWhile(expanded)
 
     CompositionLocalProvider(
         LocalGlassColors provides glassColors,

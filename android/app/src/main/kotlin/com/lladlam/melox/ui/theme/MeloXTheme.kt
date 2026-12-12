@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
+import com.lladlam.melox.ui.glass.MeloXGlasmioPageBackdropHost
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
@@ -202,13 +203,27 @@ fun MeloXTheme(
             typography = MeloXTypography.copyWithFamily(fontFamily),
             shapes = MeloXShapes,
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.background,
-                contentColor = MaterialTheme.colorScheme.onBackground,
-                content = content,
-            )
+            // ⚠ 录制层必须在 Surface **外面**：Surface 自己画页面底色，
+            //   Box 若包在 Surface 内容里，录到的画面在无内容处是透明的，
+            //   玻璃采样出来就是「一片空」。这里让 Surface 整个成为被录制的子节点。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MeloXGlasmioPageBackdropHost {
+                    MeloXPageSurface(content)
+                }
+            } else {
+                MeloXPageSurface(content)
+            }
         }
     }
+}
+
+@Composable
+private fun MeloXPageSurface(content: @Composable () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        content = content,
+    )
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
