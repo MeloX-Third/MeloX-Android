@@ -63,6 +63,17 @@ The **Windows** and **Linux** editions are in their final verification stage. Th
 - Version history: [CHANGELOG.md](CHANGELOG.md)
 - This release: [docs/releases/0.7.5.md](docs/releases/0.7.5.md)
 
+## What's new since 0.7.5
+
+`0.7.5` is still the released build; everything below is on `main` and has not been tagged yet.
+
+- **Lyrics.** Backing vocals are attached to their lead line with their own window, and the three regressions around them are fixed (row dimming while the backing sings, never collapsing, never lighting up once the lead line ended). Translation matching was rewritten, the cascade got a minimum scroll duration plus ease-out, sung characters mix 30% of the cover's dominant colour, the sweep interpolates between player callbacks, and Android 14+ can highlight the sung line in HDR (up to 2.2x SDR white). The lyrics detail page also gained system / floating lyric entries.
+- **Playback.** Audio offload, screen-off polling throttled, fast-skip debounce, persisted queue order, AutoMix aligned with iOS, Hi-Res+ entitlement flags and Dolby/master fallbacks that report the negotiated tier and bitrate instead of "unconfirmed".
+- **Plugins.** Session auth with signed requests, full media and paging support, editable playlists (create, rename, delete, add/remove and reorder by stable identity) and a provider registry rebuilt around stable source identities.
+- **Glass UI.** Dialogs, dropdown menus, the MiPlay output panel, message bubbles and text fields moved to Glasmio on Android 12+. Cross-window sampling was fixed so the glass shows the real page instead of a flat colour and keeps following it. Selection menus now put the check mark on the right in the accent colour, split long labels into title plus subtitle, and no longer truncate or clip.
+- **Library and downloads.** The manual download folder is user-selectable (SAF), download progress is live in song menus and lists, and "Liked Music" follows the playlist's own track order.
+- **Known limitations.** The in-page `GlasmioSwitch` stays on our own implementation (two render-phase crashes on device), `GlasmioBottomSheet` is still untested and disabled, and HDR mode switches the screen edge fade off.
+
 > [!WARNING]
 > Third-party music sources are imported by the user and depend on external services. Sources used for testing before release have failed because of dead endpoints, rate limits, DNS or certificate errors, or unplayable URLs. MeloX cannot guarantee that any third-party source works. If you hit a problem, open Settings → About, scroll to the bottom, export all MeloX logs, and send them to `lladlam114@gmail.com`. Logs may contain account state, song metadata, request URLs, or other private data. Review them before sending.
 
