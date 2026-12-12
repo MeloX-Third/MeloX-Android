@@ -104,17 +104,14 @@ class NeteaseLibraryClient(
         val playlists = allPlaylists
         var likedIds = likedSongIdsBlocking(userId)
         var likedById = songDetailsPaged(likedIds).associateBy(SearchSong::id)
-        // ⚠ 2026-11-15 用户报「网易云 660 首，MeloX 659 首」，缺的那首是用 MeloX 「添加到歌单」
-        //   写进「我喜欢的音乐」的。like/get 与收藏歌单在服务端可能不同步，只读 like/get 会
-        //   永远少一首；song/detail 静默丢 id 也会造成同样的缺口。发现歌单自报的 trackCount
-        //   对不上（或详情少解析）时，直接回读歌单自身的 trackIds/tracks 补齐。
-        //   只有出现缺口才会多发这一次 playlist/detail，正常账号零额外请求。
-        if (likedPlaylist != null && needsLikedPlaylistBackfill(
-                likedTrackCount = likedPlaylist.trackCount,
-                likeIds = likedIds,
-                resolvedDetails = likedById.size,
-            )
-        ) {
+        // ⚠ 「我喜欢的音乐」的顺序**以歌单自己的 trackIds 为准**（与官方客户端一致）。
+        //   `song/like/get` 返回的是点赞时间序，和歌单里的顺序并不是一回事：只读 like/get
+        //   会让 Sonify（Apple Music 样式）的「我喜欢的音乐」显示成收藏时间序，而不是原歌单
+        //   顺序。这里无条件回读一次歌单本体，用它来定序。
+        //   顺带解决另一件事（2026-11-15 用户报「网易云 660 首，MeloX 659 首」）：用 MeloX
+        //   「添加到歌单」写进收藏歌单的歌，服务端 like 关系可能没同步，只读 like/get 会永远
+        //   少一首；歌单 trackIds 里有，就补上。
+        if (likedPlaylist != null) {
             val base = runCatching { fetchPlaylistBase(likedPlaylist.id) }.getOrNull()
             if (base != null) {
                 likedIds = mergeLikedSongIds(likedIds, base.desiredIds)
