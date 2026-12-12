@@ -2,7 +2,10 @@
 
 ## 0.8.0 — 2026-12-12
 
-- 版本号升级为 `0.8.0`，`versionCode` 提升至 **31**；产物为 `MeloX-0.8.0-arm64-v8a.apk` 与 `MeloX-0.8.0-armeabi-v7a.apk`。
+- 版本号升级为 `0.8.0`，`versionCode` 提升至 **31**；包名 `com.lladlam.melox.android`（release，无可覆盖安装的 `.dev` 后缀）。
+- 产物与校验（`apksigner verify`：v2 + v3 均通过，证书 `CN=MeloX, OU=Development, O=lladlam, C=CN`，SHA-256 `dfcca9865b87a402d341985a48eb132bd8679dfa6d9d502f365dd16210a5ebe9`）：
+  - `MeloX-0.8.0-arm64-v8a.apk` — 137,856,338 字节 — SHA-256 `1ef66dacc4b49eb8dc157a50705f2921ccd8f8abfa01cc5c273d5c21721c4cd4`
+  - `MeloX-0.8.0-armeabi-v7a.apk` — 123,745,754 字节 — SHA-256 `25e06a5d846426b1c675855becdc0a1107b4afed23a8059618dd6a0e25b3e846`
 - 本节汇总 `0.7.5` 之后进入 `main` 的全部改动（203 个提交，321 个文件）。
 
 ### 歌词
