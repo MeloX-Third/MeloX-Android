@@ -45,6 +45,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -84,6 +89,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -2935,6 +2941,7 @@ private fun MeloXPlaylistDetailScreen(
                     onLocateCurrent = if (!isAlbum && (currentIndex >= 0 || currentUnfilteredIndex >= 0)) {
                         { if (currentIndex < 0) searchQuery = ""; locateRequested = true }
                     } else null,
+                    onScrollToTop = { scope.launch { gridState.animateScrollToItem(0) } },
                     onBack = onBack,
                     onShare = {
                         if (providerAlbum != null) {
@@ -3537,6 +3544,46 @@ private fun reconcilePlaylistDetail(
     return fresh.copy(songs = fresh.songs + missing)
 }
 
+/**
+ * 双击 / 三连击计数。
+ *
+ * 计数在**最后一次抬手后的 doubleTapTimeout** 内结束后统一派发：三连击不会先跑一次
+ * 双击（否则列表会先跳到正在播放、再弹回顶部）。
+ */
+private fun Modifier.meloXMultiTapGesture(
+    onDoubleTap: (() -> Unit)?,
+    onTripleTap: (() -> Unit)?,
+): Modifier = if (onDoubleTap == null && onTripleTap == null) {
+    this
+} else {
+    // key 用 Unit：手势计数器不能因为重组（lambda 每次都是新实例）被重置。
+    pointerInput(Unit) {
+        awaitEachGesture {
+            var taps = 0
+            var pendingDown = false
+            while (true) {
+                if (!pendingDown) {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.isConsumed) return@awaitEachGesture
+                }
+                val up = waitForUpOrCancellation()
+                pendingDown = false
+                if (up == null || up.isConsumed) break
+                taps++
+                if (taps >= 3) break
+                pendingDown = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
+                    !awaitFirstDown(requireUnconsumed = false).isConsumed
+                } ?: false
+                if (!pendingDown) break
+            }
+            when {
+                taps >= 3 -> onTripleTap?.invoke()
+                taps == 2 -> onDoubleTap?.invoke()
+            }
+        }
+    }
+}
+
 @Composable
 private fun MeloXPlaylistToolbar(
     foreground: Color,
@@ -3545,6 +3592,7 @@ private fun MeloXPlaylistToolbar(
     showMore: Boolean = true,
     onMore: () -> Unit,
     onLocateCurrent: (() -> Unit)? = null,
+    onScrollToTop: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -3562,13 +3610,24 @@ private fun MeloXPlaylistToolbar(
             MeloXBackGlyph(Modifier.size(22.dp), foreground)
         }
 
+        // 顶部空白区：双击定位到正在播放，三连击回到列表最上面。
+        // 放在按钮之间而不是整条 toolbar 上，避免和返回 / 分享 / 更多抢手势。
+        val locateAction = rememberUpdatedState(onLocateCurrent)
+        val topAction = rememberUpdatedState(onScrollToTop)
+        Spacer(
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .meloXMultiTapGesture(
+                    onDoubleTap = { locateAction.value?.invoke() },
+                    onTripleTap = { topAction.value?.invoke() },
+                ),
+        )
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            onLocateCurrent?.let { locate ->
-                TextButton(onClick = locate) { Text(stringResource(R.string.library_locate_playing), color = foreground) }
-            }
             MeloXGlassCircleButton(
                 foreground = foreground,
                 size = 44.dp,
