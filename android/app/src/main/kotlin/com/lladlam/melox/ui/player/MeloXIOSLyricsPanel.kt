@@ -1640,6 +1640,18 @@ private fun MeloXAppleMusicLyricsPanel(
                         val scrubActiveIndex = activeTimedLineIndexes.minOrNull() ?: highlightedIndex
                         val isActiveLine = index in activeTimedLineIndexes ||
                             (scrubFlat > 0.001f && index == scrubActiveIndex)
+                        // ⚠ 伴唱本身还在唱的时候，这一行也要算「活动」。
+                        //   行的时间窗在主音节结束处就收了（70f69074 的口径），
+                        //   于是「伴唱到了自己的时间、主歌词已过窗」这种最常见的情况，
+                        //   整行亮度会落在「未播放」上 —— 伴唱明明该亮却不亮。
+                        val accompanimentActive by remember(line, playbackTimeProvider) {
+                            derivedStateOf {
+                                line.accompaniment.any {
+                                    LyricTimelineProcessor.accompanimentIsActive(it, playbackTimeProvider())
+                                }
+                            }
+                        }
+                        val lineInFocus = isActiveLine || accompanimentActive
                         val fp = focusProgress[index].value.coerceIn(0f, 1f)
                         // Some LRC/YRC files deliberately provide two distinct
                         // lines at virtually the same time.  Keep both readable
@@ -1751,15 +1763,16 @@ private fun MeloXAppleMusicLyricsPanel(
                             // the lyric refresh rate on low-end devices.
                             supportsTimedLyrics = !plainHighlight && line.syllables.isNotEmpty() &&
                                 MeloXSettingsRuntime.lyricWordByWordEnabled &&
-                                (effectiveFocus > 0.001f || isActiveLine),
+                                (effectiveFocus > 0.001f || lineInFocus),
                             fontScale = lyricFontScale,
                             reduceMotion = MeloXSettingsRuntime.lyricReduceMotion,
                             focusProgress = effectiveFocus,
-                            timingEffectsStrength = if (plainHighlight) 0f else if (isActiveLine) 1f else effectiveFocus,
+                            timingEffectsStrength = if (plainHighlight) 0f else if (lineInFocus) 1f else effectiveFocus,
                             timedUnplayedAlpha = timedUnplayedAlpha,
                             visualScale = quantizedScale,
                             visualOffsetPx = visualOffset,
-                            rowAlpha = quantizedRowAlpha,
+                            // 伴唱在唱时整行常亮，不再跟着主歌词的时间窗变暗。
+                            rowAlpha = if (accompanimentActive) 1f else quantizedRowAlpha,
                             // ★ 2026-11-03（第 31 轮）：传**平滑后**的半径。`distanceBlur` 与
                             //   `focusBlur` 已经在 `smoothBlurDp` 里取过 `max`，而下游只做
                             //   `max(distanceBlurDp, focusBlurDp, edgeBlurDp)`，所以这里
@@ -2079,14 +2092,19 @@ private fun MeloXTimedAccompaniment(
     softBlurDp: Float,
 ) {
     val end = remember(vocal) { LyricTimelineProcessor.accompanimentEndMs(vocal) }
+    // ⚠ 两件事要分开：
+    //   ① 可见性仍然有上界（唱完 +600ms 淡出收回）—— 伴唱是这一行的附属内容，
+    //      时长到了就该收，不能一直占着版面；
+    //   ② 亮度用自己的单调判据：到点即亮，在它自己的时间段里不因为「主歌词已经
+    //      过了时间窗」而变暗（那正是 70f69074 期间丢掉的行为）。
     val visible by remember(vocal, playbackTimeProvider, end) {
         derivedStateOf { playbackTimeProvider() in (vocal.timeMs - 600L)..(end + 600L) }
     }
-    val active by remember(vocal, playbackTimeProvider) {
-        derivedStateOf { LyricTimelineProcessor.accompanimentIsActive(vocal, playbackTimeProvider()) }
+    val lit by remember(vocal, playbackTimeProvider) {
+        derivedStateOf { playbackTimeProvider() >= vocal.timeMs }
     }
     val focus by animateFloatAsState(
-        targetValue = if (active) 1f else 0f,
+        targetValue = if (lit) 1f else 0f,
         animationSpec = tween(if (reduceMotion) 0 else UpstreamLyrics.FOCUS_COLOR_DURATION_MS),
         label = "accompanimentFocus",
     )

@@ -64,15 +64,15 @@ object LyricTimelineProcessor {
 
     private fun effectiveLineEndMs(line: LyricLine): Long {
         val durationEnd = line.durationMs?.takeIf { it > 0L }?.let { line.timeMs + it } ?: line.timeMs
-        val syllableEnd = line.syllables.maxOfOrNull(LyricSyllable::endTimeMs)
-        // A paragraph can cover both voices. With explicit lead syllables,
-        // use their end so the backing track does not extend lead focus.
-        val end = if (line.accompaniment.isNotEmpty() && syllableEnd != null) {
-            syllableEnd
-        } else {
-            maxOf(durationEnd, syllableEnd ?: line.timeMs)
-        }
-        return end.coerceAtLeast(line.timeMs + 1L)
+        val syllableEnd = line.syllables.maxOfOrNull(LyricSyllable::endTimeMs) ?: line.timeMs
+        // ⚠ 一行的时间窗**必须覆盖它自己的伴唱**。
+        //   70f69074 曾把「有伴唱的行」提前收在主音节结束处，注释是「别让伴唱延长主唱焦点」，
+        //   但副作用是：伴唱开唱时这一行已经算「非活动」，于是整行（包括主歌词）
+        //   掉进「未播放」的暗色里 —— 用户看到的就是「有伴唱的主歌词直接熄灭」。
+        //   主唱自己的焦点由 syllableEnd 决定就够了（见 leadStart/滚动用到的激活时间），
+        //   这里只负责「这一行还算不算活着」。
+        val accompanimentEnd = line.accompaniment.maxOfOrNull(::accompanimentEndMs) ?: line.timeMs
+        return maxOf(durationEnd, syllableEnd, accompanimentEnd).coerceAtLeast(line.timeMs + 1L)
     }
 
     internal fun accompanimentEndMs(vocal: LyricAccompaniment): Long = maxOf(
