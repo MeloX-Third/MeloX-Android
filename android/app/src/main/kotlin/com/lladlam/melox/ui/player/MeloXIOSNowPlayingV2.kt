@@ -79,6 +79,8 @@ import com.lladlam.melox.R
 import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.audio.MusicQualityPreferences
 import com.lladlam.melox.core.audio.MusicQualityRuntime
+import com.lladlam.melox.core.audio.resolveDisplayedQuality
+import com.lladlam.melox.core.download.MeloXDownloadStore
 import com.lladlam.melox.core.audio.NeteaseQualityClient
 import com.lladlam.melox.core.audio.SongAudioAvailability
 import com.lladlam.melox.ui.glass.meloXLiquidButton
@@ -92,6 +94,8 @@ import com.lladlam.melox.ui.settings.MeloXPlayerBackgroundMode
 import com.lladlam.melox.ui.animation.MeloXMotion
 import com.lladlam.melox.playback.PlaybackCommands
 import com.lladlam.melox.playback.CrossProviderPlaybackRuntime
+import com.lladlam.melox.playback.PlaybackTrackIdentity
+import com.lladlam.melox.playback.ProviderPlaybackQualityRuntime
 import kotlinx.coroutines.delay
 import kotlin.math.roundToLong
 
@@ -618,8 +622,16 @@ private fun MeloXQualityChipV3(
         }
     }
 
-    val qualityTitle = actual?.title ?: selected.takeUnless { it == MusicQuality.Dolby }?.title
-        ?: stringResource(R.string.player_quality_title)
+    val downloadedQuality = state.mediaId?.toLongOrNull()
+        ?.let { MeloXDownloadStore.get(context).downloadedQuality(it) }
+    val providerActual = state.mediaId?.let(PlaybackTrackIdentity::decode)
+        ?.let(ProviderPlaybackQualityRuntime::actualFor)
+    val qualityTitle = resolveDisplayedQuality(
+        downloaded = downloadedQuality,
+        actualFor = actual,
+        providerActual = providerActual,
+        selected = selected,
+    ).title
     val displayTitle = fallbackSource?.let { "${it.displayName} · $qualityTitle" } ?: qualityTitle
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()

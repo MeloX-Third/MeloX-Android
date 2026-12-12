@@ -20,6 +20,7 @@ import com.lladlam.melox.R
 import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.audio.MusicQualityPreferences
 import com.lladlam.melox.core.audio.MusicQualityRuntime
+import com.lladlam.melox.core.audio.resolveDisplayedQuality
 import com.lladlam.melox.core.audio.NeteaseQualityClient
 import com.lladlam.melox.core.audio.SongAudioResource
 import com.lladlam.melox.core.audio.SongAudioAvailability
@@ -108,17 +109,19 @@ internal fun MeloXQualitySelectionOverlay(
     }
 
     val selected = downloadedQuality ?: MusicQualityPreferences.read(context)
-    val reportedQuality = downloadedQuality ?: MusicQualityRuntime.actualFor(songId)
-        ?: providerActual?.toMusicQuality()
-        ?: (selected.takeIf { it == MusicQuality.Dolby }?.playbackFallbacks?.getOrNull(1))
-    val actualQuality = reportedQuality ?: selected.takeUnless { it == MusicQuality.Dolby }
+    val actualQuality: MusicQuality = resolveDisplayedQuality(
+        downloaded = downloadedQuality,
+        actualFor = MusicQualityRuntime.actualFor(songId),
+        providerActual = providerActual,
+        selected = selected,
+    )
     val sourceLabel = when {
         downloadedQuality != null -> stringResource(R.string.player_quality_downloaded)
         fallbackSource != null -> stringResource(R.string.player_quality_actual_source, fallbackSource!!.displayName)
         source != MusicSource.Netease -> stringResource(R.string.player_quality_source, sourceId.displayName)
         else -> stringResource(R.string.player_quality_current_playback)
     }
-    val details = actualQuality?.let { quality ->
+    val details = actualQuality.let { quality ->
         qualityDetails(
             context = context,
             resource = availability.resourceFor(quality)?.let { metadata ->
@@ -145,7 +148,7 @@ internal fun MeloXQualitySelectionOverlay(
             Text(
                 text = stringResource(
                     R.string.player_quality_current,
-                    actualQuality?.title ?: stringResource(R.string.player_quality_unconfirmed),
+                    actualQuality.title,
                 ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = foreground,
@@ -172,7 +175,10 @@ internal fun MeloXQualitySelectionOverlay(
             GlasmioButton(
                 onClick = {
                     meloXSelectionHaptic(haptic)
-                    close { onOpenPlaybackSettings() }
+                    // 先同步关掉浮层状态，再跳转设置。走 close{} 会等退场动画结束才跳转，
+                    // 期间宿主仍视为「音质浮层可见」，回到播放器时浮层会被重新弹出。
+                    onDismiss()
+                    onOpenPlaybackSettings()
                 },
                 modifier = Modifier.weight(1f),
                 emphasis = io.github.neoruaa.glasmio.glass.GlassEmphasis.Regular,
@@ -227,11 +233,3 @@ private fun qualityDetails(
     }
 }
 
-private fun AudioQualityTier.toMusicQuality(): MusicQuality? = when (this) {
-    AudioQualityTier.Standard -> MusicQuality.Standard
-    AudioQualityTier.High -> MusicQuality.High
-    AudioQualityTier.Lossless -> MusicQuality.Lossless
-    AudioQualityTier.HiResolution -> MusicQuality.HiResolution
-    AudioQualityTier.Immersive -> MusicQuality.ImmersiveSurround
-    AudioQualityTier.Master -> MusicQuality.UltraClearMaster
-}

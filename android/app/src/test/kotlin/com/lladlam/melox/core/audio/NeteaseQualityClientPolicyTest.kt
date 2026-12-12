@@ -34,7 +34,11 @@ class NeteaseQualityClientPolicyTest {
             2734095194,
         )
 
-        assertEquals(MusicQuality.Lossless, MusicQuality.UltraClearMaster.playbackCandidates(availability).first())
+        // Master is not offered for this song, so the peer tier Dolby is tried before Lossless.
+        assertEquals(
+            listOf(MusicQuality.Dolby, MusicQuality.Lossless, MusicQuality.High, MusicQuality.Standard),
+            MusicQuality.UltraClearMaster.playbackCandidates(availability),
+        )
         assertEquals(MusicQuality.Dolby, MusicQuality.Dolby.playbackCandidates(availability).first())
         assertEquals(985982, availability.lossless?.bitrate)
     }

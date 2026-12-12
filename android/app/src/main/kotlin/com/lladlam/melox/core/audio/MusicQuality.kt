@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.audio
 
 import android.content.Context
+import com.lladlam.melox.core.music.model.AudioQualityTier
 import java.util.concurrent.ConcurrentHashMap
 
 /** Android mirror of MeloX/Core/Settings/Playback/MusicQuality.swift. */
@@ -26,16 +27,36 @@ enum class MusicQuality(
             High -> listOf(High, Standard)
             Lossless -> listOf(Lossless, High, Standard)
             HiResolution -> listOf(HiResolution, Lossless, High, Standard)
-            HighDefinitionSurround -> listOf(HighDefinitionSurround, Lossless, High, Standard)
+            HighDefinitionSurround -> listOf(HighDefinitionSurround, HiResolution, Lossless, High, Standard)
             ImmersiveSurround -> listOf(
                 ImmersiveSurround,
                 HighDefinitionSurround,
+                HiResolution,
                 Lossless,
                 High,
                 Standard,
             )
-            UltraClearMaster -> listOf(UltraClearMaster, HiResolution, Lossless, High, Standard)
-            Dolby -> listOf(Dolby, Lossless, High, Standard)
+            // Dolby and UltraClearMaster share the top tier: each falls back to the other first.
+            UltraClearMaster -> listOf(
+                UltraClearMaster,
+                Dolby,
+                ImmersiveSurround,
+                HighDefinitionSurround,
+                HiResolution,
+                Lossless,
+                High,
+                Standard,
+            )
+            Dolby -> listOf(
+                Dolby,
+                UltraClearMaster,
+                ImmersiveSurround,
+                HighDefinitionSurround,
+                HiResolution,
+                Lossless,
+                High,
+                Standard,
+            )
         }
 
     fun playbackCandidates(availability: SongAudioAvailability): List<MusicQuality> =
@@ -163,4 +184,28 @@ object MusicQualityRuntime {
     fun clear(songId: Long? = null) {
         if (songId == null) actualBySong.clear() else actualBySong.remove(songId)
     }
+}
+
+/**
+ * 播放器三处（浮层、核心控件、iOS 风格 V2）共用的音质显示规则：
+ * 已下载音质 → 网易云实际协商音质 → 提供方（LX 等）实际音质 → 用户选择。
+ */
+fun resolveDisplayedQuality(
+    downloaded: MusicQuality?,
+    actualFor: MusicQuality?,
+    providerActual: AudioQualityTier?,
+    selected: MusicQuality,
+): MusicQuality =
+    downloaded
+        ?: actualFor
+        ?: providerActual?.toDisplayedMusicQuality()
+        ?: selected
+
+private fun AudioQualityTier.toDisplayedMusicQuality(): MusicQuality = when (this) {
+    AudioQualityTier.Standard -> MusicQuality.Standard
+    AudioQualityTier.High -> MusicQuality.High
+    AudioQualityTier.Lossless -> MusicQuality.Lossless
+    AudioQualityTier.HiResolution -> MusicQuality.HiResolution
+    AudioQualityTier.Immersive -> MusicQuality.ImmersiveSurround
+    AudioQualityTier.Master -> MusicQuality.UltraClearMaster
 }

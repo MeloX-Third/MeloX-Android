@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.sp
 import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.audio.MusicQualityPreferences
 import com.lladlam.melox.core.audio.MusicQualityRuntime
+import com.lladlam.melox.core.audio.resolveDisplayedQuality
 import com.lladlam.melox.core.download.MeloXDownloadStore
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.music.model.MusicSource
@@ -517,12 +518,12 @@ private fun SceneQualityChip(
     }
 
     val haptic = meloXHaptic()
-    val qualityTitle = when {
-        downloadedQuality != null -> downloadedQuality.title
-        identity?.sourceId?.builtIn == MusicSource.Netease -> (neteaseActual ?: selected).title
-        providerActual != null -> providerActual!!.sceneTitle()
-        else -> selected.title
-    }
+    val qualityTitle = resolveDisplayedQuality(
+        downloaded = downloadedQuality,
+        actualFor = neteaseActual,
+        providerActual = providerActual,
+        selected = selected,
+    ).title
     val displayTitle = fallbackSource?.let { "${it.displayName} · $qualityTitle" } ?: qualityTitle
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -2729,15 +2730,6 @@ private fun SceneCupertinoGlyph(
             }
         }
     }
-}
-
-private fun AudioQualityTier.sceneTitle(): String = when (this) {
-    AudioQualityTier.Standard -> "标准"
-    AudioQualityTier.High -> "高品质"
-    AudioQualityTier.Lossless -> "无损"
-    AudioQualityTier.HiResolution -> "Hi-Res"
-    AudioQualityTier.Immersive -> "臻品/环绕"
-    AudioQualityTier.Master -> "臻品母带"
 }
 
 private fun sceneFormatDuration(milliseconds: Long): String {
