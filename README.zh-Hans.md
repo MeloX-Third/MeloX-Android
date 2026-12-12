@@ -61,9 +61,9 @@
 
 - 构建产物：`MeloX-0.8.0-arm64-v8a.apk`（137,856,338 字节，SHA-256 `1ef66dacc4b49eb8dc157a50705f2921ccd8f8abfa01cc5c273d5c21721c4cd4`）与 `MeloX-0.8.0-armeabi-v7a.apk`（123,745,754 字节，SHA-256 `25e06a5d846426b1c675855becdc0a1107b4afed23a8059618dd6a0e25b3e846`）；两者均通过 APK Signature Scheme v2 + v3 校验，证书 `CN=MeloX, OU=Development, O=lladlam, C=CN`（SHA-256 `dfcca9865b87a402d341985a48eb132bd8679dfa6d9d502f365dd16210a5ebe9`），可直接覆盖安装旧版本。
 
-- 下载与完整更新日志：[GitHub Releases](https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.7.5)
+- 下载：签名 APK 发布会放在 [GitHub Releases](https://github.com/MeloX-Third/MeloX-Android/releases)；0.8.0 的 Release 页面尚未发布。
 - 版本历史：[CHANGELOG.md](CHANGELOG.md)
-- 本次版本说明：[docs/releases/0.7.5.md](docs/releases/0.7.5.md)
+- 本次版本说明：[docs/releases/0.8.0.md](docs/releases/0.8.0.md)
 
 ## 0.8.0 主要更新
 

@@ -61,9 +61,9 @@ The **Windows** and **Linux** editions are in their final verification stage. Th
 
 - Builds: `MeloX-0.8.0-arm64-v8a.apk` (137,856,338 bytes, SHA-256 `1ef66dacc4b49eb8dc157a50705f2921ccd8f8abfa01cc5c273d5c21721c4cd4`) and `MeloX-0.8.0-armeabi-v7a.apk` (123,745,754 bytes, SHA-256 `25e06a5d846426b1c675855becdc0a1107b4afed23a8059618dd6a0e25b3e846`); both verify on APK Signature Scheme v2 + v3 with certificate `CN=MeloX, OU=Development, O=lladlam, C=CN` (SHA-256 `dfcca9865b87a402d341985a48eb132bd8679dfa6d9d502f365dd16210a5ebe9`), so they install over previous releases.
 
-- Download and full notes: [GitHub Releases](https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.7.5)
+- Downloads: signed APKs are published on [GitHub Releases](https://github.com/MeloX-Third/MeloX-Android/releases); the 0.8.0 release page is not published yet.
 - Version history: [CHANGELOG.md](CHANGELOG.md)
-- This release: [docs/releases/0.7.5.md](docs/releases/0.7.5.md)
+- This release: [docs/releases/0.8.0.md](docs/releases/0.8.0.md)
 
 ## 0.8.0 highlights
 
