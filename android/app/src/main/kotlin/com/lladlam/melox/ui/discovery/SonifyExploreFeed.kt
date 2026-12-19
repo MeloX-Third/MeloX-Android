@@ -80,6 +80,7 @@ internal fun SonifyExploreFeed(
     val scope = rememberCoroutineScope()
     var moreCategory by rememberSaveable { mutableStateOf<String?>(null) }
 
+    // 分类卡片和「查看更多」共用加载状态。切换页面时可复用同一分类的请求和结果。
     fun requestCategory(category: String) {
         if (data.containsKey(category) || loading[category] == true) return
         loading[category] = true

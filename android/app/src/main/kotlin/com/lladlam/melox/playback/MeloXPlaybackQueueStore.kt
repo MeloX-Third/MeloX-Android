@@ -23,6 +23,7 @@ internal fun selectSavedQueueEntry(
     entryId: String?,
     positionMs: Long,
 ): Pair<Int, Long> {
+    // 同一首歌可多次出现在队列中，优先按条目 ID 对回原位置，兼容旧记录的索引和媒体 ID。
     val exactIndex = if (entryId == null) -1 else entries.indexOfFirst {
         it.entryId == entryId && it.mediaId == mediaId
     }
@@ -33,6 +34,7 @@ internal fun selectSavedQueueEntry(
             ?: entries.indexOfFirst { it.mediaId == mediaId }
     }
     if (matchingIndex >= 0) return matchingIndex to positionMs.coerceAtLeast(0L)
+    // 找不到原曲时，从原索引处或之后的可用条目开始，沿用队首作为最后兜底，进度归零。
     return entries.indexOfFirst { it.index >= savedIndex }.coerceAtLeast(0) to 0L
 }
 

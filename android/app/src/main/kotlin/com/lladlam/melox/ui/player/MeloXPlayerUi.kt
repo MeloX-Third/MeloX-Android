@@ -308,6 +308,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     val hasMedia: Boolean
         get() = mediaId != null
 
+    // 首次同步前和同步后确实没有曲目时，hasMedia 都是 false。就绪状态用于区分这两种情况。
     internal var controllerReady by mutableStateOf(false)
         private set
 

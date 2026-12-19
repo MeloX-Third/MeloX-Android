@@ -703,6 +703,7 @@ internal fun MeloXFlowingLightBackdrop(
     }
 }
 
+// 预热和正式渲染使用相同网格尺寸，展开时才能复用已生成的首帧。
 internal fun meloXFlowingLightMeshWidth(quality: MeloXLyricsRenderingQuality): Int =
     when (quality) {
         MeloXLyricsRenderingQuality.Low -> 24

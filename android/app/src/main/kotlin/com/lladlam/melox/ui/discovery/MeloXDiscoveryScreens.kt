@@ -1532,6 +1532,7 @@ private fun NeteaseExploreDataScreen() {
         showCached: ((List<NeteasePlaylistSummary>) -> Unit)? = null,
     ): List<NeteasePlaylistSummary> {
         val cookie = NeteaseSessionStore.readCookie(context)
+        // 推荐歌单因账号而异，按账号隔离缓存。其他分类共用各自的公共缓存。
         val accountKey = NeteaseSessionStore.parseCookie(cookie)["MUSIC_U"]
         val key = if (category == "推荐歌单") "$category:${accountKey.orEmpty()}" else category
         if (showCached != null) cache.loadExplore(key)?.let(showCached)

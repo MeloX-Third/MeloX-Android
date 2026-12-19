@@ -276,6 +276,7 @@ fun MeloXIOSNowPlayingSharedHost(
     //   在外层读一次就等于每帧重组整个 host + 场景（本仓库铁律：每帧状态只能在叶子消费点读）。
     val columnCenterProgress: () -> Float = { columnCenter.value }
     var gestureCollapseProgress by remember { mutableFloatStateOf(0f) }
+    // 确认收起后锁住新拖动和列表惯性，避免进度被拉回打开态。点迷你栏重开时解锁。
     val closeSettleInFlight = remember { mutableStateOf(false) }
     var settleJob by remember { mutableStateOf<Job?>(null) }
     var seekJob by remember { mutableStateOf<Job?>(null) }
@@ -2060,6 +2061,7 @@ private fun SharedArtworkDestination(
 internal fun fullArtworkRequestSizePx(fullArtworkSizeDp: Float, density: Float): Int =
     (fullArtworkSizeDp * density).roundToInt().coerceAtLeast(1)
 
+// 预热和全屏加载共用 64 像素档位，同一档位可以复用图片缓存。
 internal fun quantizedFullArtworkRequestSizePx(fullArtworkSizeDp: Float, density: Float): Int {
     val sizePx = fullArtworkRequestSizePx(fullArtworkSizeDp, density)
     return ((sizePx + 63) / 64) * 64

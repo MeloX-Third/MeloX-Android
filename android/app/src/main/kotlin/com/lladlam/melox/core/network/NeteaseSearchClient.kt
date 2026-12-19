@@ -114,6 +114,7 @@ class NeteaseSearchClient(
         val response = try {
             executeEapi(uri, request)
         } catch (failure: NeteaseSearchResponseException) {
+            // 分页接口返回 400 时才查询旧接口，并沿用本次搜索的页码和每页数量。
             if (failure.responseCode != 400) throw failure
             return@withContext searchSongsWithLegacyEndpoint(query, safePage, size)
         }

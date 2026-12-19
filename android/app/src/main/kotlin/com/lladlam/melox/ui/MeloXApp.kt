@@ -477,6 +477,7 @@ fun MeloXApp(
     }
     val playerScope = rememberCoroutineScope()
     var playerTransitionJob by remember { mutableStateOf<Job?>(null) }
+    // 开合请求共用一个序号。等待旧动画结束后，只有最新请求可以启动下一次动画。
     var playerTransitionGeneration by remember { mutableStateOf(0L) }
     // ★ 2026-10-15 配套「转场可打断」：**关闭落定那记「咚」的待发任务**。
     //   关闭若被「点按抢回播放页」（或任何新的主状态变更）打断，这条延迟任务**必须撤销** ——
@@ -724,6 +725,7 @@ fun MeloXApp(
         playbackState.controllerReady,
         playbackConnectionEnabled,
     ) {
+        // 等控制器同步完恢复的曲目，再决定是否自动开启心动模式。
         if (!playbackConnectionEnabled || !playbackState.controllerReady ||
             selectedSource != MusicSource.Netease || heartModeLaunchAttempted ||
             onboardingPage >= 0 || playbackState.hasMedia ||
@@ -739,6 +741,7 @@ fun MeloXApp(
             val playlistId = snapshot.likedPlaylistId ?: error("没有找到“我喜欢的音乐”歌单")
             client.intelligenceModeSongs(seed.id, playlistId)
         }.getOrNull().orEmpty()
+        // 请求歌单期间，用户可能已开始播放。此时沿用用户选中的曲目。
         if (!playbackState.hasMedia) PlaybackCommands.playAll(context, songs, heartMode = true)
     }
 
@@ -2313,6 +2316,7 @@ private fun MeloXBottomChrome(
                         onDrag = { _, dragAmount ->
                             val nextValue = (dragValue + dragAmount.x / currentTabWidthPx.coerceAtLeast(1f))
                                 .coerceIn(0f, (tabCount - 1).toFloat())
+                            // 拖动位置连续更新，跨到另一个标签时才触发触感。
                             if (nextValue.roundToInt() != dragValue.roundToInt()) {
                                 meloXSelectionHaptic(dockHaptic)
                             }

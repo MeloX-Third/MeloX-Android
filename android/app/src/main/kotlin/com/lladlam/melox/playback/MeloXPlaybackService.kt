@@ -482,6 +482,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
             if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                // 跳转可能发生在两次定期保存之间，立即记录当前位置供下次启动恢复。
                 com.lladlam.melox.usb.MeloXUsbAudioSession.onSeek()
                 player?.let(::persistQueuePositionIfEnabled)
             }

@@ -85,6 +85,7 @@ class NeteaseLibraryCache internal constructor(
             val age = System.currentTimeMillis() - file.lastModified()
             val cached = loadExplore(key)
             if (cached != null && age in 0 until EXPLORE_FRESH_WINDOW_MS) return@withLock cached
+            // 限流期间，同一缓存目录的其他分类优先使用旧缓存，退避时间用单调时钟计算。
             if (rateLimitedExploreDirectory == directory &&
                 System.nanoTime() - rateLimitedExploreAt < EXPLORE_RETRY_DELAY_NANOS
             ) {
