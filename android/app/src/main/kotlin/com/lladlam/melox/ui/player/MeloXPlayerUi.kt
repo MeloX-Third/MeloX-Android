@@ -413,6 +413,10 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     val hasMedia: Boolean
         get() = mediaId != null
 
+    // 首次同步前和同步后确实没有曲目时，hasMedia 都是 false。就绪状态用于区分这两种情况。
+    internal var controllerReady by mutableStateOf(false)
+        private set
+
     val repeatModeTitle: String
         get() = when (repeatMode) {
             Player.REPEAT_MODE_ALL -> appContext.getString(R.string.player_repeat_all)
@@ -440,6 +444,10 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            // Media3 会先于 AutoMix 视觉交接切换当前条目，收到切歌事件时立即更新封面。
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                MeloXAutoMixTransitionRuntime.handoff()
+            }
             val queueDirty = events.contains(Player.EVENT_TIMELINE_CHANGED) ||
                 events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)
             // ⚠⚠⚠ 2026-10-16 修「队列页点模式键后立刻退出会卡住」：随机播放的一次开关会
@@ -466,12 +474,14 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         // 这里不再自行 `setMediaItems`——否则会和 Service 的恢复竞争，把整条队列
         // 覆盖成 1 首 / 或卡在 `mediaItemCount>0` 短路掉全量恢复。
         refresh(rebuildQueue = true)
+        controllerReady = true
         // 🔴 2026-12-09：controller 绑定首帧即同步一次（对齐 meilox DisposableEffect 里的
         //   syncPlayerVisibility() 立即调用），让冷启动时已恢复的队列在最早时机弹出。
         onPlaybackVisibilityChanged?.invoke(newController.currentMediaItem != null)
     }
 
     internal fun unbind(releaseController: Boolean = true) {
+        controllerReady = false
         cancelPendingMediaClear()
         cancelPendingQueueRebuild()
         val previous = controller

@@ -3591,7 +3591,8 @@ private fun MeloXPlaylistDetailScreen(
         onRefresh = { scope.launch { refreshPlaylist() } },
         modifier = cardExpandModifier
             .fillMaxSize()
-            .background(Color.Black),
+            // 首帧底色取自歌单封面。流光绘制在底色上方，封面变化时重新取色。
+            .background(palette.background),
     ) {
         // 🔴 2026-12-13 自引用环修复：录制层拆两份。
         //   外层这份录「流光 + 图例层 + 列表」，只给顶部悬浮玻璃带采样（玻璃带在

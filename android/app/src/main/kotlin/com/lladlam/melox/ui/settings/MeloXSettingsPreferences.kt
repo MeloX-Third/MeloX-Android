@@ -352,7 +352,8 @@ object MeloXSettingsRuntime {
         internal set
     var lyricBackgroundFrameRate by mutableStateOf(24)
         internal set
-    var lyricRenderingQuality by mutableStateOf(MeloXLyricsRenderingQuality.High)
+    // 默认 Balanced 使用两层背景。可手动选择 High，增加一次渲染。
+    var lyricRenderingQuality by mutableStateOf(MeloXLyricsRenderingQuality.Balanced)
         internal set
     var lyricRomanizationDisplayMode by mutableStateOf(MeloXLyricAnnotationDisplayMode.FocusedLine)
         internal set
@@ -780,10 +781,10 @@ object MeloXSettingsRuntime {
                 MeloXSettingsPreferences.string(
                     app,
                     "lyrics_rendering_quality",
-                    MeloXLyricsRenderingQuality.High.name,
+                    MeloXLyricsRenderingQuality.Balanced.name,
                 ),
             )
-        }.getOrDefault(MeloXLyricsRenderingQuality.High)
+        }.getOrDefault(MeloXLyricsRenderingQuality.Balanced)
         lyricRomanizationDisplayMode = annotationMode(app, "lyrics_romanization_display_mode", MeloXLyricAnnotationDisplayMode.FocusedLine)
         lyricTranslationDisplayMode = annotationMode(app, "lyrics_translation_display_mode", MeloXLyricAnnotationDisplayMode.AllLines)
         lyricFollowDelayMs = MeloXSettingsPreferences.int(app, "lyrics_follow_delay_ms", 3_000).coerceIn(1_000, 8_000)
