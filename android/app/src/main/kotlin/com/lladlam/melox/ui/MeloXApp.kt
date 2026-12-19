@@ -24,7 +24,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.tween
 
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.rememberTransition
@@ -171,7 +170,6 @@ import com.lladlam.melox.ui.animation.MeloXSprings
 import com.lladlam.melox.ui.animation.NavExpandLeftShare
 import com.lladlam.melox.ui.animation.meloXContentEnter
 import com.lladlam.melox.ui.animation.meloXContentExit
-import com.lladlam.melox.ui.animation.MeloXPlayerRecede
 import com.lladlam.melox.ui.animation.meloXPageEnter
 import com.lladlam.melox.ui.animation.meloXPageExit
 import com.lladlam.melox.ui.animation.MeloXSystemScale
@@ -201,13 +199,18 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import com.lladlam.melox.ui.player.MeloXImmersivePlaybackEffect
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.lladlam.melox.ui.player.MeloXIOSMiniPlayer
 import com.lladlam.melox.ui.player.MeloXProviderLyricsLoader
 import com.lladlam.melox.ui.player.MeloXIOSNowPlayingSharedHost
 import com.lladlam.melox.ui.player.MeloXFlowingLightBackdropPrewarm
+import com.lladlam.melox.ui.player.MeloXNowPlayingControlsHeight
+import com.lladlam.melox.ui.player.meloXLandscapeArtworkSize
+import com.lladlam.melox.ui.player.quantizedFullArtworkRequestSizePx
 import com.lladlam.melox.ui.settings.MeloXPageAppearance
 import com.lladlam.melox.ui.settings.MeloXPlayerBackgroundMode
-import com.lladlam.melox.ui.player.meloXPlayerRecedeSpec
 import com.lladlam.melox.ui.player.meloXPlayerTweenDurationMillis
 import com.lladlam.melox.ui.player.rememberMeloXDisplayCornerPx
 import com.lladlam.melox.ui.player.rememberMeloXDisplayCornerInfo
@@ -217,10 +220,6 @@ import com.lladlam.melox.ui.player.meloXPlayerTransitionDurationMillis
 import com.lladlam.melox.ui.player.rememberMeloXPlaybackUiState
 import com.lladlam.melox.ui.player.MeloXAudioOutputDialog
 import com.lladlam.melox.ui.player.MeloXChromeOcclusionGate
-import com.lladlam.melox.ui.player.meloXChromeRecedeLayer
-import com.lladlam.melox.ui.player.meloXRecedeScaleX
-import com.lladlam.melox.ui.player.meloXRecedeScaleY
-import com.lladlam.melox.ui.player.meloXRecedeSinkPx
 import com.lladlam.melox.ui.player.MeloXShellGeom
 import com.lladlam.melox.ui.provider.ProviderExploreScreen
 import com.lladlam.melox.ui.provider.ProviderHomeScreen
@@ -396,20 +395,6 @@ fun MeloXApp(
         transitionState = playerTransitionState,
         label = "melox-player-transition",
     )
-    // ── 后方页面下沉的主时间线（Apple Music 口径，2026-09-28）────────────────
-    //   与全屏播放器的外壳 morph / 内容层**同源**（同一个 SeekableTransitionState、
-    //   同一条 `tween(D, MeloXPlayerAppleEasing)`）⇒ 三者全为**单层**缓动、
-    //   逐帧严格相等；手势 seekTo 拖拽时页面缩放与外壳 morph 也严格同拍。
-    //   只喂 graphicsLayer（draw 期），缩放不触发重排。
-    //   ⚠⚠ 2026-10-04 两次教训（详见 `MeloXPlayerTransitionSpec.kt` 文件头
-    //   「三条时间线的同源铁律」）：本 spec 与 master / 几何 spec **必须同族**。
-    //   中间试过把三处一起换成 ζ=1 弹簧（想「统一」）⇒ 反而让**全链双层**、
-    //   95% 提前到 101ms、尾段空转 139ms，用户报「效果更差」，已整条回退到线性 tween。
-    val playerRootFraction by playerTransition.animateFloat(
-        transitionSpec = { meloXPlayerRecedeSpec(initialState, targetState) },
-        label = "melox-player-root-recede",
-    ) { open -> if (open) 1f else 0f }
-
     // Prewarm the flowing-light backdrop while the player is closed. A track can
     // be selected without ever opening the shell; computing palette + first mesh
     // then would otherwise land inside the open transition and fight it for the
@@ -424,16 +409,6 @@ fun MeloXApp(
             incomingArtworkUrl = playbackState.incomingArtworkUrl
                 .takeIf { playbackState.isInTransition && !playbackState.transitionHandedOff },
         )
-    }
-
-    // ★★ 2026-11-06（无真机轮 · 第 3 轮）：播放页是否**已经铺满整屏**（底页 100% 被盖住）。
-    //   用途见 `AnimatedContent` 的 modifier：为 true 时底页整棵停止绘制。
-    //   ⚠ 必须包 `derivedStateOf` —— `playerRootFraction` 在整段 morph 里逐帧变化，
-    //     直接 `>= 1f` 会把整个 `MeloXApp` 拖成每帧重组（本项目屡次踩过的坑）。
-    //   ⚠ 判据不能用 `targetState`：收起刚启动时 target 已翻 false 但外壳还铺满，
-    //     用 target 会提前把底页画出来（虽然被盖住看不见，但白付一整页 replay）。
-    val playerFullyCoversPage by remember {
-        derivedStateOf { playerRootFraction >= 1f }
     }
 
     // ★ 播放器下沉弹簧 —— **双拍节奏**（2026-10-06，与底栏 tab 同款表现形式）：
@@ -462,23 +437,6 @@ fun MeloXApp(
     //   误触发已在 `MeloXIOSLyricsPanel` 侧去掉（初值 `true`→`null`、跳过首次发射），保证不叠成三下。
     val playerOpenThump = rememberSpringThump(HapticFeedbackType.LongPress)
 
-    // 下沉进度（0 静止 / 1 完全沉下）。**只在 draw 期调用**（graphicsLayer /
-    // drawBehind / drawWithContent 的 lambda 里读 playerRootFraction）⇒ 每帧只重绘，
-    // 不重组 MeloXApp 这棵大树、也不重排页面。
-    // ⚠ **线性映射，不再套 smoothStep**（2026-09-28 三次定档）：套窗口会让下沉提前
-    //   14% 停住、而外壳还在动 ⇒ 用户报障「没有跟动画同步」。线性 + [ScaleStart]=0 /
-    //   [ScaleEnd]=1 时 f ≡ playerRootFraction，与外壳 morph 是**同一条** master 曲线。
-    //   ⚠ 关闭方向的过冲回弹现在由同一条 master spec（iOS 回弹曲线）直接给出，f 会略为负。
-    val recedeMasterFraction: () -> Float = {
-        if (MeloXSettingsRuntime.reduceMotion) {
-            0f
-        } else {
-            val span = (MeloXPlayerRecede.ScaleEnd - MeloXPlayerRecede.ScaleStart)
-                .takeIf { it > 0f } ?: 1f
-                    // ⚠ 只裁上界（1）：关闭过冲时 f<0（页面缩放 >1、被屏裁掉）必须放行，正是回弹来源。
-                    ((playerRootFraction - MeloXPlayerRecede.ScaleStart) / span).coerceAtMost(1f)
-        }
-    }
     var playerArtworkPageUsesScale by remember { mutableStateOf(false) }
     // ── 系统屏幕圆角（Apple Music 口径，2026-09-28 十次定档）────────────────
     //   页面与播放器外壳**共用同一个值**（`rememberMeloXDisplayCornerInfo()`，内部轮询到
@@ -519,6 +477,7 @@ fun MeloXApp(
     }
     val playerScope = rememberCoroutineScope()
     var playerTransitionJob by remember { mutableStateOf<Job?>(null) }
+    var playerTransitionGeneration by remember { mutableStateOf(0L) }
     // ★ 2026-10-15 配套「转场可打断」：**关闭落定那记「咚」的待发任务**。
     //   关闭若被「点按抢回播放页」（或任何新的主状态变更）打断，这条延迟任务**必须撤销** ——
     //   否则它会带着旧计时在**打开途中**炸出一记无主的「咚」（听感上就是打开时莫名多了一下）。
@@ -555,6 +514,23 @@ fun MeloXApp(
             null
         }
     }
+    val requestPlayerOpen: () -> Unit = {
+        playerClosingIntent = false
+        playerTransitionTargetOpen = true
+        playerSettleThumpJob?.cancel()
+        playerSettleThumpJob = null
+        val previousTransition = playerTransitionJob
+        previousTransition?.cancel()
+        val generation = ++playerTransitionGeneration
+        playerTransitionJob = playerScope.launch {
+            previousTransition?.join()
+            if (generation != playerTransitionGeneration) return@launch
+            playerTransitionState.animateTo(
+                targetState = true,
+                animationSpec = playerOpenFractionSpec(),
+            )
+        }
+    }
     val openPlayer: () -> Unit = {
         if (playbackState.hasMedia) {
             // ★ 打开触感 = **连续双拍**（复刻原版「歌词面板首次挂载时同帧连发两记 LongPress」）：
@@ -566,29 +542,15 @@ fun MeloXApp(
                 kotlinx.coroutines.delay(60L)
                 playerOpenThump()                 // 双拍 ②（紧接，连续）
             }
-            playerClosingIntent = false
-            playerTransitionTargetOpen = true
-            // ★ 转场可打断：本次是「打开」（含关闭途中被点按抢回）⇒ 撤销关闭那条尚未发出的
-            //   落定「咚」，避免它在打开途中多震一记。
-            playerSettleThumpJob?.cancel()
-            playerSettleThumpJob = null
-            playerTransitionJob?.cancel()
-            playerTransitionJob = playerScope.launch {
-                playerTransitionState.animateTo(
-                    targetState = true,
-                    // ⚠ 2026-10-04 二次回退：与关闭**同一函数**（线性 tween master）⇒
-                    //   打开/关闭互为时间镜像，且全链只有**一层** `MeloXPlayerAppleEasing`。
-                    //   试过改成 ζ=1 弹簧（当时为修「打开太线性」）⇒ 几何/圆角/内容/背景页
-                    //   全部变成双层，95% 提前到 101ms、尾段空转 139ms ⇒ 用户报「效果更差」。
-                    animationSpec = playerOpenFractionSpec(),
-                )
-            }
+            requestPlayerOpen()
         }
     }
     val closePlayer: () -> Unit = {
         playerClosingIntent = true
         playerTransitionTargetOpen = false
-        playerTransitionJob?.cancel()
+        val previousTransition = playerTransitionJob
+        previousTransition?.cancel()
+        val generation = ++playerTransitionGeneration
         // ★ 双拍下沉触感（与底栏同款）：拍 1 立即「啪」激活，拍 2 落定时「咚」。
         //   单独开一条 coroutine 跑延迟的拍 2，不阻塞动画启动。
         //   spring ζ=1，99% 落定 ≈ 设置时长。延迟设置时长后震落定拍。
@@ -602,6 +564,8 @@ fun MeloXApp(
             playerSpringThumpLand()                // 拍 2：弹簧落定「咚」——落定
         }
         playerTransitionJob = playerScope.launch {
+            previousTransition?.join()
+            if (generation != playerTransitionGeneration) return@launch
             playerTransitionState.animateTo(
                 targetState = false,
                 // ⚠⚠ 2026-10-06 **当前口径**：master = [playerSettleMasterSpec]
@@ -717,15 +681,7 @@ fun MeloXApp(
 
     LaunchedEffect(openNowPlayingRequest, playbackState.hasMedia) {
         if (openNowPlayingRequest > 0 && playbackState.hasMedia) {
-            playerClosingIntent = false
-            playerTransitionTargetOpen = true
-            // ★ 转场可打断：同 `openPlayer` —— 撤销关闭那条待发的落定「咚」。
-            playerSettleThumpJob?.cancel()
-            playerSettleThumpJob = null
-            playerTransitionState.animateTo(
-                targetState = true,
-                animationSpec = playerOpenFractionSpec(),
-            )
+            requestPlayerOpen()
         }
     }
 
@@ -765,9 +721,11 @@ fun MeloXApp(
         onboardingPage,
         MeloXSettingsRuntime.startsHeartModeOnLaunch,
         playbackState.hasMedia,
+        playbackState.controllerReady,
         playbackConnectionEnabled,
     ) {
-        if (!playbackConnectionEnabled || selectedSource != MusicSource.Netease || heartModeLaunchAttempted ||
+        if (!playbackConnectionEnabled || !playbackState.controllerReady ||
+            selectedSource != MusicSource.Netease || heartModeLaunchAttempted ||
             onboardingPage >= 0 || playbackState.hasMedia ||
             !MeloXSettingsRuntime.startsHeartModeOnLaunch || !neteaseSession.isLoggedIn
         ) return@LaunchedEffect
@@ -781,7 +739,7 @@ fun MeloXApp(
             val playlistId = snapshot.likedPlaylistId ?: error("没有找到“我喜欢的音乐”歌单")
             client.intelligenceModeSongs(seed.id, playlistId)
         }.getOrNull().orEmpty()
-        PlaybackCommands.playAll(context, songs, heartMode = true)
+        if (!playbackState.hasMedia) PlaybackCommands.playAll(context, songs, heartMode = true)
     }
 
     var previousSelectedTab by rememberSaveable { mutableStateOf(selectedTab) }
@@ -878,69 +836,8 @@ fun MeloXApp(
             //     `currentState` 与 `targetState` 都离开 Visible 才为 false —— 也就是外壳
             //     已经整块消失之后，此刻底栏本来就该恢复玻璃。
             LaunchedEffect(fullPlayerVisible) {
-                if (!fullPlayerVisible) {
-                    chromeOcclusion.reset()
-                    // ★ 2026-12-13：Activity 被重建（后台超过 5 秒、系统回收后恢复）时，
-                    //   `SeekableTransitionState` 只恢复 targetState，fraction 可能停在中间值，
-                    //   于是「外壳已经没了，页面仍按半关状态绘制」⇒ 黑屏。外壳不可见的瞬间
-                    //   硬对齐到关闭态，纯兜底，正常开合路径不会走到这里。
-                    if (playerTransitionState.currentState || playerTransitionState.targetState) {
-                        runCatching { playerTransitionState.snapTo(false) }
-                    }
-                    return@LaunchedEffect
-                }
-                // ★ 2026-12-13 看门狗：状态机说「播放页可见」，但转场进度 1.5 秒内一直贴着 0
-                //   ⇒ 外壳实际是空的、后面页面却已完全退让，屏幕上只剩底栏 + mini 播放器。
-                //   真机复现路径：播放页 → 后台 5 秒以上 → 返回（Activity 重建）→ 退出播放页。
-                //   这种情况下直接 snap 回关闭态自愈，用户至少能看到页面内容。
-                val startedAt = System.currentTimeMillis()
-                while (true) {
-                    kotlinx.coroutines.delay(250)
-                    if (!playerTransitionState.currentState || !playerTransitionState.targetState) {
-                        return@LaunchedEffect
-                    }
-                    if (playerTransitionState.fraction > 0.02f) return@LaunchedEffect
-                    if (System.currentTimeMillis() - startedAt >= 1_500L) {
-                        android.util.Log.w(
-                            "MeloXPlayer",
-                            "player shell visible but fraction stuck at 0; snapping closed (restore after background)",
-                        )
-                        runCatching { playerTransitionState.snapTo(false) }
-                        return@LaunchedEffect
-                    }
-                }
+                if (!fullPlayerVisible) chromeOcclusion.reset()
             }
-
-            // ── 下沉进度（2026-09-29 改用 iOS 曲线，外壳与背景同拍）──────────────
-            //   打开 / 拖拽跟手 / 关闭：**全部吃同一条 master 时间线**
-            //   （`meloXPlayerRecedeSpec`：打开 = iOS present 曲线，关闭 = iOS 回弹曲线
-            //   easeOutBack）。⇒ 播放器外壳 morph 与后方页面下沉**严格同拍**，关闭过冲
-            //   （进度短暂为负、页面缩放 >1 被屏裁掉）也由同一条 spec 自然给出，不再用
-            //   单独弹簧（那会让外壳与背景在关闭方向不同步）。
-            //   ⚠ 这里**不能 coerce 到 [0,1]**：关闭过冲时 f 略小于 0（见
-            //     `recedeMasterFraction`），裁掉即可，正是「页面往边缘扩的过冲回弹」。
-            val recedeFraction: () -> Float = {
-                if (MeloXSettingsRuntime.reduceMotion) {
-                    0f
-                } else if (!playerTransitionState.currentState && !playerTransitionState.targetState) {
-                    // ★ 2026-12-13 兜底（真机复现：播放页 → 后台 5 秒以上 → 回来 → 退出播放页
-                    //   ⇒ 只剩底栏 + mini 播放器，内容整片黑）。
-                    //   外壳已经完全关闭（current / target 都是 false）时，页面的下沉量必须
-                    //   是 0；这里若还读到残留的 fraction，页面就会停在「缩小 + 变暗」的中间态。
-                    //   该分支只在转场彻底结束后生效，不影响开合动画的任何一帧。
-                    0f
-                } else {
-                    recedeMasterFraction()
-                }
-            }
-
-            // ⚠ 退让层的圆角**必须走实例缓存**，不能每帧 `MeloSmoothCornerShape(...)`：
-            //   `graphicsLayer` 的 lambda **每帧执行**，而该 Shape 没实现 `equals`
-            //   ⇒ 每帧喂进去的都是"新"形状 ⇒ `RenderNode.setOutline` 按引用判等必然标脏
-            //   ⇒ 这一层全屏的路径裁剪每帧重建重栅格化（`MeloXPageTransitions` 里
-            //   `MeloXSlideShapeCache` 的注释给的是同一套论证，这里只是把它补到
-            //   当时没覆盖到的调用点上）。本处是 **sx ≠ sy** 的分轴缩放 ⇒ 用 `ofXY`。
-            val recedeShapeCache = remember { MeloXSlideShapeCache() }
 
             // 横屏播放器默认沉浸：隐藏状态栏 + 底部导航小白条（systemBars）；
             // 竖屏只藏顶栏（statusBars），且仍走「沉浸式播放」设置开关，底栏保持可见。
@@ -955,168 +852,18 @@ fun MeloXApp(
                 },
             )
 
-            // ── 后页面下沉（Apple Music 口径，2026-09-28 三次定档）──────────────
-            //   ① 下沉舞台：页面缩小后露出的外圈**必须是黑色**（用户报障：「我要的是下沉
-            //      的背景页外面是黑色而不是白色」）。浅色主题下铺 `colorScheme.background`
-            //      （白）会让整块下沉根本读不出来 —— 白页缩在白底上等于没动。
-            //      做法：先铺主题背景色（静止时零观感变化），再按下沉进度把黑压上去，
-            //      且**快速到位**（smoothStep t:0→0.35 就全黑）—— 空隙刚开始露出来时
-            //      它就已经是黑的了，不会看到「灰→黑」的过渡灰边。
-            //   ② 页面向中心缩小 + 下沉，四角浮出与播放器**同一条曲线**的系统圆角，
-            //      再压暗一档。全部只走 draw 期（drawBehind / graphicsLayer），
-            //      每帧只重绘、不重组、不重排。
-            //   ⚠ 只缩页面层，不缩底部 chrome —— chrome 里挂着 MiniPlayer 的
-            //     sharedBounds 源，祖先缩放会把 morph 几何带歪。
-            val recedeBackdropColor = MaterialTheme.colorScheme.background
+            // 播放器开合时，底页保持测量得到的尺寸，开合动画由播放器外壳负责。
+            val pageBackgroundColor = MaterialTheme.colorScheme.background
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .drawBehind {
-                        val t = recedeFraction()
-                        // ⚠ **页面外侧全程纯黑**（用户报障：「背景页最靠近屏幕时，边缘会变白，
-                        //   正确应该是背景页外面全程是黑的」）。
-                        //   之前是 `lerp(背景色, 黑, smoothStep(t, 0, 0.35))` —— 前 35% 其实是
-                        //   「半黑的浅色」，而页面刚离开满屏那一刻露出的缝正是这一段 ⇒ 发白。
-                        //   现在只在**完全没有下沉**时铺主题背景色（此刻页面满屏、舞台不可见，
-                        //   免得切换 tab 时 AnimatedContent 的淡入淡出透出黑底），
-                        //   一旦 t>0 立刻切纯黑。
-                        // ★ 2026-10-24 修「转屏时下半区漏出首页」：只要**全屏播放页可见**
-                        //   （打开 / 转屏 / 塌缩全程，`fullPlayerVisible`），退让层外圈强制纯黑，
-                        //   不再依赖 recede 进度是否恰好到位。转屏瞬间 recede 进度可能有 1 帧抖动，
-                        //   或退让页与播放页的 `BoxWithConstraints` 约束存在 1 帧错位，会让本该是
-                        //   黑的外圈短暂露出首页内容。把判据从「recede 进度」扩到「播放页可见」，
-                        //   从根上堵死透出首页的路径。无播放页时（`!fullPlayerVisible`）仍走原逻辑
-                        //   （铺主题背景色，避免切 tab 透出黑底）。
-                        drawRect(if (t <= 0.0005f && !fullPlayerVisible) recedeBackdropColor else Color.Black)
-                        // ⚠ 覆盖判据**不在这里求值**（2026-10-26 第二次实测）：本条绘制链的
-                        //   失效时机与 bounds 动画不同源 —— 真机实测整段转场它只跑了 2 次
-                        //   （于是闸门既不提前、收起方向也从不翻回 false）。
-                        //   现在由 `MeloXShellGeom.record()` 每帧回调驱动，见
-                        //   `chromeOcclusion` 上方 `DisposableEffect` 的说明。
-                    },
+                    .drawBehind { drawRect(pageBackgroundColor) },
             )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(if (libraryModalVisible && selectedTab == AppTab.Library && !fullPlayerVisible) 15f else 0f)
-                    // ══ 底栏玻璃背板的**录制点**（2026-09-30 六次修，本轮定档）══════════════
-                    //   `bottomChromeBackdrop` 只给底栏胶囊 / 迷你栏 / 搜索键 / 水珠采样。
-                    //   录制节点（`Modifier.layerBackdrop`）就是**这个 Box**，
-                    //   且**必须**挂在 recede `graphicsLayer` **之前**（= 外层）。
-                    //
-                    //   ── 唯一不变式（记住这一条就够）─────────────────────────────────
-                    //   录制内容所在的**空间** 必须 = 采样映射所在的**空间**。
-                    //   采样映射由 `LayerBackdrop.drawBackdrop` 给出（反编译 2.0.0）：
-                    //     `p = layerCoordinates.localPositionOf(drawingCoords, Zero)`
-                    //     → `translate(-p.x, -p.y)` → `drawLayer(graphicsLayer)`
-                    //   也就是「把录制节点的本地原点摆回它在屏幕上的物理位置」。
-                    //   而 `recordLayer(...)` 录进去的，是 `drawContent()` 在该节点
-                    //   **本地空间**里的绘制结果。
-                    //   ⇒ 只有让录制点坐在所有变换的**外面**，本地空间才等于屏幕空间，
-                    //     「录到的内容」与「采样查表的位置」才指向同一张图。
-                    //
-                    //   ── 挂在里面（旧做法：挂在 Scaffold 上）为什么会**渲染内容跳变** ──
-                    //   `graphicsLayer` 的缩放/圆角/裁切只作用在**它自己的 RenderNode** 上，
-                    //   节点本地空间的绘制结果**不含**这个变换：
-                    //     · 录制内容 = **未缩放**的页面；
-                    //     · 而 `p` 一旦沿路穿过 recede 层，描述的就是**屏幕上**的位置。
-                    //   ⇒ 玻璃显示的永远是「未缩放页面」的一个切片，与它背后真实（缩放过的）
-                    //     画面错开，错位量 ∝ 当前 recede 进度（底栏离屏幕中心 ~1400px，
-                    //     f=1 时纵向差 50~70px、横向在屏幕左右缘可达 80px）。
-                    //   ⇒ 而**录制何时刷新**只取决于该 draw 节点是否失效 ⇒ 与进度无关。
-                    //     每次刷新都会把玻璃内容从「上一次刷新的错位切片」切成「这一次的」，
-                    //     于是表现为**内容整体跳变**（用户报障线：「不是颜色问题…是渲染的内容跳变」）。
-                    //   真机 60fps 逐帧取证（`fix1.mp4`，3 次开合循环）× 观感一致：
-                    //     · 跳变只发生在**有结构的区域** —— 底栏下缘 y≈2940~3066、
-                    //       横向 x89~518 与 x1168~1327（首页胶囊 / 搜索键，背后压着页面大字），
-                    //       而 x519~1167（平滑区）与胶囊上半**逐像素为 0**；
-                    //     · 同一帧内**几何完全没动**（平移搜索 best dx=dy=0）、
-                    //       红/白前景峰值不变、平滑区亮度不变
-                    //     ⇒ 铁证：不是底栏自身的材质/高光/几何在动（那样四个 tab 会一起动），
-                    //       而是**玻璃采样到的背板内容**在动。
-                    //     · 时刻：关闭动画结束（f481）后 ~5 帧（f486，t≈8.11s）——
-                    //       即 `fullPlayerVisible` 翻转引发全量重绘、录制终于刷新那一帧。
-                    //   ⇒ 与用户现场口径一致：「信息在底栏的上下边缘会出现跳变渲染，
-                    //     在底栏的中间就没事」—— 中间背后是平滑区，错位看不出来。
-                    //
-                    //   ── 修法 ──────────────────────────────────────────────────────────
-                    //   把录制点搬到 recede `graphicsLayer` **外面**（本 Box）。
-                    //   此时 `p` 的计算路径上**不再有任何变换层**（recede 层在录制点内侧，
-                    //   与玻璃是兄弟子树）⇒ 采样空间 ≡ 屏幕空间 ≡ 录制空间。
-                    //   ⇒ 录制内容 = 屏幕上**真实看到的合成画面**，玻璃在任何进度、任何刷新
-                    //     时机采到的都与背后画面逐帧一致 —— **内容跳变在结构上不可能发生**
-                    //     （刷新从"事件"退化成"无观感差异的幂等操作"）。
-                    //   附带修好三个老毛病：
-                    //     ① 底栏 chrome 在**这个 Box 之外**（depth 与 recede Box 平级）
-                    //        ⇒ 录制内容**不再包含玻璃自己**，去掉「玻璃采样含自身」的自反馈；
-                    //     ② 页面压暗 scrim 在**这个 Box 之内** ⇒ 玻璃能正确显示转场中
-                    //        压暗过的页面（以前录不到，玻璃偏亮）；
-                    //     ③ 同一个 backdrop **只此一处**录制点（Scaffold 上那份已删）——
-                    //        `LayerBackdropNode.onGloballyPositioned` 是**无条件覆盖**
-                    //        `layerCoordinates`，挂两处 = 竞态。
-                    //   ⚠ `drawBehind { recedeFraction() }` 在最外层：转场期间进度每帧变
-                    //     ⇒ 这条 draw 链每帧失效 ⇒ 外层重跑 ⇒ 每帧重新 `recordLayer`
-                    //     （静止时进度不变 ⇒ 不失效 ⇒ 零额外开销）。
-                    //   ⚠ 透明边：f 较大时缩放后的页面盖不满屏（左右各 ~62px 空隙），
-                    //     那一段录成透明 —— 但此时底栏已被不透明的全屏播放器完全盖住，
-                    //     且 f 越小空隙越小，故无可见回归。
-                    //   ★★ 2026-10-26（打开动画性能 B 方案）：在「外壳已经把底部 chrome
-                    //     整块不透明盖住」期间**停止逐帧强制重录**。
-                    //     · 判据 `occluded` 是**离散 State**（只在穿越时翻转）⇒ 覆盖期本块
-                    //       不再读到会变的量 ⇒ 不再失效 ⇒ 录制**冻结**。
-                    //       此时录制的内容（页面 + 压暗）被外壳整块压住，一个像素都看不见，
-                    //       但每帧仍要付一次整屏离屏重绘 + 18.25MB 纹理上传（真机实测口径）。
-                    //     · 未覆盖时照旧读 `recedeFraction()` ⇒ 保持原来的每帧重录，
-                    //       玻璃显示的就是当帧真画面，观感一字不变。
-                    //     · ⚠ 两条必须一起停（见 `LocalMeloXBackdrop provides` 的门控）：
-                    //       只冻结录制而底栏玻璃还在采样，会看到**陈旧内容**；
-                    //       只停玻璃而录制还在重录，则白付一次整屏 recordLayer。
-                    //     · ⚠ 解冻不靠轮询：`occluded` 翻转 ⇒ 本块失效一次 ⇒ 当帧就读到新值
-                    //       走另一条分支（draw 期读 State 会注册快照观察）。反向（退出播放页）
-                    //       由上面兄弟 Box 的 `drawBehind` 里每帧驱动的 `evaluate()` 保证
-                    //       —— 那里读 `recedeFraction()`，转场期每帧都跑。
-                    .drawBehind {
-                        if (!chromeOcclusion.occluded.value) recedeFraction()
-                    }
-                    .layerBackdrop(bottomChromeBackdrop)
-                    .graphicsLayer {
-                        val f = recedeFraction()
-                        // ★ 2026-10-26：缩放的**唯一实现**搬到了 `MeloXChromeRecede.kt`
-                        //   （`meloXRecedeScaleX/Y`），因为底部 chrome 现在也要跟着缩
-                        //   （用户口径「底栏跟着背景页一起下沉缩小、相对位置不变」）。
-                        //   两处必须逐字同参，否则底栏会相对背景页漂移 ⇒ 公式只能有一个出处。
-                        val sx = meloXRecedeScaleX(f)
-                        // 纵向比例默认由横向内缩反推：只有**可见内缩在 x/y 上相等**，
-                        // 与屏幕同心/相切的圆弧才能同时贴住上下左右四条边、黑边才等宽。
-                        // ⚠ 这里的「等宽」只管**缩放**：上下等宽随后被 PageSinkDp 的**平移**
-                        //    刻意打破（AM 下沉口径，见 MeloXMotion 文档）——平移不改圆弧贴合，
-                        //    两者不矛盾，别看到上下不等宽就回来"修"这里。
-                        // ⚠ `PageScaleYOverride > 0` 时改用它：加大纵向内缩 ⇒ 底边额外上移
-                        //    （用户报障「背景下沉的底部几乎不上移」），且 `PageSinkDp` 一行未动。
-                        val sy = meloXRecedeScaleY(f, size.width, size.height)
-                        scaleX = sx
-                        scaleY = sy
-                        // 向下沉降（AM 口径）：与缩放读**同一个** f ⇒ 与卡片推进严格同拍。
-                        // ★ 2026-10-27：位移从固定 30dp 改为**按纵向可缩余量的比例**
-                        //   （`meloXRecedeSinkPx`）—— 横屏时屏幕高只有一半，固定 30dp 会把
-                        //   卡片底边推出屏幕 26px（用户报「下半页面在动画里被截断」）。
-                        //   竖屏结果仍是 120.1px，与旧值逐像素等同。推导见该函数 kdoc。
-                        translationY = meloXRecedeSinkPx(f, size.height, sy)
-                        // 🔬 2026-10-27 取证对照：与底部 chrome 那层同款落盘（tag 不同）。
-                        //   两条 `size` 相等 ⇒ 两层缩放中心都在屏幕中心 ⇒ 底栏与背景页
-                        //   的相对位置恒定。（当时用诊断包逐帧核对；诊断器已于 2026-10-30 移除。）
-                        // 圆角 = **系统屏幕圆角**（全程恒定、不收），且用**平滑圆角**
-                        // （Lamé 超椭圆、连续曲率）而不是正圆弧 —— 后者曲率在直边处跳变，
-                        // 肉眼就是「圆弧生硬」。分轴补偿保证可见半径在 x/y 上都是 displayCornerPx。
-                        // ⚠ 缩放先吸附到 1/64 步长（= ±1.6px @184px，肉眼不可辨）再进缓存：
-                        //   否则 sx/sy 每帧都是新值，缓存永远 miss，等于没加。
-                        shape = recedeShapeCache.ofXY(
-                            displayCornerPx,
-                            meloXQuantizedScale(sx),
-                            meloXQuantizedScale(sy),
-                        )
-                        clip = f > 0.0005f
-                    },
+                    .layerBackdrop(bottomChromeBackdrop),
             ) {
             // ⚠⚠ 2026-09-29：**不再消费 status bar inset**，让每屏内容真正铺到 y=0
             //   （状态栏下直接透出页面内容，而不是那 46dp 的纯背景「白条」）。
@@ -1135,20 +882,13 @@ fun MeloXApp(
             //
             // ⚠ 回归风险：任何**根节点没有** `statusBarsPadding()` 的屏幕，其内容会直接顶到
             //   y=0、撞进状态栏图标。改完需逐屏验收（tab 页 + overlay）。
-            // ⚠ 底栏背板录制节点**不在这里**（2026-09-30 六次修定档）：
-            //   `bottomChromeBackdrop` 的录制点已搬到**外层 recede Box** 上
-            //   （见上方 `Box(...)` 处的长注释）。这里只剩"页面本体"，
-            //   所以 Scaffold 上**不再挂** `layerBackdrop` / `drawBehind{recedeFraction()}`。
-            //   ⚠ 千万**不要**同一个 backdrop 挂两处 `Modifier.layerBackdrop`：
-            //     `LayerBackdropNode.onGloballyPositioned` 会 `setLayerCoordinates$backdrop(coordinates)`
-            //     无条件覆盖 —— 谁最后被定位谁生效（Compose 的定位回调顺序不保证），
-            //     等于把「录制点在哪一层」变成了竞态 ⇒ 采样原点会在两处之间跳。
+            // 外层 Box 在 Scaffold 外统一录制 `bottomChromeBackdrop`，让底栏始终采样位置固定的页面。
             Scaffold(
                 modifier = Modifier
                     .fillMaxSize(),
                 contentWindowInsets = WindowInsets(),
                 // ⚠ **不能改成 `Color.Transparent`**（2026-10-19 回退）：
-                //   这层 fills 也在 `bottomChromeBackdrop` 的**录制内容**里（recede Box 的
+            //   这层 fills 也在 `bottomChromeBackdrop` 的**录制内容**里（外层 Box 的
                 //   `Modifier.layerBackdrop` 包着整个 Scaffold）。底栏玻璃采样的是那个
                 //   录制层，少一层不透明底色 ⇒ 该区域在采样层里是**透明**的 ⇒
                 //   玻璃只剩 52% 涂层，看起来就是「半透明」。
@@ -1209,34 +949,16 @@ fun MeloXApp(
                         transitionSpec = { meloXContentEnter() togetherWith meloXContentExit() },
                         modifier = Modifier
                             .fillMaxSize()
-                            // ★★ 2026-11-06（无真机轮 · 第 3 轮）：**播放页完全覆盖时，整页停止绘制**。
-                            //
-                            //   动机（结构实测，不是猜）：播放页是同一个 composition 里 zIndex=20 的
-                            //   全屏覆盖层，而 HWUI **没有遮挡剔除** —— 底下那一页即使一个像素都看不见，
-                            //   仍然被逐帧 replay。模拟器 atrace 实证（`tmp/ab0`、`tmp/ab_setting`、
-                            //   `tmp/t_app2`，都是「播放页已展开、无任何操作」的稳定态）：
-                            //   每帧仍有 `alpha caused saveLayer 66x66` ×1，且每 ~500ms 再补一组
-                            //   `904x335 / 904x448 / 904x521 / 904x222`（合计 ≈6.3 Mpx/次）
-                            //   —— 这些尺寸**在本页任何播放页节点上都量不到**（真机实测：
-                            //   `controls 904x767` / `artwork 904x2077` / `progress 904x143` /
-                            //   `volume 904x116` / `pageSel 904x137`），换成「设置」tab 打开播放页
-                            //   尺寸族照样出现且高度不同 ⇒ 来源就是**底下那一页**。
-                            //   真机 1440×3168 上这相当于每帧多 replay 一整页（含若干满宽离屏）。
-                            //
-                            //   做法：`playerRootFraction ≥ 1`（外壳已铺满整屏、底页 100% 被盖住）时
-                            //   用一个空 `drawWithContent` 掐掉 `drawContent()` —— 子树**一笔都不画**，
-                            //   不建图层、不依赖 HWUI 的 alpha==0 短路。
-                            //   ⚠ 判据必须是 `≥ 1f`：底页在展开/收起 morph 期间**是给人看的**
-                            //     （recede 下沉就是这一层），提前隐藏会直接改变观感。
-                            //   ⚠ 用 `derivedStateOf` 包一层：`playerRootFraction` 在整段动画里每帧都变，
-                            //     直接 `>= 1f` 读会让本函数每帧重组；包一层只在**布尔翻转**时重组。
-                            .then(
-                                if (playerFullyCoversPage) {
-                                    Modifier.drawWithContent { /* 播放页已铺满：底页零绘制 */ }
-                                } else {
-                                    Modifier
-                                },
-                            ),
+                            .drawWithContent {
+                                // 保持绘制节点挂载，仅在播放器完全展开并落定时省去底页绘制。
+                                // 下拉意图先于 seekTo 更新，手势开始时就恢复底页。
+                                val playerSettledOpen = playbackState.hasMedia &&
+                                    playerTransitionTargetOpen &&
+                                    playerTransitionState.currentState &&
+                                    playerTransitionState.targetState &&
+                                    !playerTransition.isRunning
+                                if (!playerSettledOpen) drawContent()
+                            },
                         label = "melox-page-transition",
                     ) { tab ->
                     rootPageState.SaveableStateProvider(tab.name) { when (tab) {
@@ -1317,17 +1039,6 @@ fun MeloXApp(
                     }
                  }
             }
-                // 下沉时的压暗层：只罩住被缩小的页面本身，底部 chrome 与播放器不受影响。
-                // 与缩放窗口同源（同一条 recedeFraction），保证「缩多少 = 暗多少」。
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .drawBehind {
-                            val t = recedeFraction()
-                            if (t <= 0.001f) return@drawBehind
-                            drawRect(Color.Black.copy(alpha = MeloXPlayerRecede.PageScrimAlpha * t))
-                        },
-                )
             }
 
             // ══ 底部 chrome 明暗切换状态（2026-09-25）════════════════════════════
@@ -1369,10 +1080,59 @@ fun MeloXApp(
             //   ⚠ 用 `BoxWithConstraints` 而不是 `Box`：subcompose 在 measure 阶段执行，
             //     内容在同一帧就拿到新约束（`onSizeChanged` / State 回填都晚一帧）。
             BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .meloXChromeRecedeLayer(recedeFraction),
+                modifier = Modifier.fillMaxSize(),
             ) {
+                val playerViewInsets = ViewCompat.getRootWindowInsets(LocalView.current)
+                val cutoutInsets = playerViewInsets?.getInsets(WindowInsetsCompat.Type.displayCutout())
+                val playerHorizontalPadding = if (playerWindow.isLandscape) 20.dp else 32.dp
+                val artworkMaxWidth = (
+                    maxWidth -
+                        with(density) { (cutoutInsets?.left ?: 0).toDp() } -
+                        with(density) { (cutoutInsets?.right ?: 0).toDp() } -
+                        playerHorizontalPadding * 2f
+                    ).coerceAtLeast(1.dp)
+                val stableStatusBarTopPx = maxOf(
+                    playerViewInsets?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars())?.top ?: 0,
+                    cutoutInsets?.top ?: 0,
+                )
+                val artworkMaxHeight = (
+                    maxHeight -
+                        if (playerWindow.isLandscape) 0.dp
+                        else with(density) { stableStatusBarTopPx.toDp() }
+                    ).coerceAtLeast(1.dp)
+                val portraitArtworkContentHeight = (
+                    artworkMaxHeight - 30.dp - MeloXNowPlayingControlsHeight.dp
+                    ).coerceAtLeast(1.dp)
+                val portraitArtworkSize = minOf(
+                    artworkMaxWidth,
+                    portraitArtworkContentHeight - 92.dp,
+                ).coerceAtLeast(1.dp)
+                val landscapeArtworkSize = meloXLandscapeArtworkSize(
+                    maxWidth = artworkMaxWidth,
+                    maxHeight = artworkMaxHeight,
+                    twoPane = playerWindow.supportsPlayerTwoPane,
+                    ultrawide = playerWindow.ultrawidePlayer,
+                )
+                val artworkRequestSizeDp = if (artworkMaxHeight > artworkMaxWidth) {
+                    maxOf(portraitArtworkSize, landscapeArtworkSize)
+                } else {
+                    landscapeArtworkSize
+                }
+                val artworkRequestSizePx = quantizedFullArtworkRequestSizePx(
+                    fullArtworkSizeDp = artworkRequestSizeDp.value,
+                    density = density.density,
+                )
+                LaunchedEffect(playbackState.artworkUrl, artworkRequestSizePx) {
+                    val artworkUrl = playbackState.artworkUrl?.takeIf(String::isNotBlank)
+                        ?: return@LaunchedEffect
+                    SingletonImageLoader.get(context).enqueue(
+                        ImageRequest.Builder(context)
+                            .data(artworkUrl)
+                            .size(artworkRequestSizePx, artworkRequestSizePx)
+                            .precision(Precision.INEXACT)
+                            .build(),
+                    )
+                }
                 val chromeSplit = meloXUsesListDetail(constraints, MeloXSettingsRuntime.splitScreenEnabled)
                 // ⚠ 闸门也必须用**同一个** `chromeSplit`（不是 `listDetailMode`）：否则转屏那
                 //   几帧里底栏会被整体卸载再重挂，等于凭空闪一下。
@@ -1383,14 +1143,8 @@ fun MeloXApp(
                             name == "com.lladlam.melox.ui.song.MeloXSongWikiActivity"
                     }
                 if (detailPaneState.pages.isEmpty() || chromeSplit || pageKeepsChrome) CompositionLocalProvider(
-                // ⚠ 底栏玻璃**恒**采样 bottomChromeBackdrop（底栏 / 迷你栏 / 搜索键 / 水珠统一）。
-                //   它的录制节点在**外层 recede Box** 上（`graphicsLayer` 之外，唯一一处平行层）：
-                //   **恒定挂载 + 每帧跟着转场进度重录**
-                //   （`drawBehind { recedeFraction() }` 在 `layerBackdrop` 外层强制失效）。
-                //   ★ 两个都不能省：① 绝不按条件卸载 —— 录制节点 detach 后 kyant0
-                //     `drawBackdrop` 会**直接 return 什么都不画**（反编译确认），玻璃只剩底色
-                //     = 半透明；② 光挂着也不行 —— 祖先 graphicsLayer 只改变换时子树不重绘，
-                //     录制内容会冻结成旧快照。完整推导见 recede Box 处注释。
+                // 底栏玻璃恒采样这个固定页面背板。保持录制层挂载，页面内容变化时由
+                // 正常绘制失效更新采样源。
                 LocalMeloXBackdrop provides bottomChromeBackdrop,
                 // ── 底部 chrome 明暗切换（2026-09-25）─────────────────────────────
                 //   Apple 口径：navbars / tabbars 属于「会按背后内容在明暗之间整体翻转」
@@ -1408,18 +1162,15 @@ fun MeloXApp(
                 //   ⚠ `isMeloXDarkTheme()` 也是读 `colorScheme.background.luminance()`，
                 //     所以 subtree 里的布尔判定同样会平滑地跟着翻。
                 BottomBarToneTheme(darkness = bottomBarTone) {
-                // ★★ 2026-10-26（用户口径）：**底栏跟着背景页一起下沉 + 缩小，相对位置不变**。
-                //   外层 `BoxWithConstraints` 满屏 ⇒ `graphicsLayer` 绕**屏幕中心**缩放，
-                //   与背景页那层同一个中心（详见 `MeloXChromeRecede.kt`）。
                 MeloXBottomChrome(
                     selectedTab = selectedTab,
                     source = selectedSource,
-                    onSelect = { tab ->
+                    onSelect = { tab, fromDrag ->
                         // ★ tab 点击触感（2026-10-06）：原先是 `meloXSelectionHaptic`（SegmentTick，最轻），
                         //   用户反馈太弱 → 先换 Confirm（中等）仍嫌弱 → 换 LongPress（最重可用类型），
                         //   明确强感、与收起落定的落定拍同款力度。只在 tab 真正切换时响
                         //   （维持展开态的重复点击不响、与 tabBarMinimized 变化的 LongPress 不叠加成双 buzz）。
-                        if (tab != selectedTab) tabHaptic(HapticFeedbackType.LongPress)
+                        if (!fromDrag && tab != selectedTab) tabHaptic(HapticFeedbackType.LongPress)
                         if (tab != selectedTab) {
                             detailPaneState.clearPages()
                             recognitionVisible = false
@@ -1448,15 +1199,6 @@ fun MeloXApp(
                             //   期间该值仍是"收起侧"，迷你栏就会被判为可见 ⇒ 它的外壳
                             //   （共享元素 overlay，zIndex 100f，浮在播放页之上）会从
                             //   full 一路收缩到 mini，而 `exit = None` 不淡出 ⇒ 看得见的"下沉"。
-                            //   `sample` 只在值变化时落一行，故不会刷爆文件。
-                            // ⚠⚠⚠ 2026-10-06 结论：这里的判定**必须继续用 lambda 的 `value`**，
-                            //   不能改成只读 `playerTransitionState.targetState`（试过 ⇒ 撤回）。
-                            //   原因：`AnimatedVisibility` 的 `currentlyVisible = visible(currentState)`。
-                            //   `SeekableTransitionState` 在拖拽/收起期间 `currentState` 仍是"打开侧"
-                            //   ⇒ 原写法让 `currentlyVisible = true` ⇒ **内容保持挂载**。
-                            //   若改成读 `targetState`，收起时两次求值都是 false ⇒ 被判定"当前不可见"
-                            //   ⇒ 收起过程中内容就被卸载（播放页提前消失）。
-                            //   `value` 仍照旧参与判定，并额外采样用于取证。
                             visible = { value ->
                                 !value
                             },
@@ -1492,9 +1234,7 @@ fun MeloXApp(
                                 //   原来 `occluded` 翻转会把采样源从 `bottomChromeBackdrop`
                                 //   换成 `meloXGlassBackdrop()`（或反之）⇒ 换源那一帧要重新采样、
                                 //   甚至重建材质节点，用户感受是「在动态背景和玻璃之间切换会顿一下」。
-                                //   现在玻璃可见性完全由 `miniSurfaceVisible`（p < 0.52）门控：
-                                //   p ≥ 0.52 时材质整块不挂，那时 `occluded` 早已为 true，本来也看不见
-                                //   ⇒ 这个额外的遮挡判定只会制造换源，不再有任何省电收益。
+                                // 迷你栏材质保持挂载，过渡中的可见性继续使用透明度。
                                 glassBackdrop = bottomChromeBackdrop,
                             )
                         }
@@ -1528,8 +1268,6 @@ fun MeloXApp(
             }
 
             playerTransition.AnimatedVisibility(
-                // ⚠⚠ 2026-10-06 取证埋点：与 mini 侧同一目的的对照采样（见那里说明）。
-                //   ⚠ 判定仍用 `value`（理由见 mini 侧：改读 targetState 会让内容在收起中提前卸载）。
                 visible = { value ->
                     value
                 },
@@ -2084,7 +1822,7 @@ private val SplitBottomDockChromeHeight = 48.dp
 private fun MeloXBottomChrome(
     selectedTab: AppTab,
     source: MusicSource,
-    onSelect: (AppTab) -> Unit,
+    onSelect: (tab: AppTab, fromDrag: Boolean) -> Unit,
     hasMedia: Boolean,
     minimized: Boolean,
     visibleRootTabs: List<AppTab>,
@@ -2108,6 +1846,7 @@ private fun MeloXBottomChrome(
 ) {
     val tabsBackdrop = rememberLayerBackdrop()
     val dockScope = rememberCoroutineScope()
+    val dockHaptic by rememberUpdatedState(meloXHaptic())
     val coupled = meloXChromeScrollCoupled(split, MeloXSettingsRuntime.splitNavigationPosition, MeloXSettingsRuntime.splitMiniPlayerPosition)
     val inlineMini = !split || (coupled && !MeloXSettingsRuntime.splitNavigationPosition.isSideRail)
     val rawProgress by animateFloatAsState(
@@ -2265,7 +2004,7 @@ private fun MeloXBottomChrome(
             chromeOcclusion.navRect = null
             chromeOcclusion.searchRect = null
         }
-        MeloXVerticalNavigation(selectedTab, source, visibleRootTabs, onSelect, navigationModifier, if (coupled) progress else 0f, hasMedia && coupled)
+        MeloXVerticalNavigation(selectedTab, source, visibleRootTabs, { onSelect(it, false) }, navigationModifier, if (coupled) progress else 0f, hasMedia && coupled)
     } else {
     Column(
         modifier = navigationModifier
@@ -2528,6 +2267,7 @@ private fun MeloXBottomChrome(
                 }
 
                 val dampedDock = remember(tabCount) {
+                    var dragValue = selectedIndex.coerceAtLeast(0).toFloat()
                     PublicDampedDragAnimation(
                         animationScope = dockScope,
                         initialValue = selectedIndex.coerceAtLeast(0).toFloat(),
@@ -2536,6 +2276,9 @@ private fun MeloXBottomChrome(
                         initialScale = 1f,
                         // BiliNext L185：pressedScale = 78/56
                         pressedScale = 78f / 56f,
+                        onDragStarted = {
+                            dragValue = targetValue.coerceIn(0f, (tabCount - 1).toFloat())
+                        },
                         onTap = { position ->
                             // ⚠ position.x 是**水珠局部**坐标（手势挂在 L3 水珠 Box 上，
                             //   宽仅 ~1.15 个 tab）。旧算法把它当面板坐标直接除 tabWidthPx
@@ -2547,18 +2290,18 @@ private fun MeloXBottomChrome(
                                 .roundToInt()
                                 .coerceIn(0, tabCount - 1)
                             if (currentProgress < 0.56f) {
-                                currentOnSelect(currentPrimaryTabs[index].first)
+                                currentOnSelect(currentPrimaryTabs[index].first, false)
                             } else if (currentProgress >= 0.68f) {
-                                currentOnSelect(currentSelectedTab)
+                                currentOnSelect(currentSelectedTab, false)
                             }
                         },
                         onDragStopped = {
-                            val target = targetValue.roundToInt().coerceIn(0, tabCount - 1)
+                            val target = dragValue.roundToInt()
                             animateToValue(target.toFloat())
                             // ⚠ 用 `currentSelectedIndex`（rememberUpdatedState）而不是捕获死的
                             //   `selectedIndex` —— 见上面 currentSelectedIndex 的长注释。
                             if (target != currentSelectedIndex) {
-                                currentOnSelect(currentPrimaryTabs[target].first)
+                                currentOnSelect(currentPrimaryTabs[target].first, true)
                             }
                             dockScope.launch {
                                 panelOffsetAnim.animateTo(
@@ -2568,10 +2311,13 @@ private fun MeloXBottomChrome(
                             }
                         },
                         onDrag = { _, dragAmount ->
-                            updateValue(
-                                (targetValue + dragAmount.x / currentTabWidthPx.coerceAtLeast(1f))
-                                    .coerceIn(0f, (tabCount - 1).toFloat()),
-                            )
+                            val nextValue = (dragValue + dragAmount.x / currentTabWidthPx.coerceAtLeast(1f))
+                                .coerceIn(0f, (tabCount - 1).toFloat())
+                            if (nextValue.roundToInt() != dragValue.roundToInt()) {
+                                meloXSelectionHaptic(dockHaptic)
+                            }
+                            dragValue = nextValue
+                            updateValue(dragValue)
                             dockScope.launch {
                                 panelOffsetAnim.snapTo(panelOffsetAnim.value + dragAmount.x)
                             }
@@ -2674,7 +2420,7 @@ private fun MeloXBottomChrome(
                                 labelAlpha = labelAlpha,
                                 interactive = dockExpanded,
                                 compactMetrics = splitBottomDock,
-                                onClick = { onSelect(tab) },
+                                onClick = { onSelect(tab, false) },
                             )
                         }
                     }
@@ -2708,7 +2454,7 @@ private fun MeloXBottomChrome(
                             .zIndex(2f)
                             .then(
                                 if (compactLayerAlpha > 0.5f) {
-                                    Modifier.clickable { onSelect(selectedTab) }
+                                    Modifier.clickable { onSelect(selectedTab, false) }
                                 } else {
                                     Modifier
                                 },
@@ -2862,7 +2608,7 @@ private fun MeloXBottomChrome(
                         surfaceColor = bottomGlassSurfaceColor(),
                         refractionHeight = lerpDp(10.dp, 8.dp, bounceFrac),
                     )
-                    .clickable(role = Role.Button) { onSelect(AppTab.Search) }
+                    .clickable(role = Role.Button) { onSelect(AppTab.Search, false) }
                     .semantics {
                         contentDescription = searchContentDescription
                     },

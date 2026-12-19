@@ -308,6 +308,7 @@ android {
             // ⚠ 核心开关：ART 恢复优化 + 手写 Baseline Profile 才会被真正用于 AOT。
             isDebuggable = false
             isMinifyEnabled = true
+            isShrinkResources = true
             // :baselineprofile（com.android.test）只暴露 dev / release 两种变体，
             // 新增的 debugPerf 必须声明回退，否则 baselineProfile 依赖解析直接失败。
             matchingFallbacks += listOf("dev", "debug")

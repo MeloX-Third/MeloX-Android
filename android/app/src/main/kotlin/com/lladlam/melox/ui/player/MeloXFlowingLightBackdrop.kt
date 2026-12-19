@@ -57,7 +57,7 @@ internal fun MeloXBlurredArtworkBackdrop(
 ) {
     val context = LocalContext.current
     val artworkModel = remember(context, artworkUrl) {
-        ImageRequest.Builder(context).data(artworkUrl).size(320, 320).crossfade(220).build()
+        ImageRequest.Builder(context).data(artworkUrl).size(320, 320).crossfade(120).build()
     }
     MeloXBlurredBackdrop(artworkModel, modifier)
 }
@@ -136,7 +136,7 @@ internal fun MeloXLyricsArtworkBackdrop(
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val elapsedWhilePlayingMs = remember(artworkUrl) { mutableLongStateOf(0L) }
     val artworkModel = remember(context, artworkUrl) {
-        ImageRequest.Builder(context).data(artworkUrl).size(384, 384).crossfade(220).build()
+        ImageRequest.Builder(context).data(artworkUrl).size(384, 384).crossfade(120).build()
     }
 
     // The source implementation invalidates its Canvas roughly every 42ms
@@ -145,7 +145,8 @@ internal fun MeloXLyricsArtworkBackdrop(
     // A track change must keep redrawing briefly even while paused: the lyric
     // control surface samples this recorded layer, and a layer that stops
     // drawing keeps the previous track in the blurred controls.
-    val settleUntilMs = remember(artworkUrl) { SystemClock.elapsedRealtime() + 1_600L }
+    // 换封面后继续绘制片刻，暂停时也能更新取色，让背景跟上封面切换。
+    val settleUntilMs = remember(artworkUrl) { SystemClock.elapsedRealtime() + 800L }
     LaunchedEffect(planeCount, artworkUrl, backgroundFrameRate, appInForeground) {
         var previousFrameAt = SystemClock.elapsedRealtime()
         while (true) {
@@ -331,11 +332,7 @@ internal fun MeloXFlowingLightBackdrop(
     fun speedFor(boost: Float) = baseSpeed + (2f - baseSpeed) * boost
     val renderingQuality = MeloXSettingsRuntime.lyricRenderingQuality
     val backgroundFrameRate = MeloXSettingsRuntime.lyricBackgroundFrameRate.coerceIn(15, 60)
-    val meshWidth = when (renderingQuality) {
-        MeloXLyricsRenderingQuality.Low -> 24
-        MeloXLyricsRenderingQuality.Balanced -> 32
-        MeloXLyricsRenderingQuality.High -> 48
-    }
+    val meshWidth = meloXFlowingLightMeshWidth(renderingQuality)
     val meshHeight = meshWidth * 23 / 10
     val gpuShader: MeloXFlowingLightShader? = remember {
         // 「打开就闪退且无日志」的 ColorOS 系机型走 CPU 网格：AGSL 编译失败在部分
@@ -575,7 +572,8 @@ internal fun MeloXFlowingLightBackdrop(
             val speed = speedFor(mixBoostAt(mixProgress()))
             phase[0] = (phase[0] + motion * speed * elapsedMs / (1_000f / 60f)) % FlowPhasePeriod
             if (animatePalette) {
-                val paletteBlend = (elapsedMs / 280f).coerceIn(.08f, .45f)
+                // 换色速度与封面淡入接近，避免流光背景滞后。
+                val paletteBlend = (elapsedMs / 140f).coerceIn(.16f, .65f)
                 currentColors.indices.forEach { index ->
                     currentColors[index] = lerpColor(
                         currentColors[index],
@@ -704,6 +702,13 @@ internal fun MeloXFlowingLightBackdrop(
         )
     }
 }
+
+internal fun meloXFlowingLightMeshWidth(quality: MeloXLyricsRenderingQuality): Int =
+    when (quality) {
+        MeloXLyricsRenderingQuality.Low -> 24
+        MeloXLyricsRenderingQuality.Balanced -> 32
+        MeloXLyricsRenderingQuality.High -> 40
+    }
 
 private fun lerpColor(from: Color, to: Color, amount: Float): Color = Color(
     red = from.red + (to.red - from.red) * amount,

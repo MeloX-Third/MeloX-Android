@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +60,8 @@ import com.lladlam.melox.ui.animation.meloXPageExit
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.MeloXTypography
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * Apple Music "New" feed: every discovery category is a section with a
@@ -74,7 +77,25 @@ internal fun SonifyExploreFeed(
     val data = remember { mutableStateMapOf<String, List<NeteasePlaylistSummary>>() }
     val loading = remember { mutableStateMapOf<String, Boolean>() }
     val errors = remember { mutableStateMapOf<String, String?>() }
+    val scope = rememberCoroutineScope()
     var moreCategory by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun requestCategory(category: String) {
+        if (data.containsKey(category) || loading[category] == true) return
+        loading[category] = true
+        errors.remove(category)
+        scope.launch {
+            try {
+                data[category] = load(category)
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                errors[category] = failure.message ?: "加载失败"
+            } finally {
+                loading[category] = false
+            }
+        }
+    }
 
     BackHandler(enabled = moreCategory != null) { moreCategory = null }
     val pageBackground = MaterialTheme.colorScheme.background
@@ -99,8 +120,7 @@ internal fun SonifyExploreFeed(
                 error = errors[selectedCategory],
                 onBack = { moreCategory = null },
                 onCollection = onCollection,
-                load = load,
-                onLoaded = { data[selectedCategory] = it },
+                onLoad = { requestCategory(selectedCategory) },
             )
         } else {
                 LazyColumn(
@@ -127,15 +147,7 @@ internal fun SonifyExploreFeed(
                                 error = errors[category],
                                 onCollection = onCollection,
                                 onMore = { moreCategory = category },
-                                onLoad = {
-                                    if (data.containsKey(category) || loading[category] == true) return@ExploreCategorySection
-                                    loading[category] = true
-                                    errors.remove(category)
-                                    runCatching { load(category) }
-                                        .onSuccess { data[category] = it }
-                                        .onFailure { errors[category] = it.message ?: "加载失败" }
-                                    loading[category] = false
-                                },
+                                onLoad = { requestCategory(category) },
                             )
                         }
                     }
@@ -153,7 +165,7 @@ private fun ExploreCategorySection(
     error: String?,
     onCollection: (DiscoveryCollection) -> Unit,
     onMore: () -> Unit,
-    onLoad: suspend () -> Unit,
+    onLoad: () -> Unit,
 ) {
     LaunchedEffect(category) { onLoad() }
     Row(
@@ -260,14 +272,9 @@ private fun SonifyExploreCategoryPage(
     error: String?,
     onBack: () -> Unit,
     onCollection: (DiscoveryCollection) -> Unit,
-    load: suspend (String) -> List<NeteasePlaylistSummary>,
-    onLoaded: (List<NeteasePlaylistSummary>) -> Unit,
+    onLoad: () -> Unit,
 ) {
-    LaunchedEffect(category) {
-        if (items.isEmpty()) {
-            runCatching { load(category) }.onSuccess(onLoaded)
-        }
-    }
+    LaunchedEffect(category) { onLoad() }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),

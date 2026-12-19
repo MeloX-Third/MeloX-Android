@@ -18,7 +18,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -625,6 +624,7 @@ private fun ScenePlayPauseButton(
     compact: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val haptic = meloXHaptic()
     val pressed by interaction.collectIsPressedAsState()
     // ★ 按压反馈：Apple 是「轻微内收」，不是弹跳。
     //   旧实现 `0.86f` + `DampingRatioMediumBouncy`(ζ=0.5) 会在松手后自己弹一条
@@ -686,6 +686,7 @@ private fun ScenePlayPauseButton(
                 enabled = LocalMeloXPlayerControlsEnabled.current,
                 onClick = {
                     morph.startMorphToggle()
+                    meloXSelectionHaptic(haptic)
                     state.togglePlayPause()
                 },
             )
@@ -721,6 +722,7 @@ private fun SceneTransportButton(
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val haptic = meloXHaptic()
     val pressed by interaction.collectIsPressedAsState()
     // ⚠ 必须保留 State 本身（不要 `by`）：按压缩放要在**绘制期**读（`graphicsLayer` 里
     //   `pressScale.value`）。用 `by` 会把值在**组合期**展开成 Float ⇒ 按压那 0.2s 里
@@ -805,6 +807,7 @@ private fun SceneTransportButton(
                 enabled = LocalMeloXPlayerControlsEnabled.current,
                 onClick = {
                     triggerPulse()
+                    meloXSelectionHaptic(haptic)
                     onClick()
                 },
             ),
@@ -1634,7 +1637,7 @@ private fun SceneVolumeControl(
     // ★ 统一「按压放大 + 相对拖动」（与 SceneProgressControl 同一份交互状态）。
     val sliderGesture = rememberMeloXRelativeSliderGesture()
     val volumeActive = dragging || pressing
-    // ★ 整行（滑块 + 左右两个喇叭）**共用一份**按压弹簧：以前只缩放中间的 Slider，
+            // ★ 整行（滑块 + 左右两个喇叭）**共用一份**按压弹簧：以前只缩放中间的 Slider，
     //   两侧图标纹丝不动 ⇒ 用户报障「音量条的左右两个按钮不跟随的话好怪」。
     //   缩放层挂在 Row 上，三个子元素一起放大、相对间距同步 ⇒ 不会再出现一半大一半小。
     val pressScale = rememberMeloXSliderPressScale(volumeActive)
@@ -1648,9 +1651,7 @@ private fun SceneVolumeControl(
         modifier = modifier
             .fillMaxWidth()
             .height(MeloXVolumeRowHeight)
-            // ★ 音量区内的**竖直**拖拽必须在本层吃掉，不能冒泡到页面级「下拉收起」
-            //   （2026-10-07 用户报障，完整根因见函数注释）。
-            .meloXVolumeAreaBlocksPageCollapse()
+            // 音量滑块只处理水平拖动，竖直拖动交给播放器的下拉手势。
             // ★ "手指按在音量区上" = 膨胀判据。只**旁听**（Initial pass、不消费任何事件）
             //   ⇒ Slider 照常拿手势、点击/拖动/无障碍全不受影响。
             //   ⚠ key 用 `controlsEnabled`：转场期控件禁用时不该膨胀，且 key 变化会让本
@@ -1888,52 +1889,6 @@ private fun DrawScope.drawVolumeTrack(
                 )
             }
             drawPath(path, Color.White.copy(alpha = 0.82f))
-        }
-    }
-}
-
-/**
- * ★★ 2026-10-07 用户报障：「播放页音量调节的**上下**区域会触发下滑收起播放页」。
- *
- * 根因是**这次手势没人接**：
- *   ① 音量条本身是**水平** `Slider`（`draggable(orientation = Horizontal)`），对竖直位移
- *      一概不消费；而 Row 高 42dp、Slider 只有 32dp ⇒ 条体**正上方 / 正下方各 5dp**
- *      纯属空白，连 Slider 的命中区都进不去。
- *   ② 整页「下拉收起」的 `draggable(orientation = Vertical)` 挂在**高得多的祖先**上
- *      （`MeloXIOSNowPlayingSharedHost` 的全屏 Box —— 该处注释写的是「竖屏保留整屏下拉收起」）。
- *   ⇒ 手指在这片区域**竖着**划时，位移无人消费，一路冒泡到那个祖先，播放页被收起。
- *
- * 修法：在音量控件这一层就把**竖直**拖拽吃掉，让页面级手势收不到。
- *   ① **不消费 down** —— Slider 要靠 down 才进入拖拽 / 点按设值，吞了它整条就废了。
- *   ② **只消费「已判定为竖直」之后的位移**；且一旦发现这次手势已被**更深的节点**接管
- *      （`isConsumed`，即水平 Slider 已经吃掉位移）就立刻让位 ⇒ 水平调音量逐像素不变。
- *   ③ 本节点是页面级 `draggable` 的**后代**，而 `Main` pass 的派发顺序是**叶 → 根**
- *      （见 `MeloXIOSNowPlayingSharedHost` 里对 `Initial` / `Main` 方向的论述）⇒ 这里先
- *      消费，上层那台 `draggable` 的 slop 判定随即作废，下拉收起根本不会启动。
- *
- * ⚠ 判据用「竖向位移 > touchSlop **且** 竖向 > 横向」，与系统 Slider 的取向锁定同义：
- *   用户想横划调音量时横向占优 ⇒ 本函数永不介入。
- * ⚠ 这不是「干掉下拉手势」——它只覆盖音量控件这一条 42dp 的区域；页面其余部分
- *   （封面 / 空白）照旧下拉即收起。
- */
-private fun Modifier.meloXVolumeAreaBlocksPageCollapse(): Modifier = this.pointerInput(Unit) {
-    // ⚠ touchSlop 在 PointerInputScope 上取（`AwaitPointerEventScope` 未必暴露它）。
-    val slop = viewConfiguration.touchSlop
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        var engaged = false
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Main)
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            // 更深的子节点（水平 Slider）已经接管这次手势 ⇒ 让位，一个位移都不消费。
-            if (change.isConsumed) return@awaitEachGesture
-            if (!engaged) {
-                val dy = change.position.y - down.position.y
-                val dx = change.position.x - down.position.x
-                if (abs(dy) > slop && abs(dy) > abs(dx)) engaged = true
-            }
-            if (engaged) change.consume()
-            if (!change.pressed) break
         }
     }
 }

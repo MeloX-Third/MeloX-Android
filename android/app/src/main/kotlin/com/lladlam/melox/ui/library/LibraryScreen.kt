@@ -2895,7 +2895,8 @@ private fun MeloXPlaylistDetailScreen(
         onRefresh = { scope.launch { refreshPlaylist() } },
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            // 首帧底色取自歌单封面。流光绘制在底色上方，封面变化时重新取色。
+            .background(palette.background),
     ) {
         // Keep the exact MeloX artwork-driven background renderer for every source.
         MeloXFlowingLightBackdrop(

@@ -1513,8 +1513,7 @@ private fun NeteaseExploreDataScreen() {
     val onDetailSelected = rememberMeloXDetailSelection()
     val context = LocalContext.current.applicationContext
     val cache = remember(context) { NeteaseLibraryCache(context) }
-    val client = remember(context) { NeteaseLibraryClient({ NeteaseSessionStore.readCookie(context) }) }
-    val scope = rememberCoroutineScope()
+    val sonify = MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify
     val visibleCategories = Categories.filter { item ->
         (item != "精品歌单" || MeloXSettingsRuntime.showHighQualityPlaylists) &&
             (item != "播客" || MeloXSettingsRuntime.podcastsEnabled)
@@ -1528,37 +1527,40 @@ private fun NeteaseExploreDataScreen() {
     // 见 NeteaseHomeDataScreen：内容保留到退出过渡结束，返回时封面才能 morph 回卡片。
     var overlayCollection by remember { mutableStateOf(selectedCollection) }
 
-    fun refresh() {
-        if (category == "播客") return
-        val requested = category
-        val generation = ++refreshGeneration
-        scope.launch {
-            refreshing = true
-            runCatching { client.explorePlaylists(requested) }
-                .onSuccess {
-                    // A newer category switch may have started after this request;
-                    // never let the old response overwrite the new category's list.
-                    if (generation == refreshGeneration && category == requested) {
-                        collections = it.map { playlist -> DiscoveryCollection.Netease(playlist) }
-                        error = null
-                    }
-                    cache.saveExplore(requested, it)
-                }
-                .onFailure {
-                    if (generation == refreshGeneration) error = it.message ?: "发现页加载失败"
-                }
-            if (generation == refreshGeneration) refreshing = false
+    suspend fun load(
+        category: String,
+        showCached: ((List<NeteasePlaylistSummary>) -> Unit)? = null,
+    ): List<NeteasePlaylistSummary> {
+        val cookie = NeteaseSessionStore.readCookie(context)
+        val accountKey = NeteaseSessionStore.parseCookie(cookie)["MUSIC_U"]
+        val key = if (category == "推荐歌单") "$category:${accountKey.orEmpty()}" else category
+        if (showCached != null) cache.loadExplore(key)?.let(showCached)
+        return cache.loadOrRefreshExplore(key) {
+            NeteaseLibraryClient({ cookie }).explorePlaylists(category)
         }
     }
 
-    LaunchedEffect(category) {
+    LaunchedEffect(category, refreshGeneration, sonify) {
+        if (sonify) return@LaunchedEffect
+        val requested = category
         if (category == "播客") {
             refreshing = false
             return@LaunchedEffect
         }
         error = null
-        collections = cache.loadExplore(category).orEmpty().map { DiscoveryCollection.Netease(it) }
-        if (collections.isEmpty() || NeteaseLibraryCache.beginExploreColdStartRefresh(category, cache.cacheDir)) refresh()
+        refreshing = true
+        try {
+            val playlists = load(requested) { cached ->
+                collections = cached.map { DiscoveryCollection.Netease(it) }
+            }
+            collections = playlists.map { DiscoveryCollection.Netease(it) }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            error = failure.message ?: "发现页加载失败"
+        } finally {
+            refreshing = false
+        }
     }
 
     SharedTransitionLayout(Modifier.fillMaxSize()) {
@@ -1581,10 +1583,10 @@ private fun NeteaseExploreDataScreen() {
             if (exploreRecede.value == target) return@LaunchedEffect
             exploreRecede.animateTo(target, MeloXPageSpec)
         }
-        if (MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify) {
+        if (sonify) {
             SonifyExploreFeed(
                 categories = visibleCategories.filterNot { it == "播客" },
-                load = { client.explorePlaylists(it) },
+                load = { load(it) },
                 onCollection = {
                     onDetailSelected()
                     selectedCollection = it
@@ -1600,7 +1602,7 @@ private fun NeteaseExploreDataScreen() {
                 collections = collections,
                 refreshing = refreshing,
                 error = error,
-                onRefresh = ::refresh,
+                onRefresh = { if (!refreshing) refreshGeneration++ },
                 showPodcast = category == "播客",
                 onCollection = {
                     onDetailSelected()
@@ -2428,7 +2430,7 @@ private fun DiscoveryCollectionDetail(
 
     // 状态栏避让改放 contentPadding（打在 LazyColumn 的 modifier 上会把内容裁在状态栏下缘）
     val statusBarTop = rememberMeloXStableStatusBarHeight()
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(palette.background)) {
         // 与统一详情页同款的 artwork 驱动流动光背景（上面已铺不透明黑底，这里再叠光流）。
         MeloXFlowingLightBackdrop(
             artworkUrl = collection.artworkUrl,

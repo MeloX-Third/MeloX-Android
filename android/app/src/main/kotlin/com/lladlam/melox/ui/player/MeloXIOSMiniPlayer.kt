@@ -801,19 +801,8 @@ fun MeloXIOSMiniPlayer(
             //   收成离散 State：不可见时整块玻璃 modifier 直接不挂 ⇒ 展开后约 52% 的帧
             //   一分玻璃钱都不付。判据只在 0.001 穿越时翻一次，不引入每帧重组
             //   （与 `miniChromeHidden` / `miniContentClipped` 同一套 derivedStateOf 套路）。
-            val miniSurfaceVisible by remember(expansionProgressState) {
-                // ★★ 2026-11-02：门控从「alpha > 0.001」改成「p < 0.52」，让材质**提前 4% 挂载**。
-                //   原来材质在 p 跨过 0.48（alpha 恰为 0）那一帧才挂上 ⇒ 该帧要新建 RenderNode
-                //   并跑第一遍离屏采样 + 高斯 + 透镜 ⇒ 单帧超预算，用户感受就是
-                //   「在动态背景和玻璃之间切换会顿一下」。
-                //   现在 p∈[0.48, 0.52] 材质已挂但 alpha 仍是 0 ⇒ 首帧成本发生在**完全不可见**
-                //   的时候，可见段（p < 0.48）不再有建立尖峰。代价只是这 4% 区间的采样开销。
-                //
-                // ★★★ 2026-11-02（第十八轮）：尺寸条件**删除**。
-                //   它是在「玻璃盒跟随 morph 矩形」这个错误前提下加的补丁（见上方玻璃盒注释）。
-                //   玻璃盒现在恒为迷你栏尺寸，尺寸条件恒 true ⇒ 留着只会多一条无用判据。
-                derivedStateOf { expansionProgressState.value < 0.52f }
-            }
+            val miniSurfaceVisible = true
+            // 转场时保持玻璃节点挂载，沿用播放器进度控制透明度。
             // ★★ 2026-10-24 修「收起尾段，栏顶两个角的斜上方会多出一点点东西」。
             //
             //   根因（真机逐帧 + 像素差实证）：这一层玻璃用的是 `Capsule()`，圆角 =
@@ -839,8 +828,7 @@ fun MeloXIOSMiniPlayer(
             //   ⇒ 方案（与上游逐字对齐）：
             //     · 玻璃材质 = `Capsule()`（lens 合法，液态折射完整保留，不崩）；
             //     · **删掉多余的 `.clip()`**；
-            //     · `miniSurfaceVisible` 闸门改回——材质仍需在你不可见时整体不挂以省 GPU，
-            //       但不再叠加第二次裁剪。见下方 Box 的注释分支。
+            //     · 迷你栏材质保持挂载，可见性继续由透明度控制。
             // ⚠⚠⚠ 2026-11-01 弧线真因（= 10-24 那条修复被人回退后复发）：
             //   morph 期 `RemeasureToBounds` 把本层重测到**当前 morph 矩形**
             //   （高 H 从屏高 2376px 收到迷你栏 192px，density 4），`Capsule()` 半径 = H/2 每帧在变；

@@ -17,6 +17,49 @@ import org.junit.Test
 
 class NeteaseSongSearchPaginationTest {
     @Test
+    fun fallsBackToLegacySearchWhenThePagedEndpointReturns400() = runBlocking {
+        val paths = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            paths += request.url.encodedPath
+            val response = if (paths.size == 1) {
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(400)
+                    .message("Bad Request")
+                    .body("{}".toResponseBody())
+                    .build()
+            } else {
+                val form = request.body as FormBody
+                val encrypted = form.value(0).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec("e82ckenh8dichen8".toByteArray(), "AES"))
+                val payload = cipher.doFinal(encrypted).decodeToString()
+                assertTrue(payload.startsWith("/api/search/get-36cd479b6b5-"))
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """{"code":200,"result":{"songCount":1,"songs":[{"id":42,"name":"兼容歌曲","dt":210000,"ar":[{"name":"兼容歌手"}],"al":{"name":"兼容专辑","picUrl":"https://example.invalid/cover.jpg"}}]}}"""
+                            .toResponseBody(),
+                    )
+                    .build()
+            }
+            response
+        }.build()
+
+        val result = NeteaseSearchClient(httpClient = client).searchSongs("兼容歌曲")
+
+        assertEquals(listOf("/eapi/batch", "/eapi/search/get"), paths)
+        assertEquals(42L, result.single().id)
+        assertEquals("兼容歌手", result.single().artists)
+        assertEquals("兼容专辑", result.single().album)
+    }
+
+    @Test
     fun searchesWithoutAccountCredentialsAndUsesThePublicPageSize() = runBlocking {
         val offsets = mutableListOf<Long>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->

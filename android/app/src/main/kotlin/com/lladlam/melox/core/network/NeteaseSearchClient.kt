@@ -111,7 +111,12 @@ class NeteaseSearchClient(
             .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/60.0.3112.90 Safari/537.36")
             .post(FormBody.Builder().add("params", encodeEapi(uri, payload)).build())
             .build()
-        val response = executeEapi(uri, request)
+        val response = try {
+            executeEapi(uri, request)
+        } catch (failure: NeteaseSearchResponseException) {
+            if (failure.responseCode != 400) throw failure
+            return@withContext searchSongsWithLegacyEndpoint(query, safePage, size)
+        }
 
         val result = response.optJSONObject("data") ?: throw IOException("网易云歌曲搜索响应缺少 data")
         val songs = result.optJSONArray("resources") ?: JSONArray()
@@ -120,45 +125,65 @@ class NeteaseSearchClient(
                 val song = songs.optJSONObject(index)
                     ?.optJSONObject("baseInfo")
                     ?.optJSONObject("simpleSongData") ?: continue
-                val id = song.optLong("id", -1L)
-                if (id <= 0L) continue
-
-                val artistsArray = song.optJSONArray("ar")
-                    ?: song.optJSONArray("artists")
-                    ?: JSONArray()
-                val artists = buildList {
-                    for (artistIndex in 0 until artistsArray.length()) {
-                        artistsArray.optJSONObject(artistIndex)
-                            ?.optString("name")
-                            ?.takeIf(String::isNotBlank)
-                            ?.let(::add)
-                    }
-                }.joinToString(" / ")
-
-                val albumObject = song.optJSONObject("al")
-                    ?: song.optJSONObject("album")
-                val album = albumObject?.optString("name").orEmpty()
-                val artwork = artworkFromAlbum(albumObject)
-
-                val quality = neteaseSearchQuality(song)
-                add(
-                    SearchSong(
-                        id = id,
-                        name = song.optString("name", "未知歌曲"),
-                        artists = artists.ifBlank { "未知歌手" },
-                        album = album,
-                        artworkUrl = artwork,
-                        durationMs = neteaseSearchDurationMs(song),
-                        bestQuality = quality?.first,
-                        bestBitrate = quality?.second,
-                    ),
-                )
+                decodeSearchSong(song)?.let(::add)
             }
         }
         val total = result.optLong("totalCount", -1L).takeIf { it >= 0L }
         val hasMoreByCount = total?.let { safePage.toLong() * size < it } ?: (songs.length() >= size)
         val hasMore = songs.length() > 0 && result.optBoolean("hasMore", hasMoreByCount)
         MusicPage(items, safePage, size, total, hasMore)
+    }
+
+    private suspend fun searchSongsWithLegacyEndpoint(
+        query: String,
+        page: Int,
+        size: Int,
+    ): MusicPage<SearchSong> {
+        val response = eapi(
+            "/api/search/get",
+            JSONObject()
+                .put("s", query)
+                .put("type", 1)
+                .put("limit", size)
+                .put("offset", (page.toLong() - 1L) * size),
+        )
+        val result = response.optJSONObject("result") ?: JSONObject()
+        val songs = result.optJSONArray("songs") ?: JSONArray()
+        val items = buildList {
+            for (index in 0 until songs.length()) {
+                decodeSearchSong(songs.optJSONObject(index))?.let(::add)
+            }
+        }
+        val total = result.optLong("songCount", -1L).takeIf { it >= 0L }
+        val hasMore = total?.let { page.toLong() * size < it } ?: (songs.length() >= size)
+        return MusicPage(items, page, size, total, hasMore)
+    }
+
+    private fun decodeSearchSong(song: JSONObject?): SearchSong? {
+        song ?: return null
+        val id = song.optLong("id", -1L)
+        if (id <= 0L) return null
+        val artistsArray = song.optJSONArray("ar") ?: song.optJSONArray("artists") ?: JSONArray()
+        val artists = buildList {
+            for (artistIndex in 0 until artistsArray.length()) {
+                artistsArray.optJSONObject(artistIndex)
+                    ?.optString("name")
+                    ?.takeIf(String::isNotBlank)
+                    ?.let(::add)
+            }
+        }.joinToString(" / ")
+        val albumObject = song.optJSONObject("al") ?: song.optJSONObject("album")
+        val quality = neteaseSearchQuality(song)
+        return SearchSong(
+            id = id,
+            name = song.optString("name", "未知歌曲"),
+            artists = artists.ifBlank { "未知歌手" },
+            album = albumObject?.optString("name").orEmpty(),
+            artworkUrl = artworkFromAlbum(albumObject),
+            durationMs = neteaseSearchDurationMs(song),
+            bestQuality = quality?.first,
+            bestBitrate = quality?.second,
+        )
     }
 
     /**
@@ -434,7 +459,7 @@ class NeteaseSearchClient(
         httpClient.newCall(request).execute().use { response ->
             val body = response.body.string()
             if (!response.isSuccessful) {
-                throw IOException("网易云请求失败：HTTP ${response.code}")
+                throw NeteaseSearchResponseException(response.code, "网易云请求失败：HTTP ${response.code}")
             }
             if (body.isBlank()) throw IOException("网易云返回了空响应")
 
@@ -445,7 +470,7 @@ class NeteaseSearchClient(
                     .ifBlank { jsonObject.optString("msg") }
                     .ifBlank { "请求失败" }
                 NeteaseQrDiag.log("eapi", "uri=$uri code=$code message=$message")
-                throw IOException("网易云请求失败（$code）：$message")
+                throw NeteaseSearchResponseException(code, "网易云请求失败（$code）：$message")
             }
             return jsonObject
         }
@@ -521,6 +546,11 @@ class NeteaseSearchClient(
     private fun ByteArray.toHexUppercase(): String =
         joinToString("") { byte -> "%02X".format(byte) }
 }
+
+private class NeteaseSearchResponseException(
+    val responseCode: Int,
+    message: String,
+) : IOException(message)
 
 internal fun neteaseSearchDurationMs(song: JSONObject): Long =
     song.optLong("dt", song.optLong("duration", 0L)).coerceAtLeast(0L)
