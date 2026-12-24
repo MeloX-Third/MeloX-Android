@@ -67,6 +67,7 @@ object PlaybackCommands {
         onFailure: ((Throwable) -> Unit)? = null,
         playlistId: Long? = null,
         selectedOccurrence: Int? = null,
+        userInitiated: Boolean = true,
     ) {
         // Every queue played from the app feeds the Sonify-style recommendation
         // pool. A playlist/album play or shuffle therefore contributes all of
@@ -93,6 +94,7 @@ object PlaybackCommands {
                 selectedIndex = songs.take(selectedIndex).count { it.providerTrack != null },
                 startPositionMs = startPositionMs,
                 onFailure = onFailure,
+                userInitiated = userInitiated,
             )
             return
         }
@@ -120,6 +122,7 @@ object PlaybackCommands {
                     onFailure = onFailure,
                     playlistId = playlistId,
                     serverOrder = serverOrder,
+                    userInitiated = userInitiated,
                 )
             }
             return
@@ -133,6 +136,7 @@ object PlaybackCommands {
             onFailure = onFailure,
             playlistId = playlistId,
             serverOrder = null,
+            userInitiated = userInitiated,
         )
     }
 
@@ -145,6 +149,7 @@ object PlaybackCommands {
         onFailure: ((Throwable) -> Unit)?,
         playlistId: Long?,
         serverOrder: List<Long>?,
+        userInitiated: Boolean,
     ) {
         val appContext = context.applicationContext
         val quality = com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy.effectiveQuality(appContext)
@@ -223,14 +228,15 @@ object PlaybackCommands {
 
                     adoptController(controller)
                     controller.shuffleModeEnabled = false
-                    controller.setMediaItems(dispatchedQueue, dispatchedStartIndex, startPositionMs)
-                    Log.d(
-                        TAG,
-                        "Cloud shuffle=${serverOrder != null}, playlist=$playlistId",
-                    )
-                    MeloXPlaybackModeRuntime.heartModeActive = heartMode
-                    controller.prepare()
-                    controller.play()
+                    controller.playSelection(context, userInitiated) {
+                        controller.setMediaItems(dispatchedQueue, dispatchedStartIndex, startPositionMs)
+                        Log.d(
+                            TAG,
+                            "Cloud shuffle=${serverOrder != null}, playlist=$playlistId",
+                        )
+                        MeloXPlaybackModeRuntime.heartModeActive = heartMode
+                        controller.prepare()
+                    }
 
                     Log.d(
                         TAG,
@@ -264,6 +270,7 @@ object PlaybackCommands {
         heartMode: Boolean = false,
         onFailure: ((Throwable) -> Unit)? = null,
         playlistId: Long? = null,
+        userInitiated: Boolean = true,
     ) {
         val queue = if (shuffle) songs.shuffled() else songs
         val first = queue.firstOrNull()
@@ -278,6 +285,7 @@ object PlaybackCommands {
             heartMode = heartMode,
             onFailure = onFailure,
             playlistId = playlistId,
+            userInitiated = userInitiated,
         )
     }
 
@@ -286,7 +294,7 @@ object PlaybackCommands {
         val quality = com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy.effectiveQuality(appContext)
         val controller = activeController
         if (controller == null) {
-            playQueue(context, listOf(song), song.id)
+            playQueue(context, listOf(song), song.id, userInitiated = false)
             return
         }
         val providerTrack = song.providerTrack
@@ -335,7 +343,7 @@ object PlaybackCommands {
         val quality = com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy.effectiveQuality(appContext)
         val controller = activeController
         if (controller == null) {
-            playQueue(context, listOf(song), song.id)
+            playQueue(context, listOf(song), song.id, userInitiated = false)
             return
         }
         val providerTrack = song.providerTrack

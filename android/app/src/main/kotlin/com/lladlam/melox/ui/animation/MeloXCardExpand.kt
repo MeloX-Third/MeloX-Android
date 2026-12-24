@@ -5,12 +5,14 @@
  * 首页 / 资料库入口复用。语义与实现**逐字未改**：
  *   - [meloXCardExpandFrame]: 窗口 = lerp(源卡矩形 -> 整屏)，封面 = 整页等比缩放后的裁剪；
  *   - [drawMeloXCardExpandContent]: 只做「本帧画不画」的门控；
- *   - [MeloXCardExpandWindowShapeCache]: `graphicsLayer.shape` 的 6 维量化实例缓存。
+ *   - [MeloXCardExpandWindowShapeCache]: `graphicsLayer.shape` 的 精确参数缓存。
  * 不要在绘制 / 图层更新阶段 new 对象（每帧 GC => 掉帧），一律复用可变实例。
  */
 package com.lladlam.melox.ui.animation
 
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -23,7 +25,6 @@ import androidx.compose.ui.util.lerp
 import com.lladlam.melox.ui.player.MeloSmoothCornerShape
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /**
  * `0..1` 之外夹住，内部走 `3t² − 2t³`（smoothstep，两端一阶导为 0）。
@@ -36,6 +37,13 @@ internal fun smoothStep01(t: Float): Float {
     return x * x * (3f - 2f * x)
 }
 
+// The cover caption is fully in place before the window hands back to the source card.
+internal fun meloXCardCaptionAlpha(progress: Float): Float =
+    1f - smoothStep01((progress - 0.08f) / 0.32f)
+
+internal fun meloXCardCaptionScale(progress: Float): Float =
+    1f + 0.22f * (progress / 0.40f).coerceIn(0f, 1f)
+
 /**
  * 卡片展开的逐帧输出。
  *
@@ -43,7 +51,7 @@ internal fun smoothStep01(t: Float): Float {
  *   等于每帧给 GC 喂垃圾，120Hz 上直接变成掉帧。
  */
 internal class MeloXCardExpandFrame {
-    /** 本帧画不画。false ⇒ 屏幕上原样留着源卡（尺寸未量到 / hero 未回报 / 位图未解码）。 */
+    /** 本帧画不画。false ⇒ 屏幕上原样留着源卡，等详情页和封面量到位置。 */
     var visible = false
     /** 已铺平（`e ≥ 1` 或没有起点）⇒ 不裁剪、不变换。 */
     var settled = true
@@ -69,6 +77,10 @@ internal class MeloXCardExpandFrame {
     /** 本帧走的是「整页缩小 + 交叉淡化」的降级路径（封面不在可见区）。 */
     var fallback = false
 }
+
+// 源卡用正圆弧，窗口中段再逐渐过渡到播放器同款的平滑圆角。
+private fun cardWindowSmoothing(e: Float): Float =
+    smoothStep01(e / 0.18f) * (1f - smoothStep01((e - 0.70f) / 0.30f))
 
 /**
  * 卡片展开的逐帧几何（**屏幕坐标系**，已减去本页 root 原点）。
@@ -114,7 +126,6 @@ internal fun meloXCardExpandFrame(
     rootOrigin: Offset,
     rootSize: IntSize,
     hero: Rect,
-    heroArtworkReady: Boolean,
     startCornerPx: Float,
     midCornerPx: Float,
     /**
@@ -129,6 +140,8 @@ internal fun meloXCardExpandFrame(
      *   ⚠ 展开方向不受影响（详情页刚打开时列表在顶部，封面一定可见）。
      */
     heroVisible: Boolean = true,
+    // start 保留布局尺寸，currentBounds 同时包含背景缩放及列表滚动。
+    currentBounds: Rect = start,
 ): MeloXCardExpandFrame {
     out.visible = false
     out.settled = true
@@ -147,13 +160,14 @@ internal fun meloXCardExpandFrame(
     out.winTop = 0f
     out.winWidth = w
     out.winHeight = h
-    // 首帧还没量到本页尺寸 / 稳定态：整页直接画，不裁剪、不变换。
-    if (w <= 0f || h <= 0f || e >= 1f || start.width <= 0f) return out
+    if (e >= 1f || start.width <= 0f) return out
+    val corner = startCornerPx * (currentBounds.width / start.width)
     out.settled = false
+    if (w <= 0f || h <= 0f) return out
 
     // 源卡封面在本页局部坐标里的矩形（start 是 root 坐标）。
-    val sL = start.left - rootOrigin.x
-    val sT = start.top - rootOrigin.y
+    val sL = currentBounds.left - rootOrigin.x
+    val sT = currentBounds.top - rootOrigin.y
 
     // ── 降级路径：封面已滚出可见区（2026-12-17 用户新设计）───────────────────
     //   ① 歌单页**按内容裁切**：内容 1:1 不动（不缩放、不位移），圆角矩形窗口像取景框
@@ -163,18 +177,18 @@ internal fun meloXCardExpandFrame(
     //      绘制在 `drawWithContent` 里，跟窗口一起被裁剪 / 淡出）；
     //   ④ 尾端（e ≤ 0.15）窗口整体淡出，交给「贴着窗口顶边出现并归位」的源卡
     //      （见 [meloXFallbackCardFrame] 与宿主侧的飞行卡层）。
-    // ⚠ 这条路径**不依赖 hero / heroArtworkReady**：封面都看不见了，等它没有意义。
+    // ⚠ 这条路径**不依赖 hero**：封面都看不见了，等它没有意义。
     if (!heroVisible) {
         out.fallback = true
         out.winLeft = lerp(sL, 0f, e)
-        out.winWidth = lerp(start.width, w, e)
+        out.winWidth = lerp(currentBounds.width, w, e)
         // 🔴 2026-12-17 用户：窗口**长宽等比缩小**（不是内容等比）——
         //   前段宽高同比例缩（高 = 宽 × 屏幕高宽比，框保持屏幕形状一起收），
         //   尾段纵向收得比横向快，补齐到源卡高度，保证 e=0 时与源卡同时到位。
         //   （之前「上下先不动、最后才收」读作竖窄条，用户否掉。）
         val aspectH = out.winWidth * (h / w)
         val tail = smoothStep01(e / MeloXFallbackTailE)
-        out.winHeight = lerp(start.height, aspectH, tail)
+        out.winHeight = lerp(currentBounds.height, aspectH, tail)
         // 顶边与横向同一条 e：窗口从整屏平滑缩向源卡位置，不抖。
         out.winTop = lerp(sT, 0f, e)
         // 内容 1:1：窗口只是裁剪框，不缩放、不位移。
@@ -186,8 +200,8 @@ internal fun meloXCardExpandFrame(
         // 圆角与打开动画逐字同曲线：前段源卡圆角，后段长到屏幕圆角；
         // 末段平滑度收到 0，与「掉裁剪那一帧」零跳变同拍。
         val cornerT = smoothStep01((e - 0.10f) / 0.80f)
-        out.cornerPx = lerp(startCornerPx, max(startCornerPx, midCornerPx), cornerT)
-        out.smoothing = 1f - smoothStep01((e - 0.70f) / 0.30f)
+        out.cornerPx = lerp(corner, max(corner, midCornerPx), cornerT)
+        out.smoothing = cardWindowSmoothing(e)
         out.cornerPx = out.cornerPx.coerceIn(0f, minOf(out.winWidth, out.winHeight) * 0.5f)
         // 尾端渐隐：窗口缩到源卡封面矩形前整体淡出。
         out.contentAlpha = smoothStep01(e / 0.15f)
@@ -195,8 +209,8 @@ internal fun meloXCardExpandFrame(
         return out
     }
 
-    // hero 还没回报（Rect.Zero）或位图还没就绪：先不画，底下原样留着源卡。
-    if (!heroArtworkReady || hero.width <= 1f || hero.height <= 1f) return out
+    // A measured hero is enough to animate. Artwork decoding never gates the window.
+    if (hero.width <= 1f || hero.height <= 1f) return out
 
     // 全部换到本页局部坐标（start / hero 都是 composition root 坐标系）。
     val hL = hero.left - rootOrigin.x
@@ -204,10 +218,7 @@ internal fun meloXCardExpandFrame(
     val hW = hero.width
     val hH = hero.height
 
-    // `e` 已经由 host 的 `meloXPageCornerSpec()`（临界阻尼形状）缓动过，这里不再套曲线：
-    //   再 smoothstep 一次 = 起步更慢、中段更冲，和整页推入也不同拍了。
-    // 时间轴实测（350ms）：35ms→23%、100ms→62%、175ms→90%、350ms→100% —— 前段撑开、
-    // 末端收尾，正是「卡片长大」该有的节奏。
+    // 直接使用播放器弹簧的逐帧进度。再次缓动会把大部分缩放挤到前几帧。
 
     // ── ① 窗口：源卡矩形 → 整屏，**单调撑满**。
     // 与封面矩形解耦，是这一版和前两版唯一的、也是根本的区别：
@@ -215,14 +226,14 @@ internal fun meloXCardExpandFrame(
     // 老版把窗口钉死成封面矩形，于是 4 倍的增长全被压成「平移 1141px」= 方块飞。
     out.winLeft = lerp(sL, 0f, e)
     out.winTop = lerp(sT, 0f, e)
-    out.winWidth = lerp(start.width, w, e)
-    out.winHeight = lerp(start.height, h, e)
+    out.winWidth = lerp(currentBounds.width, w, e)
+    out.winHeight = lerp(currentBounds.height, h, e)
 
     // ── ② 封面：源卡封面矩形 → header 里的 hero，整页等比缩放让它正好铺满这条矩形。
     val cL = lerp(sL, hL, e)
     val cT = lerp(sT, hT, e)
-    val cW = lerp(start.width, hW, e)
-    val cH = lerp(start.height, hH, e)
+    val cW = lerp(currentBounds.width, hW, e)
+    val cH = lerp(currentBounds.height, hH, e)
 
     // 等比倍数取 max ⇒ 封面盖满目标矩形且永不变形；多出来的一轴由窗口居中裁掉。
     // ⚠ 与列表卡 `ContentScale.Crop` 同一语义：`e = 0` 时窗口 920×696、封面缩放后
@@ -247,14 +258,14 @@ internal fun meloXCardExpandFrame(
     //   没有任何可感知差异，但两通道的起跑线对了。收尾延到 90%，与 ④ 的收尾错开
     //   不到一拍，末段不再单帧抢跑。
     val cornerT = smoothStep01((e - 0.10f) / 0.80f)
-    out.cornerPx = lerp(startCornerPx, max(startCornerPx, midCornerPx), cornerT)
+    out.cornerPx = lerp(corner, max(corner, midCornerPx), cornerT)
     // 末段把超椭圆平滑度收到 0：轮廓退化成与硬件屏幕圆角同族的正圆弧，
     // ⇒ `e = 1` 掉裁剪那一帧零跳变。
     // 窗口 [0.80,0.20] → [0.70,0.30]：0.2 宽 smoothstep 的收尾速率峰值（1.5/0.2=7.5/s）
     // 是圆角通道（1.5/0.72≈2/s）的 3.6 倍 —— 末尾「突然变了什么」的突兀感正来自这里；
     // 拉到 0.3（峰值 5/s）后，0.70 处先导段 smoothstep(0.157) 只走 ~6% 退化量，
     // 观感仍是「末段才退化成正圆弧」，但速率峰已与窗口末端减速同拍。
-    out.smoothing = 1f - smoothStep01((e - 0.70f) / 0.30f)
+    out.smoothing = cardWindowSmoothing(e)
     out.cornerPx = out.cornerPx.coerceIn(0f, minOf(out.winWidth, out.winHeight) * 0.5f)
     out.visible = true
     return out
@@ -410,7 +421,7 @@ internal fun meloXFallbackCardFrame(
  *
  * ## 2026-11-10 迁移：canvas `clipPath` → `graphicsLayer.shape`
  * 裁剪迁到外层 `graphicsLayer`：`shape = 窗口轮廓`（RenderNode 硬件 outline，经
- * [MeloXCardExpandWindowShapeCache] 6 维量化缓存），`clip = true`。RenderNode 会在
+ * [MeloXCardExpandWindowShapeCache] 精确参数缓存），`clip = true`。RenderNode 会在
  * 裁剪结果上应用 scale/translate —— 与旧 `clipPath`（先裁后变换）**逐像素一致**。
  * 底层不再跑软件路径蒙版，gfxinfo 的 `Slow issue draw` / `SW Path Mask` 消失。
  */
@@ -432,12 +443,12 @@ internal fun ContentDrawScope.drawMeloXCardExpandContent(frame: MeloXCardExpandF
  * 不需要也**不应当**对窗口坐标 / 半径除 scale（除过就错位了）。
  */
 internal class MeloXCardExpandWindowShape(
-    private val cornerPx: Float,
-    private val smoothing: Float,
-    private val left: Float,
-    private val top: Float,
-    private val width: Float,
-    private val height: Float,
+    val cornerPx: Float,
+    val smoothing: Float,
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
 ) : Shape {
     override fun createOutline(
         size: Size,
@@ -448,6 +459,9 @@ internal class MeloXCardExpandWindowShape(
         // 直角（corner 尚未激活 / 尺寸过小）：矩形 outline —— RenderNode 硬件快路径。
         if (cornerPx <= 0.5f || width <= 0.5f || height <= 0.5f) {
             return Outline.Rectangle(rect)
+        }
+        if (smoothing == 0f) {
+            return Outline.Rounded(RoundRect(rect, CornerRadius(cornerPx)))
         }
         // 平滑圆角：复用 MeloSmoothCornerShape（Lamé n=2.5，与迷你栏/播放页同一套
         // 圆角系统），把轮廓平移到窗口位移（outline 在路径对象里，addPath 叠位移）。
@@ -464,31 +478,10 @@ internal class MeloXCardExpandWindowShape(
     }
 }
 
-/**
- * 展开窗口裁剪 Shape 的**逐帧缓存**（2026-11-10 迁移：canvas `clipPath` → `graphicsLayer.shape`）。
- *
- * 2026-11-09 的初版缓存只量化 corner / smoothing / 尺寸，但轮廓仍被
- * `path.addPath(outline.path, Offset(winLeft, winTop))` 叠上逐帧位移 ⇒
- * 完整裁剪路径（含位置）每帧都是新对象，Skia / RenderNode 的 clip 身份每帧变化，
- * 遮罩缓存永远 miss —— gfxinfo 实测 Slow issue draw 仍 44。
- *
- * 本版把**位移也量化进缓存键**（6 维，0.5px / 1/32 步长），量化值未变时返回**同一个
- * [Shape] 实例** ⇒ `graphicsLayer.shape` 赋值同一对象，RenderNode 判定 outline 未变、
- * 复用已有 mask / 硬件裁剪状态。动画首尾的「准静止拍」与中段缓速帧命中率高。
- */
+/** 同一帧的重复查询复用轮廓。相邻帧即使只移动了零点几像素，也保留对应的裁剪和圆角。 */
 internal class MeloXCardExpandWindowShapeCache {
-    private var lastCorner = Float.NaN
-    private var lastSmoothing = Float.NaN
-    private var lastLeft = Float.NaN
-    private var lastTop = Float.NaN
-    private var lastWidth = Float.NaN
-    private var lastHeight = Float.NaN
-    private var cached: Shape? = null
+    private var cached: MeloXCardExpandWindowShape? = null
 
-    /**
-     * @param left/top/width/height 窗口在**页面局部坐标**（= 层本地坐标），直接用
-     *    [meloXCardExpandFrame] 的输出，零换算。
-     */
     fun shapeFor(
         cornerPx: Float,
         smoothing: Float,
@@ -497,27 +490,11 @@ internal class MeloXCardExpandWindowShapeCache {
         width: Float,
         height: Float,
     ): Shape {
-        val qc = (cornerPx * 2f).roundToInt() * 0.5f
-        val qs = (smoothing * 32f).roundToInt() / 32f
-        val ql = (left * 2f).roundToInt() * 0.5f
-        val qt = (top * 2f).roundToInt() * 0.5f
-        val qw = (width * 2f).roundToInt() * 0.5f
-        val qh = (height * 2f).roundToInt() * 0.5f
         val hit = cached
-        if (hit != null &&
-            lastCorner == qc && lastSmoothing == qs && lastLeft == ql && lastTop == qt &&
-            lastWidth == qw && lastHeight == qh
-        ) {
-            return hit
-        }
-        lastCorner = qc
-        lastSmoothing = qs
-        lastLeft = ql
-        lastTop = qt
-        lastWidth = qw
-        lastHeight = qh
-        val created = MeloXCardExpandWindowShape(qc, qs, ql, qt, qw, qh)
-        cached = created
-        return created
+        if (hit != null && hit.cornerPx == cornerPx && hit.smoothing == smoothing &&
+            hit.left == left && hit.top == top && hit.width == width && hit.height == height
+        ) return hit
+        return MeloXCardExpandWindowShape(cornerPx, smoothing, left, top, width, height)
+            .also { cached = it }
     }
 }

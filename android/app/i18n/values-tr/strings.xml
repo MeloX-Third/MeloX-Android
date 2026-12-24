@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Türkçe taslak / Turkish draft: kapsanan anahtarlar çevrildi; eksikler İngilizceye düşer. -->
 <resources>
+    <string name="settings_open_player_on_play">Çalma başladığında oynatıcıyı aç</string>
+    <string name="settings_open_player_on_play_note">Çalmayı başlattığınızda veya sürdürdüğünüzde oynatıcı açılır. Çalma sırasında şarkı değiştirdiğinizde mevcut sayfa açık kalır.</string>
     <string name="settings_split_screen">Bölünmüş ekran modu</string>
     <string name="settings_split_screen_hint">Yatay ekranda ve uygun boyuttaki oynatıcı ekranlarında iki bölme kullanır. Kontrollerin konumunu ayrı ayrı ayarlayabilirsiniz.</string>
     <string name="settings_split_navigation_position">Bölünmüş ekran gezinme konumu</string>
@@ -363,4 +365,10 @@
     <string name="lite_vip_claim">Ödülleri al</string>
     <string name="lite_vip_confirm">Bu hesapla bugünkü dinleme hakkı ve Kugou Lite VIP yükseltmesi istensin mi?</string>
     <string name="lite_vip_error">İşlem başarısız. Daha sonra tekrar deneyin.</string>
+    <string name="sonify_library_netease_favorite_playlists">Kaydedilen NetEase çalma listeleri</string>
+    <string name="account_membership_title">Üyelik bilgileri</string>
+    <plurals name="account_membership_remaining_days">
+        <item quantity="one">%1$d gün kaldı</item>
+        <item quantity="other">%1$d gün kaldı</item>
+    </plurals>
 </resources>

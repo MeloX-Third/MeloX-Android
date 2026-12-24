@@ -1311,6 +1311,8 @@
     <string name="settings_dev_automix">AutoMix / Beat 分析诊断</string>
     <string name="settings_dev_automix_note">仅 Debug 构建显示分析数量、缓存与最近状态，不记录音频内容。</string>
     <string name="settings_dev_refresh">刷新分析状态</string>
+    <string name="settings_open_player_on_play">开始播放时自动打开播放器</string>
+    <string name="settings_open_player_on_play_note">点歌或从暂停恢复播放时自动展开，播放中切歌时保持当前页面。</string>
     <string name="settings_playback_quality">播放音质</string>
     <string name="settings_volume_slider">音量滑杆控制</string>
     <string name="settings_show_volume_slider">显示音量条</string>
@@ -1885,4 +1887,9 @@
     <string name="lite_vip_claim">签到领取</string>
     <string name="lite_vip_confirm">使用当前账号领取今日畅听 VIP 并申请概念版 VIP 升级？</string>
     <string name="lite_vip_error">操作失败，请稍后重试</string>
+    <string name="sonify_library_netease_favorite_playlists">网易云收藏歌单</string>
+    <string name="account_membership_title">会员信息</string>
+    <plurals name="account_membership_remaining_days">
+        <item quantity="other">剩余 %1$d 天</item>
+    </plurals>
 </resources>

@@ -1,6 +1,7 @@
 package com.lladlam.melox.ui.player.sheet
 
 import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
@@ -80,7 +81,10 @@ class PlayerOpeningInputTest {
     @Test fun siblingHitIsSharedButPlayerChildrenAreExcludedUntilUpOrCancel() {
         val gate = PlayerClosingInput()
         val outer = (gate.outer as ModifierNodeElement<*>).create() as PointerInputModifierNode
-        val shield = (gate.shield as ModifierNodeElement<*>).create() as PointerInputModifierNode
+        val shieldModifier = with(gate) {
+            Modifier.shield(10f, 500L, { Rect.Zero }) { fail("A tap outside the mini player reopened it") }
+        }
+        val shield = (shieldModifier as ModifierNodeElement<*>).create() as PointerInputModifierNode
         assertTrue(outer.sharePointerInputWithSiblings())
         assertFalse(shield.sharePointerInputWithSiblings())
         fun deliver(pressed: Boolean) {

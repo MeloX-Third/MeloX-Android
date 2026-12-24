@@ -1222,6 +1222,8 @@
     <string name="settings_dev_automix">AutoMix / Beat 分析診斷</string>
     <string name="settings_dev_automix_note">僅 Debug 建置會顯示分析數量、快取與最近狀態，不會記錄音訊內容。</string>
     <string name="settings_dev_refresh">重新整理分析狀態</string>
+    <string name="settings_open_player_on_play">開始播放時自動開啟播放器</string>
+    <string name="settings_open_player_on_play_note">點歌或從暫停恢復播放時自動展開，播放中切歌時保留目前頁面。</string>
     <string name="settings_playback_quality">播放音質</string>
     <string name="settings_volume_slider">音量滑桿控制</string>
     <string name="settings_show_volume_slider">顯示音量條</string>
@@ -1827,4 +1829,9 @@
     <string name="lite_vip_claim">簽到領取</string>
     <string name="lite_vip_confirm">使用目前帳號領取今日暢聽 VIP 並申請概念版 VIP 升級？</string>
     <string name="lite_vip_error">操作失敗，請稍後再試</string>
+    <string name="sonify_library_netease_favorite_playlists">網易雲收藏歌單</string>
+    <string name="account_membership_title">會員資訊</string>
+    <plurals name="account_membership_remaining_days">
+        <item quantity="other">剩餘 %1$d 天</item>
+    </plurals>
 </resources>

@@ -40,6 +40,7 @@
     <string name="home_recommend_subtitle_sonify">From Your Library</string>
     <string name="sonify_library_local">本地音乐</string>
     <string name="sonify_library_online">在线音乐</string>
+    <string name="sonify_library_netease_favorite_playlists">Saved NetEase playlists</string>
     <string name="sonify_library_songs">Songs</string>
     <string name="sonify_library_albums">Albums</string>
     <string name="sonify_library_artists">Artists</string>
@@ -1393,6 +1394,8 @@
     <string name="settings_dev_automix">AutoMix / beat analysis diagnostics</string>
     <string name="settings_dev_automix_note">Debug builds only. Shows analysis counts, cache, and recent status. Audio is not recorded.</string>
     <string name="settings_dev_refresh">Refresh analysis status</string>
+    <string name="settings_open_player_on_play">Open player on playback</string>
+    <string name="settings_open_player_on_play_note">Open the player when you start or resume playback. Switching songs while playing keeps the current page open.</string>
     <string name="settings_playback_quality">Playback quality</string>
     <string name="settings_volume_slider">Volume slider</string>
     <string name="settings_show_volume_slider">Show volume slider</string>
@@ -2008,4 +2011,10 @@
     <string name="lite_vip_claim">Claim rewards</string>
     <string name="lite_vip_confirm">Claim today’s listening pass and request a Kugou Lite VIP upgrade with this account?</string>
     <string name="lite_vip_error">Could not complete the request. Try again later.</string>
+    <string name="account_membership_title">Membership</string>
+    <string name="account_membership_type_and_level" translatable="false">%1$s · Lv.%2$d</string>
+    <plurals name="account_membership_remaining_days">
+        <item quantity="one">%1$d day remaining</item>
+        <item quantity="other">%1$d days remaining</item>
+    </plurals>
 </resources>

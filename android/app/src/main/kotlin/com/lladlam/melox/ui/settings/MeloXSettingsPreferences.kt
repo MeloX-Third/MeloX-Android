@@ -576,6 +576,7 @@ object MeloXSettingsRuntime {
     var musicArea by mutableStateOf("全部")
         internal set
     var showPlaylistPlayCount by mutableStateOf(true)
+    var showNeteaseFavoritePlaylists by mutableStateOf(false)
         internal set
     var showHighQualityPlaylists by mutableStateOf(true)
         internal set
@@ -947,6 +948,7 @@ object MeloXSettingsRuntime {
         downloadLyricsEnabled = MeloXSettingsPreferences.boolean(app, "download_lyrics", true)
         musicArea = MeloXSettingsPreferences.string(app, "music_area", "全部")
         showPlaylistPlayCount = MeloXSettingsPreferences.boolean(app, "content_playlist_play_count", true)
+        showNeteaseFavoritePlaylists = MeloXSettingsPreferences.boolean(app, "content_netease_favorite_playlists", false)
         showHighQualityPlaylists = MeloXSettingsPreferences.boolean(app, "content_high_quality_playlist", true)
         clipboardLinksEnabled = MeloXSettingsPreferences.boolean(app, "general_clipboard_links", true)
         hapticFeedbackEnabled = MeloXSettingsPreferences.boolean(app, "general_haptic_feedback", true)
@@ -1183,6 +1185,7 @@ object MeloXSettingsPreferences {
             "library_remember_page" -> MeloXSettingsRuntime.rememberLibraryPage = value
             "download_lyrics" -> MeloXSettingsRuntime.downloadLyricsEnabled = value
             "content_playlist_play_count" -> MeloXSettingsRuntime.showPlaylistPlayCount = value
+            "content_netease_favorite_playlists" -> MeloXSettingsRuntime.showNeteaseFavoritePlaylists = value
             "content_high_quality_playlist" -> MeloXSettingsRuntime.showHighQualityPlaylists = value
             "general_clipboard_links" -> MeloXSettingsRuntime.clipboardLinksEnabled = value
             "general_haptic_feedback" -> MeloXSettingsRuntime.hapticFeedbackEnabled = value

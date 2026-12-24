@@ -14,6 +14,7 @@ import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.music.model.MusicAlbumSummary
 import com.lladlam.melox.core.music.model.MusicArtistSummary
 import com.lladlam.melox.core.network.MeloXAlbumSummary
+import com.lladlam.melox.ui.sonify.AlphabetIndex
 
 internal data class SonifyAlbumTarget(
     val title: String,
@@ -85,6 +86,20 @@ internal data class SonifyPlaylistTarget(
     val providedSongs: List<SearchSong>? = null,
     val isLikedSongs: Boolean = false,
 )
+
+/**
+ * Pin the app-owned "我喜欢" playlist first, then sort the remaining playlists
+ * alphabetically using the same pinyin-aware sort key as the Sonify index.
+ */
+internal fun sortSonifyPlaylistsForRail(
+    playlists: List<SonifyPlaylistTarget>,
+): List<SonifyPlaylistTarget> {
+    val (pinned, rest) = playlists.partition { it.summary.isMeloXLocal }
+    return pinned + rest.sortedWith(
+        compareBy<SonifyPlaylistTarget> { AlphabetIndex.sortKeyOf(it.summary.name) }
+            .thenBy { it.summary.name.lowercase() },
+    )
+}
 
 internal sealed interface SonifyLibraryRoute {
     data object Hub : SonifyLibraryRoute

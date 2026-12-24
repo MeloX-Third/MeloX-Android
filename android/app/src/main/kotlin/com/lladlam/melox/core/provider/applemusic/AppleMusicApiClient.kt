@@ -130,10 +130,12 @@ class AppleMusicApiClient(
         newSongLimit: Int,
         rankingLimit: Int,
     ): MusicHomeFeed = withContext(Dispatchers.IO) {
+        val types = listOfNotNull("playlists".takeIf { playlistLimit > 0 }, "songs".takeIf { newSongLimit > 0 })
+        if (types.isEmpty()) return@withContext MusicHomeFeed()
         val root = getJson(
             path = "v1/catalog/${sessionProvider().storefront}/charts",
             query = mapOf(
-                "types" to "playlists,songs",
+                "types" to types.joinToString(","),
                 "limit" to maxOf(playlistLimit, newSongLimit, rankingLimit).coerceIn(1, 25).toString(),
             ),
         )
@@ -141,11 +143,11 @@ class AppleMusicApiClient(
         val playlists = charts?.optJSONArray("playlists")?.objects().orEmpty()
             .flatMap { it.optJSONArray("data")?.objects().orEmpty() }
             .mapNotNull(::parsePlaylist)
-            .take(playlistLimit)
+            .take(playlistLimit.coerceAtLeast(0))
         val songs = charts?.optJSONArray("songs")?.objects().orEmpty()
             .flatMap { it.optJSONArray("data")?.objects().orEmpty() }
             .mapNotNull(::parseTrack)
-            .take(newSongLimit)
+            .take(newSongLimit.coerceAtLeast(0))
         MusicHomeFeed(recommendedPlaylists = playlists, newSongs = songs)
     }
 

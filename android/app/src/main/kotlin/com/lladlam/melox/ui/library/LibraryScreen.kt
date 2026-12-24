@@ -19,25 +19,29 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import com.lladlam.melox.ui.animation.MeloXMotion
+import com.lladlam.melox.ui.animation.LocalPlaylistBackHandled
+import com.lladlam.melox.ui.animation.MeloXPlaylistContent
+import com.lladlam.melox.ui.animation.MeloXPlaylistSlidePage
 import com.lladlam.melox.ui.animation.MeloXCardExpandFrame
 import com.lladlam.melox.ui.animation.MeloXCardExpandWindowShapeCache
 import com.lladlam.melox.ui.animation.drawMeloXCardExpandContent
 import com.lladlam.melox.ui.animation.meloXCardExpandFrame
+import com.lladlam.melox.ui.animation.meloXCardCaptionAlpha
+import com.lladlam.melox.ui.animation.meloXCardCaptionScale
 import com.lladlam.melox.ui.animation.meloXFallbackVeilAlpha
 import com.lladlam.melox.ui.animation.boundsInRootUnclipped
-import com.lladlam.melox.ui.animation.MeloXPageBoundsTransform
+import com.lladlam.melox.ui.animation.PlaylistArtworkSource
+import com.lladlam.melox.ui.animation.PlaylistBoundsTransform
+import com.lladlam.melox.ui.animation.PlaylistFadeSpec
 import com.lladlam.melox.ui.layout.rememberMeloXStableStatusBarHeight
 import com.lladlam.melox.ui.glass.MeloXNestedPageBus
 import com.lladlam.melox.ui.glass.meloXScrollEdgeContentFade
@@ -142,6 +146,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.Outline
@@ -173,6 +178,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -183,6 +189,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.unit.Velocity
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.originalArtwork
 import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
@@ -236,6 +243,8 @@ import com.lladlam.melox.playback.PlaybackCommands
 import com.lladlam.melox.ui.MeloXBottomContentClearance
 import com.lladlam.melox.ui.MeloXPlaylistTopChromeHeight
 import com.lladlam.melox.ui.MeloXInterruptiblePage
+import com.lladlam.melox.ui.layout.MeloXAdaptiveDetail
+import com.lladlam.melox.ui.meloXPageSlideGeometry
 import com.lladlam.melox.ui.layout.LocalMeloXListDetail
 import com.lladlam.melox.ui.layout.LocalMeloXInDetailPane
 import com.lladlam.melox.ui.layout.rememberMeloXDetailSelection
@@ -697,9 +706,6 @@ private fun LibraryScreenContent(
         }
     }
 
-    BackHandler(enabled = playlistBackEnabled && selectedPlaylist != null) {
-        selectedPlaylist = null
-    }
     BackHandler(enabled = selectedAlbum != null) { selectedAlbum = null }
     BackHandler(enabled = selectedArtist != null) { selectedArtist = null }
 
@@ -712,19 +718,18 @@ private fun LibraryScreenContent(
         return
     }
     val splitPlaylistDetail = LocalMeloXListDetail.current && !LocalMeloXInDetailPane.current
-    // Keep the outgoing destination alive until the page container disposes it.
-    val selection = Triple(selectedPlaylist, selectedAlbum, selectedArtist)
-    val detailOpen = selectedPlaylist != null || selectedAlbum != null || selectedArtist != null || showLocalRecommendations
-    var retainedSelection by remember { mutableStateOf(selection) }
-    var retainedRecommendations by remember { mutableStateOf(showLocalRecommendations) }
-    androidx.compose.runtime.SideEffect {
-        if (detailOpen) {
-            retainedSelection = selection
-            retainedRecommendations = showLocalRecommendations
+    val panePlaylist = selectedPlaylist.takeIf { splitPlaylistDetail }
+    val closePane = {
+        when {
+            selectedArtist != null -> selectedArtist = null
+            selectedAlbum != null -> selectedAlbum = null
+            panePlaylist != null -> selectedPlaylist = null
+            else -> showLocalRecommendations = false
         }
     }
-    val (detailPlaylist, detailAlbum, detailArtist) = if (detailOpen) selection else retainedSelection
-    val detailRecommendations = if (detailOpen) showLocalRecommendations else retainedRecommendations
+    val paneSelection = Triple(panePlaylist, selectedAlbum, selectedArtist).takeIf {
+        panePlaylist != null || selectedAlbum != null || selectedArtist != null || showLocalRecommendations
+    }
     PullToRefreshBox(
         isRefreshing = loading && snapshot != null,
         onRefresh = { scope.launch { refreshLibrary() } },
@@ -733,17 +738,18 @@ private fun LibraryScreenContent(
       SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
           val sharedScope = this
 
-        AnimatedContent(
-            targetState = selectedPlaylist.takeUnless { splitPlaylistDetail },
+        MeloXPlaylistContent(
+            target = selectedPlaylist.takeUnless { splitPlaylistDetail },
+            onBack = { selectedPlaylist = null },
+            backEnabled = playlistBackEnabled,
+            hasBasePage = true,
             modifier = Modifier.fillMaxSize(),
             transitionSpec = {
-                (fadeIn(tween(MeloXMotion.ContentEnterMillis, easing = FastOutSlowInEasing)) togetherWith
-                    fadeOut(tween(MeloXMotion.ContentExitMillis, easing = FastOutSlowInEasing))).apply {
+                (fadeIn(PlaylistFadeSpec) togetherWith fadeOut(PlaylistFadeSpec)).apply {
                     targetContentZIndex = if (targetState != null) 2f else 0f
                 }
             },
             contentKey = { playlist -> playlist?.id ?: Long.MIN_VALUE },
-            label = "library-playlist-detail-transition",
         ) { targetPlaylist ->
             val playlistTransitionVisibilityScope = this
             if (targetPlaylist != null) {
@@ -781,7 +787,7 @@ private fun LibraryScreenContent(
                         onRefresh = { scope.launch { refreshLibrary() } },
                         onOpenSettings = onOpenSettings,
                     )
-                    return@AnimatedContent
+                    return@MeloXPlaylistContent
                 }
                 // 🔴 2026-11-15（渐进模糊折叠版）：音乐库 = 官方 GlasmioPageBody 同构。
                 //   ⚠ 渲染树环禁令（11-15）：fade 必须放录制层内部子层（官方 :320），
@@ -1086,6 +1092,7 @@ private fun LibraryScreenContent(
                                         MeloXLibraryPage.Downloads -> MeloXLibraryDownloadsPage(downloadStore)
 
                                         MeloXLibraryPage.Albums -> MeloXLibraryCoverListPage(
+                                            prewarmArtworkPalette = true,
                                             rows = filteredSavedAlbums.map { album ->
                                                 MeloXLibraryCoverRow(
                                                     key = album.id.value,
@@ -1176,52 +1183,42 @@ private fun LibraryScreenContent(
       }
     }
     }
-    MeloXInterruptiblePage(
-        visible = (splitPlaylistDetail && selectedPlaylist != null) || selectedAlbum != null || selectedArtist != null || showLocalRecommendations,
-        onBack = {
+    MeloXAdaptiveDetail(paneSelection != null, onDismiss = closePane) { shown ->
+        MeloXPlaylistSlidePage(
+            target = paneSelection.takeIf { shown },
+            onBack = closePane,
+            backEnabled = panePlaylist == null || playlistBackEnabled,
+            pageId = if (shown) panePlaylist?.id ?: paneSelection else null,
+        ) { (playlist, album, artist) ->
             when {
-                selectedArtist != null -> selectedArtist = null
-                selectedAlbum != null -> selectedAlbum = null
-                selectedPlaylist != null -> selectedPlaylist = null
-                else -> showLocalRecommendations = false
-            }
-        },
-    ) {
-        when {
-            splitPlaylistDetail && detailPlaylist != null && detailAlbum == null && detailArtist == null -> {
-                val playlist = detailPlaylist
-                key(playlist.id) {
-                SharedTransitionLayout(Modifier.fillMaxSize()) {
-                    AnimatedVisibility(visible = true) {
-                        MeloXPlaylistDetailScreen(
-                            initialPlaylist = playlist,
-                            client = client,
-                            onBack = { selectedPlaylist = null },
-                            sharedTransitionScope = this@SharedTransitionLayout,
-                            animatedVisibilityScope = this,
-                            onModalVisibilityChanged = onModalVisibilityChanged,
-                            onLibraryChanged = { scope.launch { refreshLibrary() } },
-                            likedPlaylistId = snapshot?.likedPlaylistId,
-                            onSongLikeChanged = { song, liked ->
-                                val current = snapshot ?: return@MeloXPlaylistDetailScreen
-                                val updated = current.withSongLiked(song, liked)
-                                snapshot = updated
-                                session.profile?.userId?.let { userId ->
-                                    scope.launch { cache.saveSnapshot(userId, updated) }
-                                }
-                            },
-                        )
+                playlist != null -> key(playlist.id) {
+                    SharedTransitionLayout(Modifier.fillMaxSize()) {
+                        AnimatedVisibility(visible = true) {
+                            MeloXPlaylistDetailScreen(
+                                initialPlaylist = playlist,
+                                client = client,
+                                onBack = { selectedPlaylist = null },
+                                sharedTransitionScope = this@SharedTransitionLayout,
+                                animatedVisibilityScope = this,
+                                onModalVisibilityChanged = onModalVisibilityChanged,
+                                onLibraryChanged = { scope.launch { refreshLibrary() } },
+                                likedPlaylistId = snapshot?.likedPlaylistId,
+                                onSongLikeChanged = { song, liked ->
+                                    val current = snapshot ?: return@MeloXPlaylistDetailScreen
+                                    val updated = current.withSongLiked(song, liked)
+                                    snapshot = updated
+                                    session.profile?.userId?.let { userId ->
+                                        scope.launch { cache.saveSnapshot(userId, updated) }
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
-                }
+                album != null -> MeloXUnifiedProviderAlbumDetailScreen(album = album, onBack = closePane)
+                artist != null -> MeloXProviderArtistDetailScreen(artist = artist, onBack = closePane)
+                else -> LocalRecommendationPlaylistScreen(onBack = closePane)
             }
-            detailAlbum != null -> MeloXUnifiedProviderAlbumDetailScreen(
-                album = detailAlbum, onBack = { selectedAlbum = null },
-            )
-            detailArtist != null -> MeloXProviderArtistDetailScreen(
-                artist = detailArtist, onBack = { selectedArtist = null },
-            )
-            detailRecommendations -> LocalRecommendationPlaylistScreen(onBack = { showLocalRecommendations = false })
         }
     }
 }
@@ -1629,7 +1626,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
   }
         }
 
-        MeloXDownloadsPage.Playlists -> LazyColumn(
+        MeloXDownloadsPage.Playlists, MeloXDownloadsPage.PlaylistDetail -> LazyColumn(
   modifier = Modifier.fillMaxSize(),
   contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 146.dp),
   verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1659,16 +1656,23 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
       }
   }
         }
-
-        MeloXDownloadsPage.PlaylistDetail -> {
-  val group = groups.firstOrNull { it.playlist.id == selectedPlaylistId }
+       }
+       val closeDownloaded = {
+           selectedPlaylistId = null
+           page = MeloXDownloadsPage.Playlists
+       }
+       MeloXPlaylistSlidePage(
+           target = selectedPlaylistId.takeIf { page == MeloXDownloadsPage.PlaylistDetail },
+           onBack = closeDownloaded,
+       ) { playlistId ->
+  val group = groups.firstOrNull { it.playlist.id == playlistId }
   val songs = group?.songs?.map { it.song }.orEmpty()
   LazyColumn(
-      modifier = Modifier.fillMaxSize(),
+      modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
       contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 146.dp),
       verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
-      item { DownloadsSubpageHeader(group?.playlist?.name ?: stringResource(R.string.library_downloaded_playlists)) { page = MeloXDownloadsPage.Playlists } }
+      item { DownloadsSubpageHeader(group?.playlist?.name ?: stringResource(R.string.library_downloaded_playlists), closeDownloaded) }
       group?.let { existing ->
           item {
               Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1714,7 +1718,6 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
       }
   }
         }
-       }
       }
     }
 }
@@ -2202,6 +2205,7 @@ private fun MeloXLibraryCoverListPage(
     onClick: (Int) -> Unit,
     // 🔴 2026-11-16（用户：「音乐库上半区固定，不能被上滑」）：头部随列表滚走。
     header: (androidx.compose.foundation.lazy.LazyListScope.() -> Unit)? = null,
+    prewarmArtworkPalette: Boolean = false,
 ) {
     if (rows.isEmpty()) {
         androidx.compose.foundation.lazy.LazyColumn(
@@ -2228,6 +2232,7 @@ private fun MeloXLibraryCoverListPage(
         header?.invoke(this)
         items(rows.size, key = { index -> "$index:${rows[index].key}" }) { index ->
             val row = rows[index]
+            if (prewarmArtworkPalette) PrewarmPlaylistArtworkPalette(row.artworkUrl)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2443,6 +2448,7 @@ private fun MeloXLibraryPlaylistsPage(
             )
         }
         items(playlists, key = { it.id }) { playlist ->
+            PrewarmPlaylistArtworkPalette(playlist.coverUrl)
             // ★ 左滑露出「删除歌单」（与歌曲行的滑动删除同一套交互）。
             //   收藏列表原本没有任何删除入口，这是「收藏的歌单无法删除」的根因。
             //   系统歌单「我喜欢的音乐」不给入口 —— 网易云不允许删除/取关它，
@@ -2479,9 +2485,7 @@ private fun MeloXLibraryPlaylistsPage(
                                 key = playlistArtworkSharedKey(playlist.id),
                             ),
                             animatedVisibilityScope = animatedVisibilityScope,
-                            // ⚠ 必须显式传：默认是渐近弹簧，会「追动靶」并在整页滑入结束的瞬间被硬切
-                            //   补齐 —— 用户报的「最后一帧横移调整位置」。见 [MeloXPageBoundsTransform]。
-                            boundsTransform = MeloXPageBoundsTransform,
+                            boundsTransform = PlaylistBoundsTransform,
                             // The cover itself must stay in the shared overlay for
                             // the row -> detail flight. The detail screen clips
                             // its settled cover; only the transition uses this
@@ -2599,8 +2603,8 @@ internal fun MeloXUnifiedSongListDetailScreen(
     // 2026-12-16：AM 外观资料库的「点封面 → 详情页」卡片展开（见 MeloXUnifiedPlaylistDetailScreen 同名参数）。
     cardExpandCorner: Dp? = null,
     cardExpandProgress: () -> Float = { 1f },
-    cardExpandStartBounds: Rect? = null,
-    onExpandArtworkReady: (() -> Unit)? = null,
+    cardExpandSource: PlaylistArtworkSource? = null,
+    cardExpandCaption: (@Composable () -> Unit)? = null,
     // 降级路径（返回时封面已滚出可见区）开关，透传给详情页，见其同名参数说明。
     onExpandFallbackChanged: ((Boolean) -> Unit)? = null,
 ) {
@@ -2622,8 +2626,8 @@ internal fun MeloXUnifiedSongListDetailScreen(
         artworkSharedKey = artworkSharedKey,
         cardExpandCorner = cardExpandCorner,
         cardExpandProgress = cardExpandProgress,
-        cardExpandStartBounds = cardExpandStartBounds,
-        onExpandArtworkReady = onExpandArtworkReady,
+        cardExpandSource = cardExpandSource,
+        cardExpandCaption = cardExpandCaption,
         onExpandFallbackChanged = onExpandFallbackChanged,
     )
     }
@@ -2651,12 +2655,11 @@ internal fun MeloXUnifiedPlaylistDetailScreen(
     // 首页「卡片展开成全屏」：非 null 时详情根自己按 graphicsLayer 从卡片矩形放大到整屏。
     // 只有首页 host 会传，其余入口保持 null ⇒ 老行为。
     cardExpandCorner: Dp? = null,
-    // 展开进度 0→1（首页 host 的 animateFloatAsState）。只在 layer 更新阶段被读取，不参与组合。
+    // 卡片和背景共享的进度，在图层更新阶段读取。
     cardExpandProgress: () -> Float = { 1f },
     // 源卡封面的屏幕矩形（root 坐标）：展开动画的起点。
-    cardExpandStartBounds: Rect? = null,
-    // hero 封面位图就绪回调（首页「卡片展开」入口）：透传给详情页，见其同名参数说明。
-    onExpandArtworkReady: (() -> Unit)? = null,
+    cardExpandSource: PlaylistArtworkSource? = null,
+    cardExpandCaption: (@Composable () -> Unit)? = null,
     // 降级路径（返回时封面已滚出可见区）开关，透传给详情页，见其同名参数说明。
     onExpandFallbackChanged: ((Boolean) -> Unit)? = null,
 ) {
@@ -2674,8 +2677,8 @@ internal fun MeloXUnifiedPlaylistDetailScreen(
             artworkSharedKey = artworkSharedKey,
             cardExpandCorner = cardExpandCorner,
             cardExpandProgress = cardExpandProgress,
-            cardExpandStartBounds = cardExpandStartBounds,
-            onExpandArtworkReady = onExpandArtworkReady,
+            cardExpandSource = cardExpandSource,
+            cardExpandCaption = cardExpandCaption,
         onExpandFallbackChanged = onExpandFallbackChanged,
         )
     } else {
@@ -2691,8 +2694,8 @@ internal fun MeloXUnifiedPlaylistDetailScreen(
                     artworkSharedKey = artworkSharedKey,
                     cardExpandCorner = cardExpandCorner,
                     cardExpandProgress = cardExpandProgress,
-                    cardExpandStartBounds = cardExpandStartBounds,
-                    onExpandArtworkReady = onExpandArtworkReady,
+                    cardExpandSource = cardExpandSource,
+                    cardExpandCaption = cardExpandCaption,
         onExpandFallbackChanged = onExpandFallbackChanged,
                 )
             }
@@ -2709,18 +2712,20 @@ internal fun MeloXUnifiedAlbumDetailScreen(
     // 2026-12-16：AM 外观资料库「收藏专辑」列表的卡片展开（见 MeloXUnifiedPlaylistDetailScreen）。
     cardExpandCorner: Dp? = null,
     cardExpandProgress: () -> Float = { 1f },
-    cardExpandStartBounds: Rect? = null,
-    onExpandArtworkReady: (() -> Unit)? = null,
+    cardExpandSource: PlaylistArtworkSource? = null,
     // 降级路径（返回时封面已滚出可见区）开关，透传给详情页，见其同名参数说明。
     onExpandFallbackChanged: ((Boolean) -> Unit)? = null,
+    initialTitle: String? = null,
+    initialArtworkUrl: String? = null,
+    initialArtist: String? = null,
 ) {
-    val placeholder = remember(albumId) {
+    val placeholder = remember(albumId, initialTitle, initialArtworkUrl, initialArtist) {
         NeteasePlaylistSummary(
             id = albumId,
-            name = "专辑",
-            coverUrl = null,
+            name = initialTitle ?: "专辑",
+            coverUrl = initialArtworkUrl,
             trackCount = 0,
-            creatorName = "网易云音乐",
+            creatorName = initialArtist ?: "网易云音乐",
         )
     }
     val context = LocalContext.current.applicationContext
@@ -2739,8 +2744,7 @@ internal fun MeloXUnifiedAlbumDetailScreen(
                 albumId = albumId,
                 cardExpandCorner = cardExpandCorner,
                 cardExpandProgress = cardExpandProgress,
-                cardExpandStartBounds = cardExpandStartBounds,
-                onExpandArtworkReady = onExpandArtworkReady,
+                cardExpandSource = cardExpandSource,
         onExpandFallbackChanged = onExpandFallbackChanged,
             )
         }
@@ -2845,21 +2849,15 @@ private fun MeloXPlaylistDetailScreen(
      */
     cardExpandCorner: Dp? = null,
     /**
-     * 展开进度 0→1（首页 host 的 `animateFloatAsState`，与 `meloXPageCornerSpec()`
-     * 同一条 tween）。**只在 `graphicsLayer` 的 block 里读**，不参与组合。
+     * 歌单窗口、封面和背景读取同一条弹簧进度。逐帧几何只在图层中更新。
      */
     cardExpandProgress: () -> Float = { 1f },
     /**
      * 源卡封面在 root 坐标系里的矩形 —— 展开动画的起点。
      * 与 [cardExpandCorner] 同时非 null 才会启用整页 morph。
      */
-    cardExpandStartBounds: Rect? = null,
-    /**
-     * hero 封面位图就绪的回调（首页「卡片展开」入口用）。
-     * 详情页把它转给 hero 的 `AsyncImage`：加载成功/失败都会回调一次，
-     * host 收到之后才让 [cardExpandProgress] 从 0 开始走 —— 否则开头几帧窗口里是占位灰块。
-     */
-    onExpandArtworkReady: (() -> Unit)? = null,
+    cardExpandSource: PlaylistArtworkSource? = null,
+    cardExpandCaption: (@Composable () -> Unit)? = null,
     /**
      * 降级路径开关（2026-12-16 用户定案）：
      * 返回时**封面已经滚出可见区**，就不再做「封面收回源卡」，
@@ -2931,6 +2929,11 @@ private fun MeloXPlaylistDetailScreen(
         providedSource?.let(com.lladlam.melox.core.music.model.SourceId::fromBuiltIn)
         ?: providedSongs?.firstOrNull()?.providerTrack?.id?.sourceId
     val isProviderCollection = isProviderPlaylist || providerAlbum != null || collectionSource != null
+    val neteaseSaveAvailable = remember(appContext, initialPlaylist, likedPlaylistId) {
+        initialPlaylist.id > 0L && initialPlaylist.id != likedPlaylistId &&
+            initialPlaylist.specialType != 5 && !initialPlaylist.isMeloXLocal &&
+            NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie(appContext))
+    }
     val canDownloadCollection = remember(collectionSourceId, initialPlaylist.isMeloXLocal) {
         initialPlaylist.isMeloXLocal || collectionSourceId == null ||
             MeloXProviderDownloadStore.canDownload(MeloXMusicProviders.create(appContext), collectionSourceId)
@@ -2979,7 +2982,6 @@ private fun MeloXPlaylistDetailScreen(
     var isOwnedPlaylist by remember(initialPlaylist.id) { mutableStateOf<Boolean?>(null) }
     var currentUserId by remember(initialPlaylist.id) { mutableStateOf<Long?>(null) }
     var savingPlaylist by remember(initialPlaylist.id) { mutableStateOf(false) }
-    var palette by remember(initialPlaylist.coverUrl) { mutableStateOf(MeloXDetailPalette.LightFallback) }
     var sortMode by rememberSaveable(initialPlaylist.id) { mutableStateOf(MeloXPlaylistSortMode.Original) }
 
     DisposableEffect(showPlaylistActions, showBatchDownload, selectedTrackAction, showProviderRename, providerSyncTrack) {
@@ -3237,8 +3239,39 @@ private fun MeloXPlaylistDetailScreen(
         displayed.creatorUserId != null && displayed.creatorUserId == currentUserId
     }
 
-    LaunchedEffect(displayed.coverUrl) {
-        palette = MeloXDetailPaletteProvider.paletteFor(displayed.coverUrl)
+    val expandProgressState = rememberUpdatedState(cardExpandProgress)
+    val homePalettes = LocalMeloXHomeArtworkPalettes.current
+    val initialCoverUrl = playlistArtworkUrl(null, initialPlaylist.coverUrl)
+    var sourceCoverReleased by remember(initialPlaylist.id, cardExpandSource) {
+        mutableStateOf(cardExpandSource == null)
+    }
+    val openingSettled by remember(cardExpandSource) {
+        derivedStateOf { cardExpandSource == null || expandProgressState.value() >= 1f }
+    }
+    LaunchedEffect(openingSettled) {
+        if (openingSettled) sourceCoverReleased = true
+    }
+    val coverUrl = if (!sourceCoverReleased && initialCoverUrl != null) initialCoverUrl
+        else playlistArtworkUrl(displayed.coverUrl, initialPlaylist.coverUrl)
+    val detailCoverUrl = playlistArtworkUrl(detail?.summary?.coverUrl, null)
+    val artworkEntryKey = remember(initialPlaylist.id, providerPlaylist?.id, providerAlbum?.id, albumId, providedSource) {
+        providerPlaylist?.id?.let { "playlist:$it" }
+            ?: providerAlbum?.id?.let { "album:$it" }
+            ?: albumId?.let { "netease:album:$it" }
+            ?: "$providedSource:playlist:${initialPlaylist.id}"
+    }
+    // 本次页面只使用打开时已有的配色。后台准备只写缓存，返回动画也沿用这一份。
+    val coverPalette = remember(artworkEntryKey) {
+        MeloXPlaylistArtworkPalettes.forOpening(artworkEntryKey, initialCoverUrl, detailCoverUrl, homePalettes)
+    }
+    LaunchedEffect(artworkEntryKey, initialCoverUrl, detailCoverUrl) {
+        MeloXPlaylistArtworkPalettes.prepareForNextOpening(appContext, artworkEntryKey, initialCoverUrl, detailCoverUrl)
+    }
+    var playlistCover by remember(artworkEntryKey) { mutableStateOf<Painter?>(null) }
+    val darkAppearance = com.lladlam.melox.ui.theme.meloXAppAppearanceIsDark()
+    val palette = remember(coverPalette, darkAppearance) {
+        coverPalette?.let { MeloXDetailPalette.fromArtwork(it.average, it.luma) }
+            ?: playlistThemeFallback(darkAppearance)
     }
 
     val foreground = if (palette.prefersDarkAppearance) Color.White else Color.Black
@@ -3376,16 +3409,10 @@ private fun MeloXPlaylistDetailScreen(
         }
     }
 
-    // Intercept the system / predictive back gesture so leaving the detail
-    // returns to the previous screen instead of falling through to the OS
-    // (which would drop the user to the launcher). Modal overlays declared
-    // later in this composable register their own BackHandler and still win
-    // while open, so this only fires when no sheet is showing.
-    BackHandler(onBack = onBack)
+    // 宿主已接管侧滑时，再注册普通返回会抢掉手势进度。独立页面保留原来的返回处理。
+    BackHandler(enabled = !LocalPlaylistBackHandled.current, onBack = onBack)
 
-    // ── 卡片展开 · 目标端（只有首页入口会走到这里）──────────────────────
-    // ⚠ 默认 cardExpandCorner == null ⇒ cardExpandModifier 是空的 Modifier，
-    //   本页布局与改动前完全一致（资料库/搜索/发现/独立 Activity 零影响）。
+    // ── 卡片展开 · 目标端 ──────────────────────
     //
     // ⚠⚠ **不要再用 `sharedBounds` 做这个动效**。实测（iQOO 15 / Compose 1.11）
     //   目标端 `clipInOverlayDuringTransition.getClipPath` **一次都不会被调用**（logcat 全空）
@@ -3393,33 +3420,27 @@ private fun MeloXPlaylistDetailScreen(
     //   ⇒ 展开中途整页半透明、能看到底下一整页首页。
     //   现在是 `drawWithContent`（内容门控）+ `graphicsLayer`（硬件 outline 窗口裁剪 +
     //   封面锚点等比变换）：零重组、零重测、几何全部由 [meloXCardExpandFrame] 按进度算。
-    val expandProgressState = rememberUpdatedState(cardExpandProgress)
-    val expandStartBounds = cardExpandStartBounds
+    val expandStartBounds = cardExpandSource?.initial
     val expandCorner = cardExpandCorner
     // 系统屏幕圆角（px，iQOO 15 = 184px = 46dp）—— 展开过半后圆角切换成它。
     // ⚠ 只在首页入口（cardExpandCorner != null）才取值：其余入口的轮询/重组成本为零。
     //   取值本身不会让动画掉帧 —— `MeloXInterruptiblePage` 的 `meloXPageSlideGeometry`
     //   对同一页已经在读同一个值，这条重组是既有开销，不是本次新增。
     val displayCornerPx = if (expandCorner != null) rememberMeloXDisplayCornerPx() else 0f
-    // 窗口裁剪 Shape 的逐帧缓存（`graphicsLayer` 内部用，2026-11-10 迁移）：
-    // corner/smoothing/位置/尺寸量化后复用同一个 Shape 实例，RenderNode 判定 outline
-    // 未变 ⇒ 复用已有 mask / 硬件裁剪状态。
+    // 裁剪和封面变换使用相同的浮点坐标，只有完全相同的轮廓才复用。
     val expandShapeCache = remember { MeloXCardExpandWindowShapeCache() }
     // 逐帧几何：绘制门控与图层更新**各持一个实例**（同帧内两处独立计算，互不覆盖）。
     // ⚠ 复用而不是每帧 new：这两段分别在绘制与图层更新阶段跑，在那里分配对象等于每帧喂 GC。
     val expandClipFrame = remember { MeloXCardExpandFrame() }
     // 本页封面（hero）在根坐标系里的矩形，由 hero 自己 `boundsInRoot()` 回报。
     // 展开动画的「起点对齐」全靠它：e=0 时页面要缩到「封面正好压在源卡封面上」。
-    var expandHeroBounds by remember { mutableStateOf(Rect.Zero) }
+    var expandHeroBounds by remember(artworkEntryKey, expandStartBounds) { mutableStateOf(Rect.Zero) }
     // 🔴 hero 矩形**只采样一次**（2026-11-09 定案）。见 `onArtworkBounds` 处的长注释：
     //   `positionInRoot()` 会把本页根 `graphicsLayer` 的缩放算进祖先变换，所以在变换生效
     //   之后再量，拿回来的是「已经被缩放过的 hero」—— 而按本页公式它恒等于当前窗口矩形，
     //   于是 scale ≡ 1、offset ≡ 0，窗口里露出的是整页原尺寸内容（标题/播放按钮），
     //   不是封面。这个死循环只调公式是调不出来的，必须在**第一次（变换还是恒等）**采样后冻结。
-    var heroBoundsFixed by remember { mutableStateOf(false) }
-    // hero 的封面位图是否已经可以画。false 期间**不画本页**（屏幕上是原样保留的源卡），
-    // 否则会先闪一块占位灰。见 [drawMeloXCardExpandContent] 的 KDoc。
-    var heroArtworkReady by remember { mutableStateOf(false) }
+    var heroBoundsFixed by remember(artworkEntryKey, expandStartBounds) { mutableStateOf(false) }
     // 封面此刻是否还在可见区（决定返回时走「封面收回源卡」还是「整页缩小 + 交叉淡化」）。
     // 判据用**滚动量**而不是 hero 矩形：hero 矩形冻结在滚动前的位置，永远「看起来在顶部」。
     //   · `firstVisibleItemIndex > 0` ⇒ 已经滚过含封面的那一段；
@@ -3429,12 +3450,6 @@ private fun MeloXPlaylistDetailScreen(
         if (expandHeroBounds.width <= 1f) return true
         if (gridState.firstVisibleItemIndex > 0) return false
         return gridState.firstVisibleItemScrollOffset <= expandHeroBounds.height
-    }
-    // 就绪即放行 host 的展开进度。用 effect 而不是在回调里直接 invoke：
-    // 同一个歌单被再次打开时详情子树可能被复用（`heroArtworkReady` 已经是 true、
-    // AsyncImage 不会重新发一次 success）—— 这时也要立刻放行，不能干等 host 的保底超时。
-    LaunchedEffect(cardExpandCorner, heroArtworkReady) {
-        if (cardExpandCorner != null && heroArtworkReady) onExpandArtworkReady?.invoke()
     }
     // 卡片展开 morph 期间让流光背景**降档**（`MeloXUiMotionRuntime.cardExpand`）。
     // 背景在本页是 `isPlaying = false` + `mediaId = null` ⇒ 一直按设置帧率漂移，
@@ -3449,38 +3464,49 @@ private fun MeloXPlaylistDetailScreen(
                 false
             } else {
                 val e = expandProgressState.value()
-                e > 0.001f && e < 0.999f
+                e > 0f && e < 1f
             }
         }
     }
-    LaunchedEffect(expanding) { MeloXUiMotionRuntime.cardExpand = expanding }
     // 本次返回是否走降级路径（封面不在可见区）。
     // ⚠ 与 `expanding` 分开：`expanding` 只表达「动画在跑」，这里表达「动画怎么跑」。
-    val expandFallback by remember(expandCorner) {
-        derivedStateOf {
-            if (expandCorner == null) {
-                false
-            } else {
-                val e = expandProgressState.value()
-                e > 0.001f && e < 0.999f && !heroStillVisible()
-            }
-        }
+    val heroOffscreen by remember(expandCorner, expandStartBounds, artworkEntryKey) {
+        derivedStateOf { expandCorner != null && expandStartBounds != null && !heroStillVisible() }
     }
-    LaunchedEffect(expandFallback) { onExpandFallbackChanged?.invoke(expandFallback) }
-    // ⚠ 必须复位：页面被移出组合时协程不会跑完，漏了就是「背景永久降频」这类慢性病
-    //   （`MeloXUiMotionRuntime` 类注释里的第三条硬约束）。
-    DisposableEffect(Unit) { onDispose { MeloXUiMotionRuntime.cardExpand = false } }
+    val expandFallback = expanding && heroOffscreen
+    // 手势开始前就把收回规格告诉宿主，普通返回键也能选对曲线。
+    LaunchedEffect(heroOffscreen) { onExpandFallbackChanged?.invoke(heroOffscreen) }
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     // 几何在**绘制**与**图层更新**两个阶段各算一次（同一套公式、两个实例，互不覆盖）。
     val expandLayerFrame = remember { MeloXCardExpandFrame() }
     // 降级收回（封面滚走）的「歌单主题色渐隐」遮罩：与页面垫底逐字同一个色阶，
     // 所以 e→0 时页面看起来就是「化成了歌单自己的底色」。动画期间零重建。
-    val fallbackVeilBrush = remember(palette.background) {
+    val fallbackVeilBrush = remember(palette.background, coverPalette != null) {
         Brush.verticalGradient(
-            listOf(palette.background, paletteFallbackDarken(palette.background)),
+            listOf(
+                palette.background,
+                if (coverPalette == null) palette.background else paletteFallbackDarken(palette.background),
+            ),
         )
     }
+    // 同一帧的外层裁剪、封面变换、标题与降级遮罩都从原卡片取落点。
+    fun expandFrame(out: MeloXCardExpandFrame, progress: Float): MeloXCardExpandFrame {
+        val source = requireNotNull(cardExpandSource)
+        return meloXCardExpandFrame(
+            out = out,
+            e = progress,
+            start = source.initial,
+            currentBounds = if (progress >= 1f) source.initial else source.current,
+            rootOrigin = rootOrigin,
+            rootSize = rootSize,
+            hero = expandHeroBounds,
+            heroVisible = heroStillVisible(),
+            startCornerPx = with(density) { source.anchor.corner.toPx() },
+            midCornerPx = displayCornerPx,
+        )
+    }
+
     val cardExpandModifier =
         if (expandStartBounds != null && expandCorner != null) {
             Modifier
@@ -3520,22 +3546,16 @@ private fun MeloXPlaylistDetailScreen(
                 .graphicsLayer {
                     // 外层：**只负责窗口裁剪**。本层不带任何变换 ⇒ outline 直接用页面
                     // 坐标的窗口输出（`meloXCardExpandFrame` 的输出），零换算。
-                    val f = meloXCardExpandFrame(
-                        out = expandClipFrame,
-                        e = expandProgressState.value().coerceIn(0f, 1f),
-                        start = expandStartBounds,
-                        rootOrigin = rootOrigin,
-                        rootSize = rootSize,
-                        hero = expandHeroBounds,
-                        heroArtworkReady = heroArtworkReady,
-                        // 封面滚出可见区 ⇒ 走「整页缩小 + 交叉淡化」降级路径。
-                        heroVisible = heroStillVisible(),
-                        startCornerPx = expandCorner.toPx(),
-                        midCornerPx = displayCornerPx,
-                    )
+                    val progress = expandProgressState.value().coerceIn(0f, 1f)
+                    val f = expandFrame(expandClipFrame, progress)
                     // 降级路径（封面不在可见区）靠这一条做交叉淡化；正常路径恒为 1f。
                     // ⚠ 无条件写：本 layer 持久，残留 alpha 会让页面一直半透明。
-                    alpha = if (f.settled) 1f else f.contentAlpha
+                    alpha = when {
+                        progress == 0f -> 0f
+                        f.settled -> 1f
+                        f.visible -> f.contentAlpha
+                        else -> 0f
+                    }
                     if (f.settled) {
                         // ⚠ 无条件复位：本 layer 是持久的，上一次展开留下的 clip/shape
                         //   不显式清掉，落定后页面会一直带着窗口圆角（背景页同款坑）。
@@ -3544,13 +3564,8 @@ private fun MeloXPlaylistDetailScreen(
                         clip = false
                         shape = RectangleShape
                     } else {
-                        // 封面未就绪（`!visible`）时窗口也不画（内容已由 drawWithContent
-                        // 门控），shape 恒等矩形即可。
-                        //   ⚠ ❌不要在这里 new shape：每帧新建 outline ⇒ RenderNode 每帧
-                        //   重建裁剪（背景页踩过）。永远走 `expandShapeCache`（6 维量化，
-                        //   量化命中时复用同一个 Shape/Outline 实例，RenderNode 视为未变）。
                         clip = f.visible
-                        shape = expandShapeCache.shapeFor(
+                        shape = if (!f.visible) RectangleShape else expandShapeCache.shapeFor(
                             cornerPx = f.cornerPx,
                             smoothing = f.smoothing,
                             left = f.winLeft,
@@ -3565,23 +3580,18 @@ private fun MeloXPlaylistDetailScreen(
                 //   `drawRect` 画的主题色遮罩同样被窗口轮廓裁掉、跟着窗口一起淡出；
                 //   坐标就是页面局部坐标（`frame.winLeft/winTop/...` 无需换算）。
                 .drawWithContent {
-                    val frame = meloXCardExpandFrame(
-                        out = expandClipFrame,
-                        e = expandProgressState.value().coerceIn(0f, 1f),
-                        start = expandStartBounds,
-                        rootOrigin = rootOrigin,
-                        rootSize = rootSize,
-                        hero = expandHeroBounds,
-                        heroArtworkReady = heroArtworkReady,
-                        // 封面滚出可见区 ⇒ 走降级收回（内容裁切 + 主题色渐隐 + 源卡接回）。
-                        heroVisible = heroStillVisible(),
-                        startCornerPx = expandCorner.toPx(),
-                        midCornerPx = displayCornerPx,
-                    )
+                    // Keep the normal opening on the two graphics layers. Only the
+                    // off-screen-cover return needs to redraw its theme veil per frame.
+                    if (!expandFallback) {
+                        drawContent()
+                        return@drawWithContent
+                    }
+                    val progress = expandProgressState.value().coerceIn(0f, 1f)
+                    val frame = expandFrame(expandClipFrame, progress)
                     drawMeloXCardExpandContent(frame)
                     // 降级收回：页内容按歌单主题色渐隐淡化（与页面垫底同一个色阶）。
                     if (!frame.settled && frame.fallback && frame.visible) {
-                        val veil = meloXFallbackVeilAlpha(expandProgressState.value().coerceIn(0f, 1f))
+                        val veil = meloXFallbackVeilAlpha(progress)
                         if (veil > 0.001f) {
                             drawRect(
                                 brush = fallbackVeilBrush,
@@ -3596,26 +3606,14 @@ private fun MeloXPlaylistDetailScreen(
                     // 内层：**只负责等比变换**（封面锚点缩放 + 位移）。
                     // ⚠ pivot 必须钉在 (0,0)：`meloXCardExpandFrame` 的 offset 是按
                     //   「p 画在 p*scale + offset」推的，默认中心 pivot 会让封面整体飘走。
-                    val f = meloXCardExpandFrame(
-                        out = expandLayerFrame,
-                        e = expandProgressState.value().coerceIn(0f, 1f),
-                        start = expandStartBounds,
-                        rootOrigin = rootOrigin,
-                        rootSize = rootSize,
-                        hero = expandHeroBounds,
-                        heroArtworkReady = heroArtworkReady,
-                        // 封面滚出可见区 ⇒ 走「整页缩小 + 交叉淡化」降级路径。
-                        heroVisible = heroStillVisible(),
-                        startCornerPx = expandCorner.toPx(),
-                        midCornerPx = displayCornerPx,
-                    )
+                    val f = expandFrame(expandLayerFrame, expandProgressState.value().coerceIn(0f, 1f))
                     if (f.settled) {
                         scaleX = 1f
                         scaleY = 1f
                         translationX = 0f
                         translationY = 0f
                     } else {
-                        // 封面未就绪（`!visible`）时窗口也不画，这里保持恒等即可。
+                        // 封面位置还未量到时窗口也不画，这里保持恒等即可。
                         transformOrigin = TransformOrigin(0f, 0f)
                         // 降级路径两轴不同（窗口往源卡形状变形），常规路径两轴相等。
                         scaleX = f.scaleX
@@ -3624,6 +3622,9 @@ private fun MeloXPlaylistDetailScreen(
                         translationY = f.offsetY
                     }
                 }
+        } else if (expandCorner != null) {
+            // 无卡片坐标的入口（例如“我喜欢”）同样可在推入中途侧滑收回。
+            Modifier.meloXPageSlideGeometry(progress = { 1f - expandProgressState.value() }, settled = true)
         } else {
             Modifier
         }
@@ -3693,7 +3694,7 @@ private fun MeloXPlaylistDetailScreen(
         onRefresh = { scope.launch { refreshPlaylist() } },
         modifier = cardExpandModifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(palette.background),
     ) {
         // 🔴 2026-12-13 自引用环修复：录制层拆两份。
         //   外层这份录「流光 + 图例层 + 列表」，只给顶部悬浮玻璃带采样（玻璃带在
@@ -3723,72 +3724,23 @@ private fun MeloXPlaylistDetailScreen(
                 .glasmioLayerBackdrop(chromeBackdrop)
                 .glasmioTrackBackdropPosition(chromeBackdrop),
         ) {
-            // Keep the exact MeloX artwork-driven background renderer for every source.
-            //
-            // 🔴 2026-12-16（K20 实测 / 参考 meilox 的「整页轻量」）：**卡片展开动画期间**
-            //   背景换成一层调色板渐变，动画落定后立刻换回流光。
-            //   依据（K20 / 90Hz / debug 包 / gfxinfo framestats，每项 4 轮取中位数）：
-            //     · 降级前：tot 79.0 / rt 36.0 / ui 4.0 / issue 20.8
-            //     · 降级后：tot 28.9 / rt 22.0 / ui 0.5 / issue 4.8   （issue -77%）
-            //     · 4 轮数据逐位一致（28.9/22.0/0.5/4.8）⇒ 不是抖动。
-            //   为什么有效：流光每帧写一张**全屏网格位图**，整页 display list 因此置脏、
-            //   要重录一遍（这正是 issue 20.8ms 的主体）。而动画期间画面本来就在整体缩放、
-            //   0.35s 后又要恢复，这段里它的漂移完全看不出来。
-            //   观感无损：动画开始那一帧取的就是当前 palette（同一个取色源），
-            //   落定后从**同一张封面**继续漂移，观感是「一直就在那儿」。
-            //   ⚠ 只降级、不改 palette；`expanding` 已在别处驱动 `cardExpand` 冻结。
-            // 🔴 2026-12-16（用户：「点开歌单，背景会闪一下」）：**不能再 if/else 二选一**。
-            //   旧写法在动画落定时把渐变换成流光 —— 而流光是异步网格位图，
-            //   重新挂载的头 1~2 帧还没画出来 ⇒ 露出一帧黑底，读起来就是「闪一下」。
-            //   现在改成：**渐变常驻垫底** + **流光永不卸载、只压 alpha**。
-            //     · 动画期间 `alpha = 0`：RenderNode alpha 为 0 时 hwui 直接跳过绘制，
-            //       display list 也不再重录 ⇒ 省掉的钱（issue 20.8→4.8ms）照样省下来；
-            //     · 落定后 alpha 回升到 1：**同一个 RenderNode、同一份 display list**，
-            //       上一帧画面原样还在 ⇒ 不存在「重新解码 / 黑一帧」。
-            //   渐变垫底还有第二个好处：流光本身不是全不透明，垫一层调色板底
-            //   就不会在它淡入途中透出黑色。
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        // 上浅下深：与流光常见的「上亮下暗」走向一致，切换时最不跳。
-                        Brush.verticalGradient(
-                            listOf(
-                                palette.background,
-                                paletteFallbackDarken(palette.background),
-                            ),
-                        ),
+            if (coverPalette == null) {
+                Box(Modifier.fillMaxSize().background(palette.background))
+            } else {
+                Box(Modifier.fillMaxSize().background(fallbackVeilBrush))
+                MeloXFlowingLightBackdrop(
+                    artworkUrl = initialCoverUrl,
+                    isPlaying = false,
+                    presetPalette = coverPalette,
+                )
+                // Keep text legible over the animated artwork colours.
+                Box(
+                    Modifier.fillMaxSize().background(
+                        if (palette.prefersDarkAppearance) Color.Black.copy(alpha = 0.26f)
+                        else Color.White.copy(alpha = 0.46f),
                     ),
-            )
-            // 动画期间快速压掉（80ms：起手看不出），落定后稍慢回升（220ms）——
-            // 回升这 220ms 正是「渐变 → 流光」的交叉淡化，肉眼是渐变过渡，不是硬切。
-            val backdropAlpha by animateFloatAsState(
-                targetValue = if (expanding) 0f else 1f,
-                animationSpec = tween(if (expanding) 80 else 220),
-                label = "detail-backdrop-alpha",
-            )
-            MeloXFlowingLightBackdrop(
-                artworkUrl = displayed.coverUrl,
-                isPlaying = false,
-                modifier = Modifier
-                    .fillMaxSize()
-                    // 只在 layer 阶段读 ⇒ 逐帧 alpha 变化不会触发重组。
-                    .graphicsLayer { alpha = backdropAlpha },
-            )
-            // The animated backdrop can drift darker or lighter than the source
-            // artwork used by the palette sampler. Add Apple's legibility layer so
-            // the chosen foreground remains readable throughout that motion.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        if (palette.prefersDarkAppearance) {
-                            Color.Black.copy(alpha = 0.26f)
-                        } else {
-                            Color.White.copy(alpha = 0.46f)
-                        },
-                    ),
-            )
+                )
+            }
         } // 内层「只录流光 + 图例层」结束；以下列表只在外层录制层里，不进圆钮采样源
         // 前景内容淡出：只有**列表**在 fade 内（MeiloX 同构）。
         //   `scrollEdgeContentFade` 是 DST_IN 遮罩：状态栏处内容只剩 25%、到
@@ -3901,18 +3853,12 @@ private fun MeloXPlaylistDetailScreen(
                             )
                         },
                         isSaved = if (isProviderCollection) providerSaved == true else isSaved == true,
-                        // ★ 收藏态未知（isSaved == null）时**不显示**收藏/取消收藏钮（2026-10-06）。
-                        //   原式 `!isProviderCollection && (!isAlbum || isSaved != null)` 对网易云歌单
-                        //   恒为 true（isAlbum=false ⇒ !isAlbum=true），于是状态还没查回来就先把
-                        //   按钮画出来，且画的是「＋ 未收藏」；点它走 `desired = isSaved != true`，
-                        //   null 时 desired=true ⇒ 执行的是**再收藏一次** ⇒ 用户点「删除」却变成收藏，
-                        //   表现为「收藏的歌单无法删除」。改成 null 时不渲染，等真实状态到位再显示。
-                        //   ★ 2026-12-18：provider 歌单同理 —— 有收藏能力且状态已查到才显示。
                         showSaveAction = if (isProviderCollection) {
-                            providerSubscribeCapability != null && providerSaved != null
+                            providerPlaylist != null && providerSubscribeCapability != null
                         } else {
-                            isSaved != null
+                            isSaved != null || (neteaseSaveAvailable && !isAlbum)
                         },
+                        saveActionEnabled = !savingPlaylist && if (isProviderCollection) providerSaved != null else isSaved != null,
                         onToggleSaved = {
                             if (!savingPlaylist) {
                                 // ★ provider 歌单收藏（2026-12-18）：走 PlaylistSubscribeCapability。
@@ -4002,6 +3948,12 @@ private fun MeloXPlaylistDetailScreen(
                         artworkSharedKey =
                             if (cardExpandCorner != null) null
                             else artworkSharedKey ?: playlistArtworkSharedKey(displayed.id),
+                        coverUrl = coverUrl,
+                        previousCover = playlistCover ?: cardExpandSource?.anchor?.thumbnail,
+                        titleAlpha = if (cardExpandCaption != null && expandStartBounds != null) {
+                            { if (heroStillVisible()) 1f - meloXCardCaptionAlpha(expandProgressState.value()) else 1f }
+                        } else null,
+                        onCoverLoaded = { playlistCover = it },
                         // 首页卡片展开：回报本页封面的真实位置，展开动画用它把
                         // 「e=0 那一帧」对齐到源卡封面上（见 cardExpandModifier）。
                         //
@@ -4024,14 +3976,9 @@ private fun MeloXPlaylistDetailScreen(
                                 if (!heroBoundsFixed && rect.width > 1f && rect.height > 1f) {
                                     expandHeroBounds = rect
                                     heroBoundsFixed = true
+                                    cardExpandSource?.heroMeasured = true
                                 }
                             }
-                        } else {
-                            null
-                        },
-                        // 位图就绪 → 本页可以画了；放行 host 的那一下由下面的 LaunchedEffect 发。
-                        onArtworkReady = if (cardExpandCorner != null) {
-                            { heroArtworkReady = true }
                         } else {
                             null
                         },
@@ -4480,6 +4427,38 @@ private fun MeloXPlaylistDetailScreen(
             }
         }
     }
+        if (cardExpandCaption != null && expandStartBounds != null && expandCorner != null) {
+            val captionFrame = remember { MeloXCardExpandFrame() }
+            Box(
+                Modifier
+                    .size(
+                        with(density) { expandStartBounds.width.toDp() },
+                        with(density) { expandStartBounds.height.toDp() },
+                    )
+                    .clearAndSetSemantics {}
+                    .graphicsLayer {
+                        val e = expandProgressState.value().coerceIn(0f, 1f)
+                        val captionAlpha = meloXCardCaptionAlpha(e)
+                        val frame = expandFrame(captionFrame, e)
+                        alpha = if (e > 0f && frame.visible && !frame.fallback) captionAlpha else 0f
+                        if (alpha > 0f) {
+                            val scale = minOf(
+                                meloXCardCaptionScale(e),
+                                frame.winWidth / expandStartBounds.width,
+                                frame.winHeight / expandStartBounds.height,
+                            )
+                            transformOrigin = TransformOrigin(0f, 1f)
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = frame.winLeft
+                            translationY = frame.winTop + frame.winHeight - expandStartBounds.height
+                        }
+                    }
+                    .clip(RoundedCornerShape(expandCorner)),
+            ) {
+                cardExpandCaption()
+            }
+        }
     }
 }
 
@@ -4881,6 +4860,7 @@ private fun MeloXStandardPlaylistHero(
     onShuffle: () -> Unit,
     isSaved: Boolean,
     showSaveAction: Boolean,
+    saveActionEnabled: Boolean,
     onToggleSaved: () -> Unit,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -4890,6 +4870,10 @@ private fun MeloXStandardPlaylistHero(
     // null ⇒ 不挂共享元素（首页「卡片展开成全屏」入口：整页已经在做等比缩放，
     //         这里再飞一次封面就是两条动效叠加）。
     artworkSharedKey: String? = null,
+    coverUrl: String? = playlist.coverUrl,
+    previousCover: Painter? = null,
+    onCoverLoaded: ((Painter) -> Unit)? = null,
+    titleAlpha: (() -> Float)? = null,
     // 首页「卡片展开」入口专用：把封面在**根坐标系**里的矩形回报给上层。
     //
     // 用途：展开动画要保证「e=0 那一帧，本页的封面正好压在源卡封面的位置上」——
@@ -4902,7 +4886,6 @@ private fun MeloXStandardPlaylistHero(
     // 展开动画要是先开跑，开头那几帧窗口里画的是**占位灰块**（源卡已被盖住），
     // 读起来就是「卡片先变成一块灰、再长出页面」——用户 2026-11-08 报「不是从那个地方展开」。
     // 拿到这个信号之前：host 不推进度、本页也不画 ⇒ 屏幕上原样保留源卡，等图就位再原地长出来。
-    onArtworkReady: (() -> Unit)? = null,
     // 🔴 2026-12-13：液态档的 glasmio 背板（录了流光 + 图例层）。null ⇒ 随机圆钮
     //   退回 MeloX 自写玻璃（毛玻璃档 / 极端兜底）。
     chromeBackdrop: GlasmioBackdrop? = null,
@@ -4933,9 +4916,7 @@ private fun MeloXStandardPlaylistHero(
                             key = artworkSharedKey,
                         ),
                         animatedVisibilityScope = animatedVisibilityScope,
-                        // ⚠ 必须显式传：默认是渐近弹簧，会「追动靶」并在整页滑入结束的瞬间被硬切
-                        //   补齐 —— 用户报的「最后一帧横移调整位置」。见 [MeloXPageBoundsTransform]。
-                        boundsTransform = MeloXPageBoundsTransform,
+                        boundsTransform = PlaylistBoundsTransform,
                         renderInOverlayDuringTransition = true,
                         zIndexInOverlay = 1f,
                     )
@@ -4969,12 +4950,13 @@ private fun MeloXStandardPlaylistHero(
                     ),
             ) {
                 AsyncImage(
-                    model = originalArtwork(playlist.coverUrl),
+                    model = originalArtwork(coverUrl),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    // 位图就绪（成功/失败都算）→ 通知上层可以开始展开动画。
-                    onSuccess = { onArtworkReady?.invoke() },
-                    onError = { onArtworkReady?.invoke() },
+                    placeholder = previousCover,
+                    error = previousCover,
+                    fallback = previousCover,
+                    onSuccess = { onCoverLoaded?.invoke(it.painter) },
                     modifier = sharedArtworkModifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(12.dp)),
@@ -4983,7 +4965,9 @@ private fun MeloXStandardPlaylistHero(
 
             Text(
                 text = playlist.name,
-                modifier = Modifier.padding(top = 24.dp, start = 24.dp, end = 24.dp),
+                modifier = Modifier
+                    .then(if (titleAlpha == null) Modifier else Modifier.graphicsLayer { alpha = titleAlpha() })
+                    .padding(top = 24.dp, start = 24.dp, end = 24.dp),
                 color = foreground,
                 fontSize = 22.sp,
                 lineHeight = 27.sp,
@@ -5097,7 +5081,7 @@ private fun MeloXStandardPlaylistHero(
                         // 🔴 2026-12-18：与左侧随机图标同口径 —— 液态档用 glasmio 玻璃钮，
                         //   毛玻璃档退回自写玻璃圆钮（材质选择一致）。
                         MeloXChromeIconButton(
-                            onClick = onToggleSaved,
+                            onClick = { if (saveActionEnabled) onToggleSaved() },
                             glassBackdrop = chromeBackdrop,
                             size = 54.dp,
                             tint = chromeTint,
@@ -5109,6 +5093,7 @@ private fun MeloXStandardPlaylistHero(
                         MeloXGlassCircleButton(
                             foreground = foreground,
                             size = 54.dp,
+                            enabled = saveActionEnabled,
                             onClick = onToggleSaved,
                         ) {
                             if (isSaved) MeloXCheckGlyph(Modifier.size(24.dp), foreground)

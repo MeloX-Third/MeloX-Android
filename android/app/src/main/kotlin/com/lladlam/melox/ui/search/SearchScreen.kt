@@ -10,7 +10,6 @@ import com.lladlam.melox.ui.layout.rememberMeloXDetailSelection
 import com.lladlam.melox.ui.library.MeloXProviderArtistDetailScreen
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -155,12 +154,16 @@ import com.lladlam.melox.core.network.NeteaseUniversalSearchClient
 import com.lladlam.melox.playback.PlaybackCommands
 import com.lladlam.melox.playback.ProviderPlaybackCommands
 import com.lladlam.melox.ui.MeloXBottomContentClearance
+import com.lladlam.melox.ui.animation.MeloXPlaylistContent
 import com.lladlam.melox.ui.animation.MeloXMotion
 import com.lladlam.melox.ui.animation.MeloXPageSpec
-import com.lladlam.melox.ui.animation.MeloXPageBoundsTransform
+import com.lladlam.melox.ui.animation.PlaylistBoundsTransform
+import com.lladlam.melox.ui.player.sheet.PlayerSheetMorphSpring
 import com.lladlam.melox.ui.MeloXInterruptiblePage
 import com.lladlam.melox.ui.animation.meloXSettledMillis
+import com.lladlam.melox.ui.layout.MeloXAdaptiveDetail
 import com.lladlam.melox.ui.meloXPageRecede
+import com.lladlam.melox.ui.meloXPageSlideGeometry
 import com.lladlam.melox.ui.account.MeloXAccountActivity
 import com.lladlam.melox.ui.collection.MeloXCollectionDetailActivity
 import com.lladlam.melox.ui.glass.MeloXGlassButton
@@ -196,6 +199,7 @@ import com.lladlam.melox.ui.glass.MeloXSwipeActionRow
 import com.lladlam.melox.ui.podcast.MeloXPodcastScreen
 import com.lladlam.melox.ui.library.MeloXUnifiedPlaylistDetailScreen
 import com.lladlam.melox.ui.library.MeloXUnifiedProviderAlbumDetailScreen
+import com.lladlam.melox.ui.library.PrewarmPlaylistArtworkPalette
 import com.lladlam.melox.core.music.provider.MeloXLegacyUiBridge
 import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
 import com.lladlam.melox.ui.meloXEdgeOverscrollHaptic
@@ -203,7 +207,6 @@ import com.lladlam.melox.ui.settings.MeloXSwipeFullAction
 import com.lladlam.melox.ui.player.MeloXSongActionsOverlay
 import com.lladlam.melox.ui.layout.rememberMeloXWindowInfo
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -220,9 +223,6 @@ object MeloXSearchLaunchBus {
 
 private val SearchAccent = MeloXSystemColors.Blue
 
-// 详情覆盖层过渡的收尾余量：动画时长之外再留一点，等 sharedElement 的 overlay
-// 层真正收干净，再解锁并放开卡片。给少了会在切换瞬间看到 overlay 残影。
-private const val OverlayTransitionSettleMillis = 60L
 // 整页子页推入的收尾余量（2026-10-09）。推入弹簧是 ζ=1、k=800（ω≈28.3）⇒ 1px 收敛
 // ≈0.27~0.34s、标称 350ms；再留 80ms 确保「组合真页面」发生在动画**完全落定之后**，
 // 不会和最后几帧抢 UI 线程。⚠ 走 `meloXSettledMillis` ⇒ 自动跟随系统动画缩放。
@@ -547,18 +547,9 @@ fun SearchScreen(
     var categoryTitle by rememberSaveable(source) { mutableStateOf<String?>(null) }
     var categoryPlaylists by rememberRetainedPageState(source) { mutableStateOf<List<NeteasePlaylistSummary>>(emptyList()) }
     var selectedDetail by rememberRetainedPageState(source) { mutableStateOf<SearchDetailDestination?>(null) }
-    // 详情覆盖层的内容与可见性必须拆成两个 state：返回时只关 selectedDetail，
-    // overlayDetail 一直保留到退出过渡跑完。否则返回瞬间 let 取到空、详情子树被
-    // 立刻拆掉，共享元素封面就只有进入、没有返回。
-    var overlayDetail by remember(source) { mutableStateOf(selectedDetail) }
-    // 卡片可见性直接用 `selectedDetail?.key` 驱动，与详情 hero 的 visible 完全同步
-    // （进入即退出、返回即进入），确保 sharedElement 两端同时处于过渡、能一镜到底配对。
-    // ⚠ 不再用 busy/排队串行化：`MeloXInterruptiblePage` 已支持在途改向（弹簧继承值与速度），
-    //   退出途中再点卡直接改向即可 —— 排队会把点击压到 ~350ms 后才响应（＝「退出后不能立刻点击」）。
     // 整页子页面（分类页 / 播客页 / 没有 hero 的详情页）的**内容**：同样的道理，
     // 打开时写入、返回时不清，可见性由 subPageOpen 实时推导。
     var subPageContent by rememberRetainedPageState(source) { mutableStateOf<SearchSubPage?>(null) }
-    val detailBackProgress = remember { Animatable(0f) }
     var podcastDiscovery by rememberSaveable(source) { mutableStateOf(false) }
     var loading by remember(source) { mutableStateOf(false) }
     var error by remember(source) { mutableStateOf<String?>(null) }
@@ -800,11 +791,6 @@ fun SearchScreen(
     val subPageOpen = podcastDiscovery ||
         (categoryTitle != null) ||
         (selectedDetail != null && overlayDestination == null)
-    // 手势返回走完后位移停在 1（页面已在屏外）。下一次进入必须归零，
-    // 否则新页面会带着满位移进来、永远停在屏幕右侧外面。
-    LaunchedEffect(overlayDestination) {
-        if (overlayDestination != null) detailBackProgress.snapTo(0f)
-    }
     // ── 「推入动画期间不组合重子页面」闸门（2026-10-09，修「搜索-浏览类别-播客」一顿一顿）──
     //
     // ⚠⚠ 根因：推入动画与子页面首屏**抢同一个 UI 线程**。动画期间本轮的目标帧率是 120fps
@@ -835,28 +821,12 @@ fun SearchScreen(
             subPageComposed = true
         }
     }
-    // 打开详情时可见性（selectedDetail）与内容（overlayDetail）同时写入。
-    // 返回只清 selectedDetail，内容留到退出过渡跑完再自然 dispose。
     val onDetailSelected = rememberMeloXDetailSelection()
-    fun applyDetail(destination: SearchDetailDestination) {
+    fun openDetail(destination: SearchDetailDestination) {
         onDetailSelected()
         selectedDetail = destination
-        overlayDetail = destination
         // 没有 hero 的详情（provider 歌手）落在整页子页面层，内容同样要留到退场结束。
         if (!destination.hasHeroOverlay()) subPageContent = SearchSubPage.Detail(destination)
-    }
-    // ⚠ 立即执行、不排队：退场途中再点卡由 MeloXInterruptiblePage 的弹簧在途改向
-    //   （继承当前位移与速度），点下去即响应 —— 这正是「退出后能立刻点击」。
-    //   直接执行旧过渡会被取消，但那是弹簧改向该做的事（位置/速度双连续，无卡死态）。
-    fun openDetail(destination: SearchDetailDestination) = applyDetail(destination)
-    // 详情覆盖层的内容生命周期：只做「退场跑完再释放 overlayDetail」——
-    // 退场期间详情子树仍在组合，封面才有机会一镜到底 morph 回结果卡片。
-    // 途中再打开会让 overlayDestination 立刻变非空 ⇒ 本 effect 取消重启，内容不被清、直接续上。
-    LaunchedEffect(overlayDestination) {
-        if (overlayDestination == null && overlayDetail != null) {
-            delay(meloXSettledMillis(MeloXMotion.PageExitMillis, OverlayTransitionSettleMillis))
-            overlayDetail = null
-        }
     }
     // The host-level BackHandler always wins over the system back button, so the
     // search page reports its current back action to the host through
@@ -896,19 +866,6 @@ fun SearchScreen(
             SearchBackAction.SwitchToHome -> Unit
         }
         backClearSignal.value = SearchBackAction.SwitchToHome
-    }
-    PredictiveBackHandler(enabled = overlayDestination != null) {
-        try {
-            it.collect { event -> detailBackProgress.snapTo(event.progress) }
-            // 先启动退出过渡：此刻位移仍停在手势落点上，封面从这里一镜到底
-            // morph 回结果卡片，剩余位移随后收尾。不能在关闭详情之后 snapTo(0f)：
-            // 那会在页面已经在屏外时把位移瞬间归零，满屏不透明的详情页会闪回
-            // 屏幕正中再滑出去。
-            selectedDetail = null
-            detailBackProgress.animateTo(1f, tween(160))
-        } catch (_: CancellationException) {
-            detailBackProgress.animateTo(0f, tween(160))
-        }
     }
     BackHandler(enabled = overlayDestination == null && (podcastDiscovery || selectedDetail != null || categoryTitle != null)) {
         when {
@@ -1633,27 +1590,31 @@ fun SearchScreen(
             }
             }
         }
-        // 详情覆盖层。zIndex 要压在整页子页面层之上（从分类页点歌单时两层同时在场）。
-        // visible 只由 selectedDetail 驱动，内容取 overlayDetail（返回时不清），
-        // 于是退出过渡期间详情子树仍在组合里，封面才有机会一镜到底 morph 回结果卡片。
-        MeloXInterruptiblePage(
-            visible = overlayDestination != null,
-            onBack = { selectedDetail = null },
-            retreatProgress = { detailBackProgress.value },
-            modifier = Modifier.fillMaxSize().zIndex(2f),
-        ) {
-            val detailVisibilityScope = this
-            overlayDetail?.let { destination ->
-                SearchCollectionDetail(
-                    destination = destination,
-                    universal = universal,
-                    library = library,
-                    providerRegistry = providerRegistry,
-                    onBack = { selectedDetail = null },
-                    sharedTransitionScope = searchSharedScope,
-                    animatedVisibilityScope = detailVisibilityScope,
-                    artworkSharedKey = searchArtworkSharedKey(destination),
-                )
+        // 搜索结果和分类页的详情共用一条可倒放的转场，封面与页面一起跟手。
+        val closeDetail = { selectedDetail = null }
+        MeloXAdaptiveDetail(overlayDestination != null, onDismiss = closeDetail) { shown ->
+            MeloXPlaylistContent(
+                target = overlayDestination.takeIf { shown },
+                onBack = closeDetail,
+                modifier = Modifier.zIndex(2f),
+                contentKey = { it?.key },
+            ) { destination ->
+                if (destination != null) {
+                    val detailVisibilityScope = this
+                    val settled = transition.currentState == transition.targetState
+                    Box(Modifier.fillMaxSize().meloXPageSlideGeometry(settled = settled)) {
+                        SearchCollectionDetail(
+                            destination = destination,
+                            universal = universal,
+                            library = library,
+                            providerRegistry = providerRegistry,
+                            onBack = closeDetail,
+                            sharedTransitionScope = searchSharedScope,
+                            animatedVisibilityScope = detailVisibilityScope,
+                            artworkSharedKey = searchArtworkSharedKey(destination),
+                        )
+                    }
+                }
             }
         }
     }
@@ -1722,9 +1683,7 @@ private fun Modifier.meloXSearchSharedArtwork(
         this@meloXSearchSharedArtwork.sharedElement(
             sharedContentState = rememberSharedContentState(key = key),
             animatedVisibilityScope = animatedVisibilityScope,
-            // ⚠ 必须显式传：默认是渐近弹簧，会「追动靶」并在整页滑入结束的瞬间被硬切补齐
-            //   —— 用户报的「最后一帧横移调整位置」。见 [MeloXPageBoundsTransform] 的完整推导。
-            boundsTransform = MeloXPageBoundsTransform,
+            boundsTransform = PlaylistBoundsTransform,
             // 过渡期间封面留在共享 overlay 层，避免被列表/详情的裁剪吃掉。
             renderInOverlayDuringTransition = true,
             zIndexInOverlay = 1f,
@@ -1745,8 +1704,8 @@ private fun SearchCardVisibility(
 ) {
     AnimatedVisibility(
         visible = LocalMeloXListDetail.current || destinationKey != selectedKey,
-        enter = fadeIn() + scaleIn(),
-        exit = fadeOut() + scaleOut(),
+        enter = fadeIn(PlayerSheetMorphSpring) + scaleIn(PlayerSheetMorphSpring),
+        exit = fadeOut(PlayerSheetMorphSpring) + scaleOut(PlayerSheetMorphSpring),
         modifier = modifier,
         label = "search-card-$destinationKey",
         content = content,
@@ -2139,6 +2098,7 @@ private fun ProviderSearchMediaResults(
     ) {
         header?.let { h -> item(key = "search_header") { h() } }
         items(values, key = ProviderSearchDestination::key) { item ->
+            if (item.kind == MeloXSearchKind.Playlists) PrewarmPlaylistArtworkPalette(item.artworkUrl)
             val artworkShape = if (item.kind == MeloXSearchKind.Artists) CircleShape else RoundedCornerShape(8.dp)
             SearchCardVisibility(
                 destinationKey = item.key,
@@ -2296,6 +2256,7 @@ private fun SearchMediaResults(
     ) {
         header?.let { h -> item(key = "search_header") { h() } }
         items(values, key = { "${it.kind}-${it.id}" }) { item ->
+            if (item.kind == MeloXSearchKind.Playlists) PrewarmPlaylistArtworkPalette(item.artworkUrl)
             val destinationKey = SearchDetailDestination.Netease(item).key
             val artworkShape = if (item.kind == MeloXSearchKind.Artists || item.kind == MeloXSearchKind.Users) CircleShape else RoundedCornerShape(8.dp)
             SearchCardVisibility(

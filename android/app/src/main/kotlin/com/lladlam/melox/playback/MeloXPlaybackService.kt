@@ -2016,6 +2016,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 songs = fullQueue,
                 selectedSongId = selected.id,
                 startPositionMs = positionMs.coerceAtLeast(0L),
+                userInitiated = false,
             )
         }
         return true

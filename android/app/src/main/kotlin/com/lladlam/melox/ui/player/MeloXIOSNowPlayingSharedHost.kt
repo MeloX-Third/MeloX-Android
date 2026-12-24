@@ -127,9 +127,12 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import androidx.compose.material3.MaterialTheme
+import com.lladlam.melox.ui.player.sheet.PlaybackArtworkSize
+import com.lladlam.melox.ui.player.sheet.LocalPlayerArtwork
 import com.lladlam.melox.ui.player.sheet.LocalPlayerSheet
 import com.lladlam.melox.ui.player.sheet.acceptsPlayerInput
 import com.lladlam.melox.ui.player.sheet.playerArtwork
+import com.lladlam.melox.ui.player.sheet.playerArtworkShadow
 import com.lladlam.melox.ui.player.sheet.rememberPlayerScreenCornerRadius
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -2324,39 +2327,12 @@ private fun SharedArtworkDestination(
         //   （`graphicsLayer` / `drawWithContent` 的 lambda 不是 @Composable）。
         //   与迷你栏 `MeiloxMiniPlayer.kt:582` 同款：composable 里取一次，绘制期只用它。
         val sheetLayers = LocalPlayerSheet.current
+        // playerArtwork hides only the image during flight. Its sibling shadow
+        // follows the same bounds and reaches full strength before ownership changes.
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    // 🔴 2026-11-27（一镜到底）：`sharesArtwork == true` 时，**整个封面组**
-                    //   （`meloXArtworkShadowLayer` 阴影层 + `Artwork` 本体）都必须让位。
-                    //
-                    //   为什么必须在这一层拦：`Modifier.playerArtwork` 的 `drawWithContent`
-                    //   只能管住它**自己所在节点**（`Artwork` 外层 Box）的绘制，
-                    //   而阴影层 `meloXArtworkShadowLayer` 是它的**兄弟节点**，不在管辖内。
-                    //   真机实测（诊断日志 `shares=true` 且所有几何门控全通过）：
-                    //   中间帧同时出现「大而模糊的方块（阴影层+本体）」与
-                    //   「小而清晰的方块（overlay 插值绘制）」⇒ 两层封面叠加 = 双影。
-                    //   ⇒ 共享封面期间整组 alpha=0，由 overlay 独占绘制唯一一张。
-                    //
-                    //   ⚠ 不能用 `alpha=0` 的方式「不画」几何：`playerArtwork` 的
-                    //   `onGloballyPositioned` 仍会执行，`fullArtworkCoordinates` 照常上报，
-                    //   overlay 的目标端几何不受影响（这正是本方案能成立的前提）。
-                    val sharing = sheetLayers?.sharesArtwork == true
-                    // ★★ 2026-12-05 沉浸 v2：不再隐藏 cap 卡片 —— 它**本体就是**沉浸封面
-                    //   （几何由上方 `immersiveP` 插值驱动到左半区正方形），无需第二张图。
-                    //
-                    // ★★ 2026-12-09（二次逆向修正）：竖屏全屏封面**保持小封面可见**。
-                    //   网易云「全屏背景」的真实结构是「**模糊**封面背景 + 清晰封面本体」
-                    //   （`PlayerCustomBackgroundView` 先 `IImage.blur(bitmap, 50|100)` 再铺满，
-                    //   清晰封面永远叠在上面）⇒ 不存在双封面问题，也不该淡出。
-                    //   （第一版按播客页口径加过 0.55→0.98 淡出，已回滚。）
-                    alpha = when {
-                        sharing -> 0f
-                        hidden || transitionAnimationEligible -> 0f
-                        else -> 1f
-                    }
-                },
+                .graphicsLayer { alpha = if (hidden || transitionAnimationEligible) 0f else 1f },
         ) {
             // ★★ 2026-10-24（用户报障：从迷你栏打开播放页时，封面外圈套着一大块模糊影，
             //   只在封面页出现、只在开页动画途中，落定后正常）。
@@ -2502,20 +2478,7 @@ private fun SharedArtworkDestination(
                     //   这一层的渲染矩形由自己的 `edge + 2*pad` 决定，而 morph 期封面本体
                     //   是被 sharedBounds 缩放/重测的 —— 两套几何不同源，改 `edge` 拿不到
                     //   那个"当前可见尺寸"。
-                    //   ⇒ 改为**在开合 morph 期间淡出这份装饰性副本**（它只是大封面的
-                    //     立体感 / AM 的 blurredImageView），落定后再淡回来。
-                    //   ⚠⚠ 第一版写成 `if (morphFreeze) 0f` 硬切，用户当场否掉：
-                    //     「出现模糊有点突兀，不够优雅」—— 落定那一帧模糊影凭空冒出。
-                    //     ⇒ 必须**缓入**：`animateFloatAsState` + 260ms FastOutSlowIn 过渡，
-                    //       morph 结束时模糊是从 0 慢慢长回满强度的，读作封面逐渐有了立体感。
-                    //   ⚠ 判据仍是**离散** `morphFreeze`（p∈(0.01,0.99)，全程只翻两次）；
-                    //     只有动画自身的 260ms 过渡会重组这一小棵子树（开/合各一次），
-                    //     不在组合期读逐帧动画值。静止态系数恒 1 ⇒ 与改前逐像素一致。
-                    // ★ 上游口径：模糊影强度 = `fullScreenScaleBlend`（≈ expansionProgress 在
-                    //   0.30→0.88 的 smoothStep）×（1 − 封面页占比 × 0.8）× 播放/暂停强度。
-                    //   `fullScreenScaleBlend` 由本体共用 ⇒ 模糊层与封面**严格同步**缩放/淡入，
-                    //   全程跟随 sharedElement 飞行（不冻结、不额外淡出），即上游打开动画
-                    //   「同色模糊副本跟手放大」的观感。
+                    // 阴影的缩放、位置和交接透明度由 playerArtworkShadow 在图层阶段同步。
                     strength = fullScreenScaleBlend *
                         (1f - pageFrameProgress * 0.8f) *
                         artworkShadowStrength *
@@ -2527,9 +2490,8 @@ private fun SharedArtworkDestination(
                         //   p 超过 0.12 强度恒 0 ⇒ 动画主体段（0.12→1）零高斯成本；
                         //   0→0.12 的淡出仍是连续的，不会「啪」一下消失。
                         (1f - smoothStep(immersiveBlend, 0f, 0.12f)),
-                    // ★ 开合 morph 期间提前组合 ⇒ 图像 / 亮度在窗口打开前就绪，消除「进入动画时模糊闪烁」。
                     preload = morphFreeze,
-                    transform = artworkTransform,
+                    transform = Modifier.playerArtworkShadow(sheetLayers).then(artworkTransform),
                     // ★ Fix1：转屏冻结时阴影几何也钉死在 `frozenEdge`（== fullArtworkSizeTarget），
                     //   由外层 orientTransform 统一缩放；仅 morph 期（orientationFrozen=false）
                     //   走 live `targetSize` 跟踪 72dp↔全屏。
@@ -2577,7 +2539,7 @@ private fun SharedArtworkDestination(
                     //   封面页 morph 仍走旧逻辑冻结（effectivePageFrame<0.5），避免 sharedElement
                     //   飞行与阴影脱节。净效果：转屏全程（无论停在哪一页）阴影恒定，不再逐帧重栅格。
                     freezeEligible = !morphFreeze || effectivePageFrame < 0.5f,
-                    cornerRadius = targetRadius,
+                    clipModifier = artworkClipModifier,
                     // ★ 阴影圆角不再做 1/s 补偿（同封面）：固定 `targetRadius`，由外层统一缩放，
                     //   视觉角 = `targetRadius × s`，与封面严格同源、零跳变；直角黑边问题已由
                     //   2026-11-06 回退补偿缩放壳解决，与此无关。
@@ -2628,30 +2590,13 @@ private fun SharedArtworkDestination(
                                 shared = !immersiveTarget,
                                 portraitFade = portraitEdgeFade,
                                 shadowElevation = { 16.dp * artworkShadowStrength },
-                                // ⛔⛔ 2026-11-27（用户：「目标封面大小不对，暂停时打开的封面
-                                //   比真实封面要小，等动画完成会发生跳变」）：
-                                //   **绝对不能传 `playbackScale`。**
-                                //
-                                //   原因：`playerArtworkTargetGeometry` 在有 `playbackScale` 时会把
-                                //   目标矩形重算成 `layoutSize × playbackScale`（`PlayerSheetMotion.kt:285`），
-                                //   它假设「布局尺寸是满尺寸、0.74 只在 graphicsLayer 上」——
-                                //   那是 **meilox** 的结构。本 fork 早已把暂停缩小搬到**盒子测量尺寸**
-                                //   （见 L1539-1557 `artworkBoxScale` / `artworkInnerScale` 的分工），
-                                //   于是会**双缩**：
-                                //     · 暂停态打开：`artworkScaleHold` 锁存要到展开 0.999 才清，
-                                //       整段打开动画 `box = 0.74×target`、`layoutSize` 就是 0.74×target，
-                                //       再乘 0.74 ⇒ 目标只剩 **0.55×target**，明显比真封面小；
-                                //       动画完成瞬间锁存清除、盒子回到满尺寸 ⇒ 真封面变大 ⇒ **跳变**。
-                                //     · 收起方向：盒子同样带 0.74 ⇒ 同样偏小。
-                                //   ⇒ 不传时走 `measuredGeometry()`，直接采用
-                                //     `fullArtworkCoordinates.visualBounds()`（**真实视觉矩形**）
-                                //     + 节点尺寸，两个方向都与真封面逐像素一致，天然零跳变。
-                                //   ⚠ 圆角/阴影仍正确：`targetArtworkLayoutSize` 同步跟随节点尺寸，
-                                //     overlay 内 `target.width / logicalTargetWidth` 与
-                                //     `visualScaleX` 互相抵消（已按两条分支手算核对）。
-                                // meilox `AppleMusicPlayer.kt:829` 传它是因为那边缩放留在 graphicsLayer；
-                                // fork 结构不同 ⇒ 不能照抄这个参数。
-                                // backgroundColor 见下：meilox 口径，防止 painter 为空时漏透明洞。
+                                // 普通大封面允许播放缩放继续运动。传原始边长，避免暂停态二次缩小。
+                                // 沉浸、转屏及歌词页保留各自的实测几何。
+                                playbackSize = if (!orientationFrozen && !immersiveTarget &&
+                                    immersiveBlend == 0f && effectivePageFrame == 0f
+                                ) {
+                                    PlaybackArtworkSize((targetSize.value * density).roundToInt(), playbackScale)
+                                } else null,
                                 backgroundColor = MaterialTheme.colorScheme.surfaceVariant,
                             )
                         )
@@ -2860,7 +2805,7 @@ private fun BoxScope.meloXArtworkShadowLayer(
     //   （歌词/队列页 72dp，`effectivePageFrame→1`）必不冻结（否则大模糊层缩到 17.6%，
     //   栅格面积 ~20× = 性能倒退）。这个值不依赖任何快照，恒正确。
     freezeEligible: Boolean,
-    cornerRadius: Dp,
+    clipModifier: Modifier,
 ) {
     val alpha = strength.coerceIn(0f, 1f)
     // ⚠ `Modifier.blur` 走 RenderEffect，只在 API 31+ 生效；本机 minSdk 26。
@@ -2868,9 +2813,6 @@ private fun BoxScope.meloXArtworkShadowLayer(
     //   所以那种情况下整个阴影层直接不画。
     val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     if ((alpha <= 0.004f && !preload) || !supported) return
-
-    // ★ 裁剪：固定 `cornerRadius`，缩放由外层统一驱动 ⇒ 本体与阴影的视觉圆角恒同源同值。
-    val clipModifier = Modifier.clip(RoundedCornerShape(cornerRadius))
 
     // ★★ 2026-11-06：**回到上游几何** —— 不做「冻结基准 + 外层缩放补偿」。
     //
@@ -2954,6 +2896,7 @@ private fun BoxScope.meloXArtworkShadowLayer(
                 //   却完全看不到这层 —— 独立请求是首要嫌疑，一并回退。
                 AsyncImage(
                     model = model ?: originalArtwork(url),
+                    placeholder = LocalPlayerArtwork.current?.takeIf { it.first == url }?.second,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     // ★★ 2026-10-26（修「预取后第一帧反而更长」）：**不再从这个位图采样亮度**。

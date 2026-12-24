@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -377,10 +378,12 @@ internal fun MeloXFlowingLightBackdrop(
      * the real transition instead of a fixed timer.
      */
     mixProgress: () -> Float = { 0f },
+    presetPalette: ArtworkDynamicPalette? = null,
 ) {
     val context = LocalContext.current
     val appInForeground = MeloXAppVisibility.isForeground
-    var targetPalette by remember { mutableStateOf(ArtworkDynamicPalette.Fallback) }
+    val initialPalette = presetPalette ?: ArtworkDynamicPalette.Fallback
+    var targetPalette by remember { mutableStateOf(initialPalette) }
     // AutoMix transition: both covers are on screen, so the background can be
     // pushed to its most saturated / fastest state. The weight follows the real
     // cross-fade progress (whose duration is derived from the beat analysis), so
@@ -413,7 +416,7 @@ internal fun MeloXFlowingLightBackdrop(
         MeloXLyricsRenderingQuality.High -> 48
     }
     val meshHeight = meshWidth * 23 / 10
-    val gpuShader: MeloXFlowingLightShader? = remember {
+    fun createGpuShader(): MeloXFlowingLightShader? =
         // 「打开就闪退且无日志」的 ColorOS 系机型走 CPU 网格：AGSL 编译失败在部分
         // GPU 驱动上是原生 abort，Kotlin try/catch 拦不住。判定见 MeloXDeviceQuirks
         // （内部已含 API 33 检查）。
@@ -431,7 +434,15 @@ internal fun MeloXFlowingLightBackdrop(
         } else {
             null
         }
+    val gpuShader = if (presetPalette == null) {
+        remember { createGpuShader() }
+    } else {
+        // A prepared playlist palette can draw straight away while AGSL compiles off the UI thread.
+        produceState<MeloXFlowingLightShader?>(null) {
+            value = withContext(Dispatchers.Default) { createGpuShader() }
+        }.value
     }
+    val currentGpuShader = rememberUpdatedState(gpuShader)
     val gpuBrush = remember(gpuShader) { gpuShader?.brush() }
     val meshBitmaps = remember(meshWidth, meshHeight) {
         List(2) { Bitmap.createBitmap(meshWidth, meshHeight, Bitmap.Config.ARGB_8888) }
@@ -444,10 +455,10 @@ internal fun MeloXFlowingLightBackdrop(
     var meshImage by remember(meshImages) { mutableStateOf(meshImages.first()) }
     val currentColors = remember(meshWidth, meshHeight) {
         MutableList(9) { index ->
-            ArtworkDynamicPalette.Fallback.cells.getOrElse(index) { ArtworkDynamicPalette.Fallback.average }
+            initialPalette.cells.getOrElse(index) { initialPalette.average }
         }
     }
-    val currentAverage = remember(meshWidth, meshHeight) { arrayOf(ArtworkDynamicPalette.Fallback.average) }
+    val currentAverage = remember(meshWidth, meshHeight) { arrayOf(initialPalette.average) }
     // 换色过渡的起点快照（跨 `LaunchedEffect` 重启存活，见 `PaletteFadeSeed` 的说明）。
     val paletteFade = remember(meshWidth, meshHeight) { PaletteFadeSeed() }
     val phase = remember(meshWidth, meshHeight) { floatArrayOf(0f) }
@@ -456,10 +467,11 @@ internal fun MeloXFlowingLightBackdrop(
     val energy = remember(meshWidth, meshHeight) { mutableFloatStateOf(.18f) }
     val beatPulse = remember(meshWidth, meshHeight) { mutableFloatStateOf(0f) }
     val retained = remember(
-        artworkUrl, mixOutgoingArtworkUrl, mixIncomingArtworkUrl,
+        artworkUrl, mixOutgoingArtworkUrl, mixIncomingArtworkUrl, presetPalette,
         meshWidth, meshHeight, MeloXSettingsRuntime.flowingLightSaturation,
         MeloXSettingsRuntime.flowingLightBrightness, MeloXSettingsRuntime.reduceMotion,
     ) {
+        if (presetPalette != null) return@remember null
         MeloXFlowingLightVisualStore.take(
             artworkUrl = artworkUrl,
             mixOutgoingArtworkUrl = mixOutgoingArtworkUrl,
@@ -527,7 +539,11 @@ internal fun MeloXFlowingLightBackdrop(
     // that write and crashed with "Can't call setPixels() on a recycled
     // bitmap". The two bitmaps are tiny (<= 48x110), so the GC reclaims them.
 
-    LaunchedEffect(context, artworkUrl, mixOutgoingArtworkUrl, mixIncomingArtworkUrl) {
+    LaunchedEffect(context, artworkUrl, mixOutgoingArtworkUrl, mixIncomingArtworkUrl, presetPalette) {
+        if (presetPalette != null) {
+            targetPalette = presetPalette
+            return@LaunchedEffect
+        }
         // Only cover identities key extraction: AutoMix progress updates must not
         // decode artwork on every frame. Keep both decks stable until handoff.
         val sources = listOf(mixOutgoingArtworkUrl ?: artworkUrl, mixIncomingArtworkUrl)
@@ -633,7 +649,8 @@ internal fun MeloXFlowingLightBackdrop(
                 }
             }
             meshImage = meshImages[writeIndex]
-            MeloXFlowingLightVisualStore.publish(
+            if (presetPalette != null) hasRenderedOnce = true
+            if (presetPalette == null) MeloXFlowingLightVisualStore.publish(
                 artworkUrl = artworkUrl,
                 mixOutgoingArtworkUrl = mixOutgoingArtworkUrl,
                 mixIncomingArtworkUrl = mixIncomingArtworkUrl,
@@ -749,7 +766,8 @@ internal fun MeloXFlowingLightBackdrop(
             val morphActive = MeloXUiMotionRuntime.shellTransition ||
                 MeloXUiMotionRuntime.orientationTransition || MeloXUiMotionRuntime.cardExpand
             val frozenNow = morphActive || MeloXUiMotionRuntime.scrollActive
-            if (!paletteFading && frozenNow && hasRendered) {
+            val preparedCardBackdrop = presetPalette != null && MeloXUiMotionRuntime.cardExpand
+            if ((!paletteFading || preparedCardBackdrop) && frozenNow && hasRendered) {
                 lastRenderNanos = frameNanos
                 justUnfroze = true
                 if (morphActive) {
@@ -924,7 +942,7 @@ internal fun MeloXFlowingLightBackdrop(
             }
             val saturation = saturationFor(mixBoostAt(mixProgress()))
             val brightness = MeloXSettingsRuntime.flowingLightBrightness.coerceIn(.4f, 1.6f)
-            if (gpuShader == null) {
+            if (currentGpuShader.value == null) {
                 val bitmap = meshBitmaps[writeIndex]
                 withContext(Dispatchers.Default) {
                     fillFlowingMeshPixels(
@@ -949,7 +967,7 @@ internal fun MeloXFlowingLightBackdrop(
                 // Retain the exact frame just computed. Reopening the player paints
                 // this before the animation loop resumes, so the shell transition is
                 // not competing with palette extraction + first-frame generation.
-                MeloXFlowingLightVisualStore.publish(
+                if (presetPalette == null) MeloXFlowingLightVisualStore.publish(
                     artworkUrl = artworkUrl,
                     mixOutgoingArtworkUrl = mixOutgoingArtworkUrl,
                     mixIncomingArtworkUrl = mixIncomingArtworkUrl,
@@ -968,7 +986,7 @@ internal fun MeloXFlowingLightBackdrop(
                     beatPulse = beatPulse.value,
                     pixels = pixels,
                 )
-            } else if (++gpuPublishTick >= 20) {
+            } else if (presetPalette == null && ++gpuPublishTick >= 20) {
                 // GPU mode still retains the animation state (phase/colors) so a
                 // reopen resumes mid-flow; pixels are unnecessary because the
                 // shader regenerates them from those uniforms.

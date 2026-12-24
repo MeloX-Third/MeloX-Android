@@ -78,7 +78,9 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import com.lladlam.melox.ui.animation.PlaylistArtworkAnchor
 import androidx.compose.ui.layout.onGloballyPositioned
+import com.lladlam.melox.ui.animation.rememberPlaylistArtworkAnchor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -107,6 +109,7 @@ import com.lladlam.melox.ui.glass.meloXScrollEdgeContentFade
 import com.lladlam.melox.ui.glass.rememberMeloXHeaderCollapse
 import com.lladlam.melox.ui.glass.rememberMeloXHeaderScrollEdge
 import com.lladlam.melox.ui.layout.rememberMeloXStableStatusBarHeight
+import com.lladlam.melox.ui.library.PrewarmPlaylistArtworkPalette
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop as glasmioLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop as rememberGlasmioLayerBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition as glasmioTrackBackdropPosition
@@ -137,7 +140,7 @@ internal fun SonifyHomePage(
      * = 正在展开 / 收回的那张卡的 key；动画期间这张卡的封面不画（否则屏幕上
      * 同时出现窗口里一份、原位一份两张同样的图）。null ⇒ 全部正常画。
      */
-    sourceArtworkHiddenKey: String? = null,
+    sourceArtworkHiddenKeys: Set<String> = emptySet(),
     // 2026-12-17：降级收回的源卡接回 —— 飞行源卡出现时，首页里这张卡**整张隐藏**
     // （不只是封面；否则屏幕上同时出现首页原位一张 + 飞行一张两个源卡）。
     sourceCardHiddenKey: String? = null,
@@ -210,7 +213,7 @@ internal fun SonifyHomePage(
                         SonifyHomeSectionHeader(section.title)
                         SonifyCollectionRail(
                             section.items,
-                            sourceArtworkHiddenKey,
+                            sourceArtworkHiddenKeys,
                             sourceCardHiddenKey,
                             sourceCardHidden,
                             cardTextAlphaKey,
@@ -284,7 +287,7 @@ private fun SonifyHomeSectionHeader(title: String) {
 @Composable
 private fun SonifyCollectionRail(
     items: List<SonifyHomeCollection>,
-    sourceArtworkHiddenKey: String? = null,
+    sourceArtworkHiddenKeys: Set<String> = emptySet(),
     sourceCardHiddenKey: String? = null,
     sourceCardHidden: (() -> Boolean)? = null,
     cardTextAlphaKey: String? = null,
@@ -307,7 +310,7 @@ private fun SonifyCollectionRail(
         val item = items[page]
         SonifyCollectionCard(
             item,
-            artworkHidden = sourceArtworkHiddenKey != null && item.key == sourceArtworkHiddenKey,
+            artworkHidden = item.key in sourceArtworkHiddenKeys,
             cardHiddenProvider = if (sourceCardHidden != null && item.key == sourceCardHiddenKey) {
                 sourceCardHidden
             } else {
@@ -333,9 +336,10 @@ private fun SonifyCollectionCard(
     // 飞行途中文字不画、落定后淡入（layer 阶段读）。
     textAlphaProvider: (() -> Float)? = null,
 ) {
+    PrewarmPlaylistArtworkPalette(item.artworkUrl)
     // 这张卡封面当前的屏幕矩形：`onGloballyPositioned` 每次布局后刷新，点击时直接取。
-    // 用途 = 详情页展开动画的起点（`cardExpandStartBounds`）。
-    var artworkBounds by remember(item.key) { mutableStateOf(Rect.Zero) }
+    // 用途 = 详情页展开动画的起点（`cardExpandSource`）。
+    val artwork = rememberPlaylistArtworkAnchor(item.key, 7.dp)
     // 2026-12-17：整卡容器矩形（root 坐标）—— 降级收回时飞行源卡归位的终点。
     var cardBounds by remember(item.key) { mutableStateOf(Rect.Zero) }
     Column(
@@ -343,7 +347,7 @@ private fun SonifyCollectionCard(
             .width(150.dp)
             .graphicsLayer { alpha = if (cardHiddenProvider?.invoke() == true) 0f else 1f }
             .onGloballyPositioned { cardBounds = it.boundsInRootUnclipped() }
-            .clickable { item.onClick(artworkBounds, cardBounds) },
+            .clickable { item.onClick(artwork.capture(), cardBounds) },
     ) {
         SonifyHomeCardContent(
             title = item.title,
@@ -351,7 +355,7 @@ private fun SonifyCollectionCard(
             artworkUrl = item.artworkUrl,
             artworkHidden = artworkHidden,
             textAlphaProvider = textAlphaProvider,
-            onArtworkBounds = { artworkBounds = it },
+            artworkAnchor = artwork,
         )
     }
 }
@@ -370,7 +374,7 @@ internal fun SonifyHomeCardContent(
     artworkHidden: Boolean = false,
     // 2026-12-17：标题 / 副标题的不透明度提供器（飞行源卡传 { 0f }；首页真卡落定后淡入）。
     textAlphaProvider: (() -> Float)? = null,
-    onArtworkBounds: ((Rect) -> Unit)? = null,
+    artworkAnchor: PlaylistArtworkAnchor? = null,
 ) {
     Column(Modifier.fillMaxWidth()) {
         Box(
@@ -378,8 +382,8 @@ internal fun SonifyHomeCardContent(
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .then(
-                    if (onArtworkBounds != null) {
-                        Modifier.onGloballyPositioned { onArtworkBounds(it.boundsInRootUnclipped()) }
+                    if (artworkAnchor != null) {
+                        Modifier.onGloballyPositioned(artworkAnchor::position)
                     } else {
                         Modifier
                     },
@@ -390,6 +394,7 @@ internal fun SonifyHomeCardContent(
             //   返回落定后会闪 2 帧空白。
             AsyncImage(
                 model = thumbnailArtwork(artworkUrl),
+                onSuccess = { artworkAnchor?.thumbnail = it.painter },
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

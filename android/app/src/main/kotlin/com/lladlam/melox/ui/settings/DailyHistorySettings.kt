@@ -1,6 +1,5 @@
 package com.lladlam.melox.ui.settings
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,6 +51,7 @@ import com.lladlam.melox.core.dailyhistory.MeloXDailyClock
 import com.lladlam.melox.core.dailyhistory.accountKeyOf
 import com.lladlam.melox.core.library.NeteasePlaylistSummary
 import com.lladlam.melox.playback.PlaybackCommands
+import com.lladlam.melox.ui.animation.MeloXPlaylistSlidePage
 import com.lladlam.melox.ui.MeloXBottomContentClearance
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
@@ -80,35 +80,36 @@ import java.util.Locale
 @Composable
 internal fun DailyHistoryRoute(title: String, onBack: () -> Unit) {
     var playlistEntry by remember { mutableStateOf<DailyHistoryEntry?>(null) }
-    val entry = playlistEntry
-    // Keep the system back gesture inside the history feature: first return to the
-    // calendar, only the next one exits the settings detail Activity.
-    BackHandler(enabled = entry != null) { playlistEntry = null }
-    if (entry != null) {
-        // Synthetic negative id: supplied song lists must never hit the disk/network
-        // playlist cache (same convention as HomeSongListDetail).
-        val playlistName = stringResource(R.string.daily_history_playlist_name, entry.date)
-        val playlistCreator = stringResource(R.string.daily_history_playlist_creator)
-        val playlist = remember(entry.date, entry.songs.size, playlistName, playlistCreator) {
-            NeteasePlaylistSummary(
-                id = -(("历史日推 ${entry.date}").hashCode().toLong() and 0x7fff_ffffL) - 1L,
-                name = playlistName,
-                coverUrl = entry.songs.firstOrNull()?.artworkUrl,
-                trackCount = entry.songs.size,
-                creatorName = playlistCreator,
-            )
-        }
-        MeloXUnifiedSongListDetailScreen(
-            playlist = playlist,
-            songs = entry.songs,
-            onBack = { playlistEntry = null },
-        )
-    } else {
+    Box {
         DailyHistoryPage(
             title = title,
             onBack = onBack,
             onOpenAsPlaylist = { playlistEntry = it },
         )
+        MeloXPlaylistSlidePage(
+            target = playlistEntry,
+            onBack = { playlistEntry = null },
+            pageId = playlistEntry?.date,
+        ) { entry ->
+            // Synthetic negative id: supplied song lists must never hit the disk/network
+            // playlist cache (same convention as HomeSongListDetail).
+            val playlistName = stringResource(R.string.daily_history_playlist_name, entry.date)
+            val playlistCreator = stringResource(R.string.daily_history_playlist_creator)
+            val playlist = remember(entry.date, entry.songs.size, playlistName, playlistCreator) {
+                NeteasePlaylistSummary(
+                    id = -(("历史日推 ${entry.date}").hashCode().toLong() and 0x7fff_ffffL) - 1L,
+                    name = playlistName,
+                    coverUrl = entry.songs.firstOrNull()?.artworkUrl,
+                    trackCount = entry.songs.size,
+                    creatorName = playlistCreator,
+                )
+            }
+            MeloXUnifiedSongListDetailScreen(
+                playlist = playlist,
+                songs = entry.songs,
+                onBack = { playlistEntry = null },
+            )
+        }
     }
 }
 

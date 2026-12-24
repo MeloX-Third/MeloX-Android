@@ -1224,6 +1224,8 @@
     <string name="settings_dev_automix">オートミックス / ビート分析の診断</string>
     <string name="settings_dev_automix_note">デバッグビルドのみ。分析回数、キャッシュ、最近の状態を表示します。音声は録音しません。</string>
     <string name="settings_dev_refresh">分析状態を更新</string>
+    <string name="settings_open_player_on_play">再生開始時にプレーヤーを開く</string>
+    <string name="settings_open_player_on_play_note">曲を選んで再生を開始したときや再生を再開したときに開きます。再生中の曲の切り替えでは開きません。</string>
     <string name="settings_playback_quality">再生音質</string>
     <string name="settings_volume_slider">音量スライダー</string>
     <string name="settings_show_volume_slider">音量バーを表示</string>
@@ -1708,4 +1710,9 @@
     <string name="lite_vip_claim">特典を受け取る</string>
     <string name="lite_vip_confirm">このアカウントで本日の聴き放題と Kugou Lite VIP へのアップグレードを申請しますか？</string>
     <string name="lite_vip_error">失敗しました。後でもう一度お試しください。</string>
+    <string name="sonify_library_netease_favorite_playlists">NetEase の保存済みプレイリスト</string>
+    <string name="account_membership_title">会員情報</string>
+    <plurals name="account_membership_remaining_days">
+        <item quantity="other">残り %1$d 日</item>
+    </plurals>
 </resources>

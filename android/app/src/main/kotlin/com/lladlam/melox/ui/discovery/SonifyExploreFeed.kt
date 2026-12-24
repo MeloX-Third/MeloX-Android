@@ -49,10 +49,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Rect
+import com.lladlam.melox.ui.animation.PlaylistArtworkSource
+import com.lladlam.melox.ui.animation.rememberPlaylistArtworkAnchor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.onGloballyPositioned
-import com.lladlam.melox.ui.animation.boundsInRootUnclipped
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +74,7 @@ import com.lladlam.melox.ui.glass.meloXScrollEdgeContentFade
 import com.lladlam.melox.ui.glass.rememberMeloXHeaderCollapse
 import com.lladlam.melox.ui.glass.rememberMeloXHeaderScrollEdge
 import com.lladlam.melox.ui.layout.rememberMeloXStableStatusBarHeight
+import com.lladlam.melox.ui.library.PrewarmPlaylistArtworkPalette
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop as glasmioLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop as rememberGlasmioLayerBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition as glasmioTrackBackdropPosition
@@ -91,8 +92,8 @@ internal fun SonifyExploreFeed(
     load: suspend (String) -> List<NeteasePlaylistSummary>,
     onCollection: (DiscoveryCollection) -> Unit,
     // 2026-12-16：AM 外观「点卡片 -> 详情页」卡片展开（与首页 / 资料库同一套）。
-    sourceArtworkHiddenKey: String? = null,
-    onCardBounds: ((DiscoveryCollection, Rect) -> Unit)? = null,
+    hiddenArtworkCategories: Map<String, String> = emptyMap(),
+    onCardBounds: ((DiscoveryCollection, PlaylistArtworkSource?, SonifyExploreCaption?) -> Unit)? = null,
 ) {
     val data = remember { mutableStateMapOf<String, List<NeteasePlaylistSummary>>() }
     val loading = remember { mutableStateMapOf<String, Boolean>() }
@@ -148,7 +149,10 @@ internal fun SonifyExploreFeed(
                 loading = loading[selectedCategory] == true,
                 error = errors[selectedCategory],
                 onBack = { moreCategory = null },
-                onCollection = onCollection,
+                onCollection = { collection ->
+                    onCardBounds?.invoke(collection, null, null)
+                    onCollection(collection)
+                },
                 onLoad = { requestCategory(selectedCategory) },
             )
         } else {
@@ -192,7 +196,7 @@ internal fun SonifyExploreFeed(
                                         loading = loading[category] == true,
                                         error = errors[category],
                                         onCollection = onCollection,
-                                        sourceArtworkHiddenKey = sourceArtworkHiddenKey,
+                                        hiddenArtworkCategories = hiddenArtworkCategories,
                                         onCardBounds = onCardBounds,
                                         onMore = { moreCategory = category },
                                         onLoad = { requestCategory(category) },
@@ -226,8 +230,8 @@ private fun ExploreCategorySection(
     onMore: () -> Unit,
     onLoad: () -> Unit,
     // 2026-12-16：卡片展开（见 ExploreHeroCard 同名参数）。
-    sourceArtworkHiddenKey: String? = null,
-    onCardBounds: ((DiscoveryCollection, Rect) -> Unit)? = null,
+    hiddenArtworkCategories: Map<String, String> = emptyMap(),
+    onCardBounds: ((DiscoveryCollection, PlaylistArtworkSource?, SonifyExploreCaption?) -> Unit)? = null,
 ) {
     LaunchedEffect(category) { onLoad() }
     Row(
@@ -270,9 +274,10 @@ private fun ExploreCategorySection(
                     cardWidth = cardWidth,
                     compact = compact,
                     onCollection = onCollection,
-                    hideArtwork = sourceArtworkHiddenKey != null &&
-                        collection.key == sourceArtworkHiddenKey,
-                    onCardBounds = onCardBounds?.let { cb -> { rect -> cb(collection, rect) } },
+                    hideArtwork = hiddenArtworkCategories[collection.key] == category,
+                    onCardBounds = onCardBounds?.let { cb ->
+                        { rect -> cb(collection, rect, SonifyExploreCaption(category, compact)) }
+                    },
                 )
             }
         }
@@ -298,35 +303,42 @@ private fun ExploreHeroCard(
     //     `meloXCardExpandFrame` 的窗口本来就是「源卡矩形 → 整屏」的 lerp，
     //     hero 那一侧由详情页自己回报 ⇒ 公式不用改。
     hideArtwork: Boolean = false,
-    onCardBounds: ((Rect) -> Unit)? = null,
+    onCardBounds: ((PlaylistArtworkSource?) -> Unit)? = null,
 ) {
-    var cardBounds by remember(playlist.id) { mutableStateOf(Rect.Zero) }
+    PrewarmPlaylistArtworkPalette(playlist.coverUrl)
+    val artwork = rememberPlaylistArtworkAnchor(playlist.id, 16.dp)
     Box(
         Modifier
             .width(cardWidth)
             .aspectRatio(300f / 356f)
-            .clip(RoundedCornerShape(16.dp))
-            .then(
-                if (onCardBounds != null) {
-                    // 每次布局后刷新（与首页卡同一口径）：点击时直接取，不受 exit 动画影响。
-                    Modifier.onGloballyPositioned { cardBounds = it.boundsInRootUnclipped() }
-                } else {
-                    Modifier
-                },
-            )
+            .clip(RoundedCornerShape(artwork.corner))
+            .onGloballyPositioned(artwork::position)
             .clickable {
-                onCardBounds?.invoke(cardBounds)
+                onCardBounds?.invoke(artwork.capture())
                 onCollection(DiscoveryCollection.Netease(playlist))
             },
     ) {
         AsyncImage(
             model = thumbnailArtwork(playlist.coverUrl),
+            onSuccess = { artwork.thumbnail = it.painter },
             contentDescription = playlist.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = if (hideArtwork) 0f else 1f },
         )
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (hideArtwork) 0f else 1f }) {
+            SonifyExploreCoverCaption(playlist.name, SonifyExploreCaption(category, compact))
+        }
+    }
+}
+
+internal data class SonifyExploreCaption(val category: String, val compact: Boolean)
+
+@Composable
+internal fun SonifyExploreCoverCaption(title: String, caption: SonifyExploreCaption) {
+    val compact = caption.compact
+    Box(Modifier.fillMaxSize()) {
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -340,14 +352,14 @@ private fun ExploreHeroCard(
             verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 4.dp),
         ) {
             Text(
-                category.removeSuffix("歌单").uppercase(),
+                caption.category.removeSuffix("歌单").uppercase(),
                 color = Color.White.copy(alpha = .68f),
                 fontSize = if (compact) 7.sp else 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = .6.sp,
             )
             Text(
-                playlist.name,
+                title,
                 color = Color.White,
                 fontSize = if (compact) 12.sp else 21.sp,
                 lineHeight = if (compact) 14.sp else 25.sp,

@@ -5,6 +5,8 @@ import com.lladlam.melox.ui.plugin.PluginUiEntries
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.lladlam.melox.ui.state.rememberRetainedPageState
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -22,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import com.lladlam.melox.R
+import com.lladlam.melox.ui.animation.MeloXPlaylistSlidePage
 import com.lladlam.melox.ui.glass.MeloXAlertButton
 import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.library.MeloXProviderPlaylistSyncSheet
@@ -40,7 +43,52 @@ internal fun PluginCatalogBrowser(
 ) {
     val provider = SourceId.parse(sourceValue)?.let { registry[it] }
     key(sourceValue, generation, surface) {
-        PluginCatalogContent(registry, sourceValue, query.trim(), generation, surface, provider, header, onOpenServices, trackContent)
+        val normalizedQuery = query.trim()
+        var section by rememberSaveable(sourceValue, generation, surface, normalizedQuery) { mutableStateOf("") }
+        var collection by rememberRetainedPageState(sourceValue, generation, surface, section, normalizedQuery) {
+            mutableStateOf<Any?>(null)
+        }
+        val revisionState = rememberSaveable(sourceValue, generation, surface) { mutableIntStateOf(0) }
+        val mutationState = remember { mutableStateOf(false) }
+        val render: @Composable (Any?, Boolean) -> Unit = { visibleCollection, playlistPage ->
+            PluginCatalogContent(
+                registry = registry,
+                sourceValue = sourceValue,
+                query = normalizedQuery,
+                generation = generation,
+                surface = surface,
+                provider = provider,
+                header = if (playlistPage) null else header,
+                onOpenServices = onOpenServices,
+                trackContent = trackContent,
+                section = section,
+                collection = visibleCollection,
+                onSectionChange = { section = it },
+                onSelect = { selected ->
+                    if (!playlistPage || collection == visibleCollection) collection = selected
+                },
+                revisionState = revisionState,
+                mutationState = mutationState,
+            )
+        }
+        // Keep list requests and pagination mounted while a playlist is opening or closing.
+        Box(Modifier.fillMaxSize()) {
+            render(collection.takeUnless { it is MusicPlaylistSummary }, false)
+            key(section, normalizedQuery) {
+                val playlist = collection as? MusicPlaylistSummary
+                MeloXPlaylistSlidePage(
+                    target = playlist,
+                    onBack = { if (!mutationState.value && collection == playlist) collection = null },
+                    backEnabled = !mutationState.value,
+                    pageId = playlist?.id,
+                ) { selected ->
+                    BackHandler(enabled = collection == selected && mutationState.value) {}
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        render(selected, true)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -55,12 +103,16 @@ private fun PluginCatalogContent(
     header: (@Composable () -> Unit)?,
     onOpenServices: (() -> Unit)?,
     trackContent: @Composable (List<MusicTrack>, Boolean) -> Unit,
+    section: String,
+    collection: Any?,
+    onSectionChange: (String) -> Unit,
+    onSelect: (Any?) -> Unit,
+    revisionState: MutableIntState,
+    mutationState: MutableState<Boolean>,
 ) {
-    var section by rememberSaveable(sourceValue, generation, surface, query) { mutableStateOf("") }
-    var collection by rememberRetainedPageState(sourceValue, generation, surface, section, query) { mutableStateOf<Any?>(null) }
     // Page is session-local. Restoring a counter without a live cursor can emit the wrong window.
     var page by remember(section, query, collection) { mutableIntStateOf(1) }
-    var revision by rememberSaveable(sourceValue, generation, surface) { mutableIntStateOf(0) }
+    var revision by revisionState
     val resultKey = listOf(sourceValue, generation, surface, query, section, collection, page, revision)
     var rows by remember(resultKey) { mutableStateOf<List<Any>>(emptyList()) }
     var tracks by remember(resultKey) { mutableStateOf<List<MusicTrack>>(emptyList()) }
@@ -80,7 +132,7 @@ private fun PluginCatalogContent(
     var deleteOpen by remember(collection, page) { mutableStateOf(false) }
     var deleteError by remember(collection, page) { mutableStateOf<String?>(null) }
     var renameOpen by remember(collection, page) { mutableStateOf(false) }
-    var mutationBusy by remember { mutableStateOf(false) }
+    var mutationBusy by mutationState
     var renameError by remember(collection, page) { mutableStateOf<String?>(null) }
     val search = (provider as? SearchCapability)?.takeIf { provider.supports(MusicCapability.Search) }
     val catalogSearch = provider as? CatalogSearchCapability
@@ -115,7 +167,7 @@ private fun PluginCatalogContent(
     }
     val sections = surface.sections(labels.keys)
     LaunchedEffect(sections) {
-        if (section !in sections) section = sections.firstOrNull().orEmpty()
+        if (collection !is MusicPlaylistSummary && section !in sections) onSectionChange(sections.firstOrNull().orEmpty())
     }
     val searchIdle = surface == PluginCatalogSurface.Search && query.isBlank()
     LaunchedEffect(resultKey) {
@@ -181,10 +233,10 @@ private fun PluginCatalogContent(
             }
             return@Column
         }
-        if (sections.size > 1) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp)) {
+        if (sections.size > 1 && collection !is MusicPlaylistSummary) LazyRow(contentPadding = PaddingValues(horizontal = 12.dp)) {
             items(sections, key = { it }) { key ->
                 val label = labels.getValue(key)
-                TextButton(enabled = !mutationBusy, onClick = { section = key }) { Text(if (section == key) "✓ $label" else label) }
+                TextButton(enabled = !mutationBusy, onClick = { onSectionChange(key) }) { Text(if (section == key) "✓ $label" else label) }
             }
         }
         when (val selected = collection) {
@@ -192,7 +244,7 @@ private fun PluginCatalogContent(
             is MusicAlbumSummary -> PluginUiEntries(PluginUiSlot.Album, resource = selected.id, compact = true)
             is MusicArtistSummary -> PluginUiEntries(PluginUiSlot.Artist, resource = selected.id, compact = true)
         }
-        if (collection != null) TextButton(enabled = !mutationBusy, onClick = { collection = null }) { Text("返回列表") }
+        if (collection != null) TextButton(enabled = !mutationBusy, onClick = { onSelect(null) }) { Text("返回列表") }
         if (section in setOf("library", "localPlaylists") && collection == null && provider != null && create != null) {
             TextButton(enabled = !mutationBusy, onClick = {
                 createName = ""
@@ -276,7 +328,7 @@ private fun PluginCatalogContent(
                                     scope.launch {
                                         try {
                                             delete.deletePlaylist(playlist)
-                                            if ((collection as? MusicPlaylistSummary)?.id == playlist.id) collection = null
+                                            if ((collection as? MusicPlaylistSummary)?.id == playlist.id) onSelect(null)
                                             revision++
                                         } catch (cancelled: CancellationException) { throw cancelled }
                                         catch (failure: Exception) { deleteError = PluginErrors.describe(failure) }
@@ -444,7 +496,7 @@ private fun PluginCatalogContent(
                     is MusicRankingSummary -> value.artworkUrl
                     else -> null
                 }
-                com.lladlam.melox.ui.glass.MeloXIosListRow(title = title, onClick = if (mutationBusy) null else ({ collection = value }), leading = {
+                com.lladlam.melox.ui.glass.MeloXIosListRow(title = title, onClick = if (mutationBusy) null else ({ onSelect(value) }), leading = {
                     if (artwork != null) coil3.compose.AsyncImage(model = artwork, contentDescription = null, modifier = Modifier.size(44.dp))
                 })
             }

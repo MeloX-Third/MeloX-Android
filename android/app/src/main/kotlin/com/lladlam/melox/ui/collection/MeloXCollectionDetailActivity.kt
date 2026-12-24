@@ -1,5 +1,6 @@
 package com.lladlam.melox.ui.collection
 import com.lladlam.melox.core.network.originalArtwork
+import com.lladlam.melox.ui.animation.LocalPlaylistBackHandled
 import com.lladlam.melox.ui.state.rememberRetainedPageState
 import android.app.Activity
 import android.content.Context
@@ -70,7 +71,10 @@ class MeloXCollectionDetailActivity : ComponentActivity() {
         setContent {
             MeloXPageHost {
               MeloXTheme {
-                MeloXCollectionDetailPage(intent, onExit)
+                // 独立 Activity 的窗口转场由系统接管，普通返回回调会截断系统侧滑。
+                CompositionLocalProvider(LocalPlaylistBackHandled provides (kind == MeloXSearchKind.Playlists)) {
+                    MeloXCollectionDetailPage(intent, onExit)
+                }
               }
             }
         }
@@ -84,6 +88,12 @@ class MeloXCollectionDetailActivity : ComponentActivity() {
         private const val EXTRA_COVER = "cover"
         private const val EXTRA_COUNT = "count"
         private const val EXTRA_CREATOR = "creator"
+        internal fun playlistId(intent: Intent): Long? =
+            if (intent.component?.className == MeloXCollectionDetailActivity::class.java.name &&
+                intent.getStringExtra(EXTRA_KIND) == MeloXSearchKind.Playlists.name &&
+                !intent.getBooleanExtra(EXTRA_PROGRAM, false)
+            ) intent.getLongExtra(EXTRA_ID, -1L).takeIf { it > 0L } else null
+
         fun launch(context: Context, item: MeloXSearchMediaItem) = launch(context, item.id, item.kind, item)
         fun launchAlbum(context: Context, a: MeloXAlbumSummary) = launch(context, a.id, MeloXSearchKind.Albums)
         fun launchAlbum(context: Context, id: Long) = launch(context, id, MeloXSearchKind.Albums)

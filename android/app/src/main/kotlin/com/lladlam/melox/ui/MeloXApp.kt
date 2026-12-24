@@ -186,6 +186,7 @@ import com.lladlam.melox.ui.podcast.MeloXPodcastScreen
 import com.lladlam.melox.ui.cloud.MeloXCloudMusicScreen
 import com.lladlam.melox.ui.discovery.MeloXExploreScreen
 import com.lladlam.melox.ui.discovery.MeloXHomeScreen
+import com.lladlam.melox.ui.discovery.prewarmDailyHome
 import com.lladlam.melox.ui.glass.LocalMeloXBackdrop
 import com.lladlam.melox.ui.glass.MeloXNestedPageBus
 import com.lladlam.melox.ui.glass.MeloXGlassPipelinePrewarm
@@ -199,6 +200,7 @@ import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
 import com.lladlam.melox.ui.theme.isMeloXDarkTheme
 import com.lladlam.melox.ui.animation.MeloXSprings
 import com.lladlam.melox.ui.animation.NavExpandLeftShare
+import com.lladlam.melox.ui.animation.boundsInRootUnclipped
 import com.lladlam.melox.ui.animation.meloXContentEnter
 import com.lladlam.melox.ui.animation.meloXContentExit
 import com.lladlam.melox.ui.animation.MeloXPlayerRecede
@@ -234,6 +236,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.lladlam.melox.ui.player.MeloXIOSMiniPlayer
 import com.lladlam.melox.ui.player.sheet.PlayerClosingInput
+import com.lladlam.melox.ui.player.sheet.collapsedAnchor
 import com.lladlam.melox.ui.player.sheet.passesClosingInput
 import com.lladlam.melox.ui.player.sheet.PlayerBackgroundPageOvershootScale
 import com.lladlam.melox.ui.player.sheet.rememberMiniPlayerChromeMotion
@@ -283,7 +286,9 @@ import com.lladlam.melox.core.update.MeloXForcedUpdate
 import com.lladlam.melox.core.update.MeloXRelease
 import com.lladlam.melox.core.update.MeloXUpdateClient
 import com.lladlam.melox.playback.PlaybackCommands
+import com.lladlam.melox.playback.manualPlaybackStarts
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -908,6 +913,10 @@ fun MeloXApp(
     //   ⚠ 只读布尔 `currentState/targetState`，**绝不读 `.fraction`**（根 composable
     //   读 fraction 会触发全树重组抖动 —— 见文件头铁律）。
     val neteaseSession = rememberNeteaseSessionStore()
+    LaunchedEffect(selectedSourceId, neteaseSession.cookie) {
+        val source = selectedSourceId.builtIn ?: return@LaunchedEffect
+        prewarmDailyHome(context.applicationContext, source, neteaseSession.cookie)
+    }
     // ⚠ 2026-10-16：登录是在**独立 Activity**（`MeloXNeteaseLoginActivity`）里完成的，
     //   它只把 cookie 写进加密存储；而这里的 store 实例只在构造时读过一次 cookie ⇒ 登录
     //   返回后设置页的账号卡仍显示「登录」，要等进程重启才刷新。回到前台时把持久化的
@@ -1103,8 +1112,21 @@ fun MeloXApp(
             }
         }
     }
+    // 仅消费手动开始播放的事件。首次点歌时 UI 的媒体快照可能晚于控制器更新。
+    val latestOpenPlayer by rememberUpdatedState(openPlayer)
+    LaunchedEffect(playbackState) {
+        manualPlaybackStarts.collectLatest { id ->
+            if (playerSheetState.isContentVisible) return@collectLatest
+            val ready = withTimeoutOrNull(3_000L) {
+                snapshotFlow { playbackState.mediaId == id && playbackState.isPlaying }.first { it }
+            }
+            if (ready == true && !playerSheetState.isContentVisible) latestOpenPlayer()
+        }
+    }
+    var lastOpenRequest by remember { mutableIntStateOf(0) }
     LaunchedEffect(openNowPlayingRequest, playbackState.hasMedia) {
-        if (openNowPlayingRequest > 0 && playbackState.hasMedia) {
+        if (openNowPlayingRequest > lastOpenRequest && playbackState.hasMedia) {
+            lastOpenRequest = openNowPlayingRequest
             // ★ 转场可打断：同 `openPlayer` —— 撤销关闭那条待发的落定「咚」。
             playerSettleThumpJob?.cancel()
             playerSettleThumpJob = null
@@ -1195,7 +1217,7 @@ fun MeloXApp(
         // 等待推荐结果期间，用户可能已经开始播放，避免覆盖刚建立的队列。
         if (MusicProviderSelectionStore.selectedSourceId(context).builtIn == MusicSource.Netease &&
             playbackState.controllerReady && !playbackState.hasMedia && songs.isNotEmpty()) {
-            PlaybackCommands.playAll(context, songs, heartMode = true)
+            PlaybackCommands.playAll(context, songs, heartMode = true, userInitiated = false)
         }
     }
 
@@ -1307,10 +1329,21 @@ fun MeloXApp(
             //   （上面注释一直写着"同口径"，但实现漏了这层）。derived 只在**布尔翻转**时
             //   向下游通知：开合期间 `isContentVisible` 恒 true ⇒ 结果不翻转 ⇒ 0 次重组。
             val closingInput = remember(playerSheetLayers) { PlayerClosingInput() }
-            val passPlayerInput by remember(playerSheetLayers) {
+            val closingPlayerInMotion by remember(playerSheetLayers) {
                 derivedStateOf {
-                    closingInput.active(playerSheetState.passesClosingInput(playerSheetLayers.isTransitioningStrict))
+                    playerSheetState.passesClosingInput(playerSheetLayers.isTransitioningStrict)
                 }
+            }
+            val passPlayerInput by remember(closingInput) {
+                derivedStateOf { closingInput.active(closingPlayerInMotion) }
+            }
+            val miniSideRailNow = MeloXSettingsRuntime.splitScreenEnabled &&
+                windowSizePx.width > windowSizePx.height &&
+                MeloXSettingsRuntime.splitNavigationPosition.isSideRail &&
+                MeloXSettingsRuntime.splitMiniPlayerPosition.isSideRail
+            var sideMiniBounds by remember(miniSideRailNow) { mutableStateOf(Rect.Zero) }
+            val miniBarHiddenByPage = onboardingPage >= 0 || detailPaneState.pages.any { page ->
+                page.intent.component?.className == "com.lladlam.melox.ui.account.MeloXNeteaseLoginActivity"
             }
             val fullPlayerVisible by remember(playerSheetState, playbackState) {
                 derivedStateOf {
@@ -1354,19 +1387,7 @@ fun MeloXApp(
             //     两段弹簧的情况误走单弹簧 ⇒ 收缩一下子到位、没有 meilox 的错落感。）
             // 🔴 2026-11-25：改用 meilox 同源的 `MiniPlayerChromeMotion`
             //   （fork 版 `MeloXMiniPlayerChromeMotion` 是它的逐字拷贝，现已删除）。
-            // 🔴🔴🔴 2026-11-26 23:0x（**打开动画对齐 meilox**：改回 sheet 重载）
-            //   之前这里用的是 `playerVisible = sheetHostMounted` 那个重载，两者语义**不同**：
-            //     · meilox `MainActivity.kt:854-858`
-            //         `rememberMiniPlayerChromeMotion(compact = shouldCompactMiniPlayer,
-            //                                         sheet = playerBottomSheetState, …)`
-            //       内部 `playerVisible = sheet.isContentVisible`
-            //       而 `isContentVisible = isExpanded || isTransitioning`
-            //       ⇒ **转场第一帧就为 true**，于是 `update()` 立即走
-            //         `snapTo(target)` 分支（三通道瞬到目标，迷你栏当场交位）。
-            //     · 本项目 `sheetHostMounted` 是 `DisposableEffect` 的 mount/unmount
-            //       ⇒ 转场**早期仍是 false**，`update()` 走**动画分支**，
-            //         迷你栏在打开过程中还在慢慢变形 ⇒ 打开动画不对。
-            //   ⇒ 改回传 `sheet`，与 meilox 同源、同语义。
+            // 打开时直接就位。关闭时底下的页面已经能滚动，收到收缩目标就启动动画。
             val miniChromeMotion = rememberMiniPlayerChromeMotion(
                 compact = tabBarMinimized,
                 sheet = playerSheetState,
@@ -1996,7 +2017,7 @@ fun MeloXApp(
                             onNeteaseLogin = { launchNeteaseLogin(AppTab.Settings) },
                             onOpenAccount = {
                                 neteaseSession.profile?.userId?.let { userId ->
-                                    MeloXAccountActivity.launch(hostContext, userId)
+                                    MeloXAccountActivity.launch(hostContext, userId, isOwnProfile = true)
                                 } ?: run {
                                     launchNeteaseLogin(AppTab.Settings)
                                 }
@@ -2339,10 +2360,6 @@ fun MeloXApp(
                             //   ⇒ 同时用 `hideMiniBar` 压掉 sheet 那份横条，避免两条并存。
                             //   ⚠ 仅「导航也在侧栏」时启用：dock 档（nav 在顶/底）的 chrome
                             //     是横向胶囊，没有承载竖柱的槽位，那里保持原有横条行为。
-                            val miniSideRailNow = MeloXSettingsRuntime.splitScreenEnabled &&
-                                windowSizePx.width > windowSizePx.height &&
-                                MeloXSettingsRuntime.splitNavigationPosition.isSideRail &&
-                                MeloXSettingsRuntime.splitMiniPlayerPosition.isSideRail
                             if (miniSideRailNow && playbackState.hasMedia) {
                                 val meta = meiloxPlayerConnection.mediaMetadata.value
                                 MeloXSideMiniRail(
@@ -2354,6 +2371,7 @@ fun MeloXApp(
                                     onClick = openPlayer,
                                     onTogglePlay = { meiloxPlayerConnection.togglePlayPause() },
                                     onNext = { meiloxPlayerConnection.seekToNext() },
+                                    modifier = Modifier.onGloballyPositioned { sideMiniBounds = it.boundsInRootUnclipped() },
                                 )
                             } else {
                                 Box(Modifier) { }
@@ -2420,7 +2438,7 @@ fun MeloXApp(
                 // meilox `Player.kt:265` 同构：Box 包住「sheet + overlay」，两者是兄弟。
                 androidx.compose.foundation.layout.Box(
                     (if (passPlayerInput) closingInput.outer else Modifier)
-                        .fillMaxSize().zIndex(if (fullPlayerVisible) 20f else 0f),
+                        .fillMaxSize().zIndex(if (fullPlayerVisible || closingPlayerInMotion) 20f else 0f),
                 ) {
                 // 🔴🔴 2026-12-12（用户：「选左，放在左半屏；选右，放在右半屏。底栏也这样修复」）：
                 //   横屏分屏时**可见的迷你栏其实是 sheet 的 collapsedContent 画的那一份**
@@ -2519,14 +2537,31 @@ fun MeloXApp(
                 //   竖排迷你栏（`MeloXSideMiniRail`）独占渲染，sheet 里这份横条必须压掉，
                 //   否则同一屏出现两条迷你栏。判据与 `miniPlayer` lambda 里那个
                 //   `miniSideRailNow` 完全同源（窗口真实尺寸 + 两个位置设置）。
-                val miniSideRailNow = splitChromeNow &&
-                    MeloXSettingsRuntime.splitNavigationPosition.isSideRail &&
-                    MeloXSettingsRuntime.splitMiniPlayerPosition.isSideRail
                 // A separate hit target behind the player, above the whole outgoing page.
                 // Not clipped, scaled or translated with the moving glass. Also catches
                 // gaps between controls after the animation has handed off to live views.
                 if (passPlayerInput) {
-                    Box(Modifier.fillMaxSize().zIndex(22f).then(closingInput.shield))
+                    val configuration = androidx.compose.ui.platform.LocalViewConfiguration.current
+                    with(closingInput) {
+                        Box(
+                            Modifier.fillMaxSize().zIndex(22f).shield(
+                                touchSlop = configuration.touchSlop,
+                                tapTimeoutMillis = configuration.longPressTimeoutMillis,
+                                destination = {
+                                    when {
+                                        miniBarHiddenByPage || !playbackState.hasMedia -> Rect.Zero
+                                        !playerSheetState.passesClosingInput(playerSheetLayers.isTransitioningStrict) -> Rect.Zero
+                                        playerSheetState.targetAnchor != collapsedAnchor -> Rect.Zero
+                                        miniSideRailNow -> sideMiniBounds
+                                        else -> playerSheetLayers.miniBounds
+                                    }
+                                },
+                                onReopen = {
+                                    if (!miniBarHiddenByPage && playerSheetState.targetAnchor == collapsedAnchor) openPlayer()
+                                },
+                            ),
+                        )
+                    }
                 } else if (fullPlayerVisible) {
                     Box(Modifier.fillMaxSize().zIndex(19f).pointerInput(Unit) {
                         awaitPointerEventScope {
@@ -2554,10 +2589,7 @@ fun MeloXApp(
                     //   干扰材质判读。验证 embed 玻璃材质 OK 后，按「转场如何接线」的决定回填本判据。
                     //   ⚠ 副作用：sheet mini 不组合 ⇒ miniContent 转场录制源暂空 ⇒ 打开播放页转场
                     //     会黑屏/丢画面 —— 这是本步**已知且接受**的代价，专测 embed 静态材质。
-                    hideMiniBar = onboardingPage >= 0 || (miniSideRailNow && playbackState.hasMedia) || detailPaneState.pages.any { page ->
-                        page.intent.component?.className ==
-                            "com.lladlam.melox.ui.account.MeloXNeteaseLoginActivity"
-                    },
+                    hideMiniBar = miniBarHiddenByPage || (miniSideRailNow && playbackState.hasMedia),
                     // 🔴 2026-12-12：横屏 dock 档迷你栏占半屏 + 按设置贴左/贴右 —— 通过
                     //   collapsedContent 里迷你栏自身的 padding 实现（见 `splitDockMiniSide*`）。
                     // 🔴🔴 2026-11-26 01:2x（稳态与转场兼得的最终方案）：

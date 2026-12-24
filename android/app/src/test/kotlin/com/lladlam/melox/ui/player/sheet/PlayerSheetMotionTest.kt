@@ -1,6 +1,7 @@
 package com.lladlam.melox.ui.player.sheet
 
 import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
@@ -153,6 +154,53 @@ class PlayerSheetMotionTest {
     }
 
     @Test
+    fun releaseLandsOnTheMiniPlayerWhileItsChromeCompacts() {
+        val start = playerClosingDragFrame(page, 0.6f, 736f)
+        val compact = Rect(76f, 750f, 324f, 796f)
+        assertEquals(start, playerReleaseFrame(start, mini, false, 1f, start.bounds.top, compact))
+        assertEquals(PlayerSheetMotionFrame(compact, 0f), playerReleaseFrame(start, mini, false, 0f, mini.top, compact))
+
+        val baseline = playerContainerRect(mini, start.bounds, .5f)
+        val live = playerContainerRect(compact, start.bounds, .5f)
+        val frame = playerReleaseFrame(start, mini, false, .5f, baseline.top + 17f, compact)
+        assertEquals(live.translate(Offset(0f, 17f)), frame.bounds)
+    }
+
+    @Test
+    fun coverAndMiniContentLandTogetherWhenChromeMovesTheShell() {
+        val compact = Rect(80f, 750f, 320f, 796f)
+        val content = Rect(84f, 750f, 316f, 796f)
+        val cover = Rect(92f, 758f, 122f, 788f)
+        val fullCover = Rect(30f, 140f, 370f, 480f)
+        // During overlap, the live mini coordinates may already be compact
+        // while the spring's shell still has a different top and left edge.
+        val moving = Rect(48f, 743f, 352f, 789f)
+        val movingCover = playerContainerAnchoredArtworkRect(cover, fullCover, compact, page, 0f, moving)
+        val movingContent = playerMiniContentOrigin(content, compact, moving)
+        assertEquals(cover.topLeft - content.topLeft, movingCover.topLeft - movingContent)
+        assertEquals(cover.size, movingCover.size)
+    }
+
+    @Test
+    fun closingTapOpensOnlyFromTheDestinationWithoutStartingAScroll() {
+        val tap = PlayerClosingTap()
+        val target = mini.center
+        tap.begin(target, mini, 100L)
+        assertTrue(tap.update(target + Offset(2f, 2f), 150L, 10f, 500L, released = true))
+        assertFalse(tap.update(target, 151L, 10f, 500L, released = true))
+
+        tap.begin(Offset(10f, 100f), mini, 200L)
+        assertFalse(tap.update(target, 250L, 10f, 500L, released = true))
+
+        tap.begin(target, mini, 300L)
+        assertFalse(tap.update(target + Offset(0f, 15f), 330L, 10f, 500L, released = false))
+        assertFalse(tap.update(target, 350L, 10f, 500L, released = true))
+
+        tap.begin(target, mini, 400L)
+        assertFalse(tap.update(target, 900L, 10f, 500L, released = true))
+    }
+
+    @Test
     fun releaseStartsAtTheFingerAndSettlesWithVelocityDependentRebound() = runBlocking {
         for (host in listOf(page, Rect(20f, 30f, 820f, 430f))) {
             val target = Rect(host.left + 12f, host.bottom - 64f, host.right - 12f, host.bottom)
@@ -165,7 +213,7 @@ class PlayerSheetMotionTest {
                     release.settle(start, target, false, velocity)
                 }
                 try {
-                    assertEquals(start, release.frame)
+                    assertEquals(start, release.frame())
                     assertTrue(release.isRunning)
                     var peak = target.top
                     var sawMorph = false
@@ -173,7 +221,7 @@ class PlayerSheetMotionTest {
                         yield()
                         clock.sendFrame(step * 16_666_667L)
                         yield()
-                        val frame = checkNotNull(release.frame)
+                        val frame = checkNotNull(release.frame())
                         peak = maxOf(peak, frame.bounds.top)
                         sawMorph = sawMorph || frame.morphProgress in 0.1f..0.9f
                         assertTrue(frame.bounds.width > 0f && frame.bounds.height > 0f)
@@ -181,7 +229,7 @@ class PlayerSheetMotionTest {
                     assertTrue(sawMorph)
                     assertTrue(peak > target.top)
                     assertFalse(release.isRunning)
-                    assertEquals(PlayerSheetMotionFrame(target, 0f), release.frame)
+                    assertEquals(PlayerSheetMotionFrame(target, 0f), release.frame())
                     peaks += peak
                 } finally {
                     job.cancelAndJoin()
@@ -200,13 +248,13 @@ class PlayerSheetMotionTest {
             release.settle(start, page, true, 0f)
         }
         try {
-            assertEquals(start, release.frame)
+            assertEquals(start, release.frame())
             repeat(240) { step ->
                 yield(); clock.sendFrame(step * 16_666_667L); yield()
-                assertEquals(1f, release.frame!!.morphProgress, 0f)
+                assertEquals(1f, release.frame()!!.morphProgress, 0f)
             }
             assertFalse(release.isRunning)
-            assertEquals(PlayerSheetMotionFrame(page, 1f), release.frame)
+            assertEquals(PlayerSheetMotionFrame(page, 1f), release.frame())
         } finally {
             job.cancelAndJoin()
         }
@@ -541,6 +589,37 @@ class PlayerSheetMotionTest {
         for (step in 0..100) {
             val t = step / 100f
             assertTrue(playerPortraitFlightFade(t) >= playerPortraitFlightFade(t - .01f))
+        }
+    }
+
+    @Test
+    fun openingShadowBlendsAcrossFramesBeforeTheCoverChangesOwner() = runBlocking {
+        for (hz in listOf(60, 90, 120, 144)) {
+            val clock = BroadcastFrameClock()
+            val scope = CoroutineScope(coroutineContext + clock)
+            val sheet = GlasmioBottomSheetState(scope, 1f, {}, 0.dp, 100.dp, 800.dp, 100.dp, collapsedAnchor)
+            try {
+                sheet.expand(playerSheetSpring())
+                var mixedFrames = 0
+                var previous = 0f
+                for (frame in 0..hz * 2) {
+                    yield()
+                    clock.sendFrame(frame * 1_000_000_000L / hz)
+                    yield()
+                    val weight = playerArtworkShadowHandoff(sheet.progress)
+                    assertTrue(weight in previous..1f)
+                    if (sheet.progress >= .999f) {
+                        assertEquals("Last shared frame at $hz Hz", 1f, previous, 0f)
+                        break
+                    }
+                    if (weight > 0f && weight < 1f) mixedFrames++
+                    previous = weight
+                }
+                assertTrue(sheet.progress >= .999f)
+                assertTrue("Only $mixedFrames mixed frames at $hz Hz", mixedFrames >= 3)
+            } finally {
+                sheet.dispose()
+            }
         }
     }
 
@@ -1033,7 +1112,7 @@ class PlayerSheetMotionTest {
                 runCurrent()
             }
         }
-        val collapse = launch(clock) { motion.update(true, playerVisible = false, centerTravel = 63.dp) }
+        val collapse = launch(clock) { motion.update(true, playerOpeningOrExpanded = false, centerTravel = 63.dp) }
         runCurrent()
         frames(2)
         assertTrue(motion.horizontalProgress.value > 0f)
@@ -1042,7 +1121,7 @@ class PlayerSheetMotionTest {
         val beforeReverse =
             listOf(motion.horizontalProgress.value, motion.verticalProgress.value, motion.contentProgress.value)
         collapse.cancelAndJoin()
-        val expand = launch(clock) { motion.update(false, playerVisible = false, centerTravel = 63.dp) }
+        val expand = launch(clock) { motion.update(false, playerOpeningOrExpanded = false, centerTravel = 63.dp) }
         runCurrent()
         assertEquals(
             beforeReverse,
@@ -1059,13 +1138,13 @@ class PlayerSheetMotionTest {
         assertEquals(0f, motion.verticalProgress.value, 0f)
         assertEquals(0f, motion.contentProgress.value, 0f)
 
-        val interrupted = launch(clock) { motion.update(true, playerVisible = false, centerTravel = 63.dp) }
+        val interrupted = launch(clock) { motion.update(true, playerOpeningOrExpanded = false, centerTravel = 63.dp) }
         runCurrent()
         frames(6)
         assertTrue(motion.horizontalProgress.value < 1f)
         assertTrue(motion.verticalProgress.value > 0f)
         interrupted.cancelAndJoin()
-        motion.update(true, playerVisible = true, centerTravel = 63.dp)
+        motion.update(true, playerOpeningOrExpanded = true, centerTravel = 63.dp)
         assertEquals(1f, motion.horizontalProgress.value, 0f)
         assertEquals(1f, motion.verticalProgress.value, 0f)
         assertEquals(1f, motion.contentProgress.value, 0f)
