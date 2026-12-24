@@ -237,7 +237,11 @@ fun NeteaseQrLoginScreen(
         lastPushAt.set(0L)
         webFallback = false
         webReady = false
-        webView?.reload()
+        qrSession = null
+        qrBitmap = null
+        error = null
+        stateText = loadingText
+        webView?.loadUrl(NeteaseQrBridge.PAGE_URL)
         refreshToken += 1
     }
 
@@ -298,7 +302,12 @@ fun NeteaseQrLoginScreen(
     // 主流程：解析网页登录流程的 unikey → 本地渲染 → 继续解析网页轮询状态码 → 授权成功即离场。
     LaunchedEffect(refreshToken, webReady) {
         NeteaseQrDiag.log("enter", "webReady=$webReady token=$refreshToken")
-        if (!webReady) return@LaunchedEffect
+        // The WebView may never dispatch onPageFinished (offline or missing renderer).
+        if (!webReady) {
+            delay(15_000)
+            if (!webReady) error = activityContext.getString(R.string.account_netease_qr_prepare_failed)
+            return@LaunchedEffect
+        }
 
         while (true) {
             qrSession = null
@@ -560,7 +569,13 @@ fun NeteaseQrLoginScreen(
                                 .background(MaterialTheme.colorScheme.surfaceVariant),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator(color = NETEASE_ACCENT)
+                            if (error == null) {
+                                CircularProgressIndicator(color = NETEASE_ACCENT)
+                            } else {
+                                androidx.compose.material3.TextButton(onClick = onDismiss) {
+                                    Text(stringResource(R.string.account_use_phone_login))
+                                }
+                            }
                         }
                     } else {
                         // 二维码本体正方形，宽度撑满可用宽度 ⇒ 视觉上「铺满框」。
@@ -597,7 +612,7 @@ fun NeteaseQrLoginScreen(
                         icon = MeloXSymbol.Refresh,
                         label = stringResource(R.string.account_refresh_qr),
                         tint = NETEASE_ACCENT,
-                        enabled = actionsEnabled,
+                        enabled = actionsEnabled || error != null,
                         modifier = Modifier.weight(1f),
                     )
                     QrActionButton(
@@ -638,7 +653,7 @@ fun NeteaseQrLoginScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = stateText,
+                            text = if (bitmap == null && error != null) stringResource(R.string.account_refresh_qr) else stateText,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             color = MaterialTheme.colorScheme.onBackground,
                             style = MeloXTypography.headline,
@@ -648,7 +663,7 @@ fun NeteaseQrLoginScreen(
                         )
                         Spacer(Modifier.size(8.dp))
                         Text(
-                            text = stringResource(R.string.account_netease_qr_hint),
+                            text = if (bitmap == null && error != null) error.orEmpty() else stringResource(R.string.account_netease_qr_hint),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MeloXTypography.subheadline,
                             textAlign = TextAlign.Center,
@@ -671,7 +686,7 @@ fun NeteaseQrLoginScreen(
                             modifier = Modifier.height(QR_MESSAGE_SLOT_HEIGHT),
                             contentAlignment = Alignment.TopCenter,
                         ) {
-                            val message = error ?: actionMessage
+                            val message = if (bitmap == null) actionMessage else error ?: actionMessage
                             if (message != null) {
                                 Text(
                                     text = message,
