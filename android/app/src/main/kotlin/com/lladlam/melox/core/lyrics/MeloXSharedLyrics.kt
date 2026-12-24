@@ -100,23 +100,19 @@ object MeloXSharedLyrics {
     ): LyricsDocument? {
         if (title.isBlank() || durationMs <= 0L) return null
         if (!MeloXNetworkAvailability.isOnline(context)) return null
-        val url = buildString {
-            append(BaseUrl)
-            append("/v1/lyrics?title=").append(urlEncode(title))
-            append("&artist=").append(urlEncode(artist))
-            append("&duration=").append(durationMs.coerceAtLeast(0L))
-            if (!platform.isNullOrBlank() && !songId.isNullOrBlank()) {
-                append("&platform=").append(urlEncode(platform))
-                append("&songId=").append(urlEncode(songId))
-            }
-        }
+        val url = lookupUrl(title, artist, durationMs, platform, songId)
         val body = withContext(Dispatchers.IO) {
-            runCatching {
-                val request = Request.Builder().url(url).header("Accept", "application/json").build()
-                lookupClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) null else response.body?.string()
+            lookups(context.applicationContext).lookup(url) {
+                try {
+                    val request = Request.Builder().url(url).header("Accept", "application/json").build()
+                    lookupClient.newCall(request).execute().use { response ->
+                        val payload = if (response.isSuccessful || response.code == 404) response.body?.string() else null
+                        SharedLyricsLookups.Reply(response.code, payload)
+                    }
+                } catch (_: java.io.IOException) {
+                    SharedLyricsLookups.Reply(0, null)
                 }
-            }.getOrNull()
+            }
         } ?: return null
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
         val document = runCatching { parseDocument(json) }.getOrNull() ?: return null
@@ -131,6 +127,35 @@ object MeloXSharedLyrics {
             "cloud hit: $title / $artist / ${durationMs}ms -> ${document.lines.size} lines",
         )
         return document
+    }
+
+    private fun lookupUrl(title: String, artist: String, durationMs: Long, platform: String?, songId: String?) =
+        buildString {
+            append(BaseUrl)
+            append("/v1/lyrics?title=").append(urlEncode(title))
+            append("&artist=").append(urlEncode(artist))
+            append("&duration=").append(durationMs.coerceAtLeast(0L))
+            if (!platform.isNullOrBlank() && !songId.isNullOrBlank()) {
+                append("&platform=").append(urlEncode(platform))
+                append("&songId=").append(urlEncode(songId))
+            }
+        }
+
+    @Volatile private var sharedLookups: SharedLyricsLookups? = null
+
+    private fun lookups(context: Context): SharedLyricsLookups = sharedLookups ?: synchronized(this) {
+        sharedLookups ?: run {
+            val prefs = context.getSharedPreferences("melox_lyrics_misses_v1", Context.MODE_PRIVATE)
+            val saved = prefs.all.mapNotNull { (key, value) -> (value as? Long)?.let { key to it } }.toMap()
+            SharedLyricsLookups(
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO),
+                saved.toMutableMap(),
+                persist = { key, time ->
+                    if (time == null) prefs.edit().remove(key).apply()
+                    else prefs.edit().putLong(key, time).apply()
+                },
+            ).also { sharedLookups = it }
+        }
     }
 
     enum class UploadResult {
@@ -218,6 +243,11 @@ object MeloXSharedLyrics {
             }
         }
         if (result == UploadResult.Accepted) {
+            withContext(Dispatchers.IO) {
+                val cache = lookups(context.applicationContext)
+                cache.invalidate(lookupUrl(title, artist, durationMs, platform, songId))
+                cache.invalidate(lookupUrl(title, artist, durationMs, null, null))
+            }
             remember(context, remember)
             val preferences = preferences(context)
             preferences.edit().putInt(UploadCountKey, preferences.getInt(UploadCountKey, 0) + 1).apply()
