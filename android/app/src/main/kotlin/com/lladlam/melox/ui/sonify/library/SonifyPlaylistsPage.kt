@@ -18,10 +18,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.geometry.Rect
+import com.lladlam.melox.ui.animation.PlaylistArtworkSource
+import com.lladlam.melox.ui.animation.rememberPlaylistArtworkAnchor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
-import com.lladlam.melox.ui.animation.boundsInRootUnclipped
+import com.lladlam.melox.ui.library.PrewarmPlaylistArtworkPalette
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -60,9 +61,9 @@ internal fun SonifyPlaylistsPage(
     loading: Boolean = false,
     error: String? = null,
     // 2026-12-16：AM 外观「点封面 -> 详情页」卡片展开。非 null 时点击把**这张卡封面**
-    // 的屏幕矩形一起报给 host（展开起点）；`sourceArtworkHiddenKey` = 正在展开的那张卡。
-    onOpenPlaylistWithBounds: ((SonifyPlaylistTarget, Rect) -> Unit)? = null,
-    sourceArtworkHiddenKey: String? = null,
+    // 的屏幕矩形一起报给 host（展开起点）；`sourceArtworkHiddenKeys` = 正在展开的那张卡。
+    onOpenPlaylistWithBounds: ((SonifyPlaylistTarget, PlaylistArtworkSource?) -> Unit)? = null,
+    sourceArtworkHiddenKeys: Set<String> = emptySet(),
 ) {
     var sortOrdinal by rememberSaveable { mutableIntStateOf(SonifyLibrarySort.Default.ordinal) }
     var descending by rememberSaveable { mutableStateOf(false) }
@@ -126,14 +127,15 @@ internal fun SonifyPlaylistsPage(
             key = { index, item -> "playlist-$index-${item.summary.id}" },
             contentType = { _, _ -> "playlist_item" },
         ) { index, target ->
-            var artworkBounds by remember(target.summary.id) { mutableStateOf(Rect.Zero) }
+            PrewarmPlaylistArtworkPalette(target.summary.coverUrl)
+            val artwork = rememberPlaylistArtworkAnchor(target.summary.id, 4.dp)
             Row(
                 Modifier
                     .height(80.dp)
                     .fillMaxWidth()
                     .clickable {
                         if (onOpenPlaylistWithBounds != null) {
-                            onOpenPlaylistWithBounds(target, artworkBounds)
+                            onOpenPlaylistWithBounds(target, artwork.capture())
                         } else {
                             onOpenPlaylist(target)
                         }
@@ -145,10 +147,11 @@ internal fun SonifyPlaylistsPage(
                     url = target.summary.coverUrl,
                     modifier = Modifier
                         .size(64.dp)
-                        .onGloballyPositioned { artworkBounds = it.boundsInRootUnclipped() }
+                        .onGloballyPositioned(artwork::position)
                         // 展开/收回途中不画这张封面（窗口里已有一份），否则屏幕上两份同样的图。
-                        .graphicsLayer { alpha = if (sourceArtworkHiddenKey == target.expandKey()) 0f else 1f },
-                    cornerRadius = 4.dp,
+                        .graphicsLayer { alpha = if (target.expandKey() in sourceArtworkHiddenKeys) 0f else 1f },
+                    cornerRadius = artwork.corner,
+                    artworkAnchor = artwork,
                     contentDescription = target.summary.name,
                 )
                 Column(

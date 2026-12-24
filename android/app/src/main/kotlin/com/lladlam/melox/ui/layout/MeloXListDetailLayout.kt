@@ -28,7 +28,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -46,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.music.provider.PlaybackAccountSlot
+import com.lladlam.melox.ui.animation.MeloXPlaylistSlidePage
+import com.lladlam.melox.ui.animation.rememberPlaylistLayers
 import com.lladlam.melox.ui.MeloXInterruptiblePage
 import com.lladlam.melox.ui.account.AccountHomeScreen
 import com.lladlam.melox.ui.account.MeloXAccountActivity
@@ -67,7 +68,6 @@ import com.lladlam.melox.ui.messages.MessagesScreen
 import com.lladlam.melox.ui.messages.MeloXMessagesActivity
 import com.lladlam.melox.ui.podcast.MeloXPodcastScreen
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 /** Window aspect ratio, deliberately independent of device type and width classes. */
 internal fun meloXUsesListDetail(size: IntSize, enabled: Boolean = true): Boolean =
@@ -137,6 +137,7 @@ class MeloXDetailPaneState {
         val content: @Composable () -> Unit,
     )
     internal class Page(val intent: Intent, val onSuccess: (() -> Unit)? = null) {
+        val playlistId = MeloXCollectionDetailActivity.playlistId(intent)
         val key: String = intent.getStringExtra("melox_page_key") ?: java.util.UUID.randomUUID().toString().also {
             intent.putExtra("melox_page_key", it)
         }
@@ -321,6 +322,33 @@ internal fun MeloXListDetailLayout(
         }
         val leftSide = sideClearance(false)
         val rightSide = sideClearance(true)
+        // 歌单的宿主跟随来源页，点返回立即出栈，保留的退场图层无权再弹出后续页面。
+        val playlistSlot: @Composable (Int) -> Unit = { index ->
+            val target = state.pages.getOrNull(index)?.takeIf { it.playlistId != null }
+            val layers = rememberPlaylistLayers(
+                target, target?.playlistId, initiallyOpen = false,
+            )
+            val close = { if (target != null && state.pages.lastOrNull() === target) state.pop(target) }
+            MeloXPlaylistSlidePage(
+                target = target,
+                onBack = close,
+                backEnabled = state.pages.lastOrNull() === target,
+                layers = layers,
+            ) { page ->
+                val detailContext = remember(context, state, page) { DetailContext(context, state, page) }
+                CompositionLocalProvider(
+                    LocalContext provides detailContext,
+                    LocalMeloXInDetailPane provides true,
+                ) {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                        DetailPage(page.intent, session, close, onSourceSelected) {
+                            state.pop(page)
+                            page.onSuccess?.invoke()
+                        }
+                    }
+                }
+            }
+        }
         Layout(
             modifier = Modifier.fillMaxSize(),
             content = {
@@ -333,7 +361,11 @@ internal fun MeloXListDetailLayout(
                         LocalDetailPaneState provides state,
                         LocalMeloXListDetail provides split,
                         LocalMeloXPaneSize provides IntSize((leftWidth - with(density) { leftSide.roundToPx() }).coerceAtLeast(0), (size.height - with(density) { leftTop.roundToPx() }).coerceAtLeast(0)),
-                    ) { content() }
+                    ) {
+                        content()
+                        // 单栏下和源列表同级，退场期间点击可直接命中下面的卡片。
+                        if (!split) playlistSlot(0)
+                    }
                 }
                 Box(Modifier.fillMaxSize().clipToBounds().padding(top = rightTop).absolutePadding(right = rightSide)) {
                     if (split) {
@@ -356,25 +388,29 @@ internal fun MeloXListDetailLayout(
                                 CompositionLocalProvider(LocalContext provides detailContext) { slot.content() }
                             }
                         }
-                        state.pages.forEach { page ->
+                        if (split) playlistSlot(0)
+                        state.pages.forEachIndexed { index, page ->
                             key(page.key) {
-                                val detailContext = remember(context, state, page) { DetailContext(context, state, page) }
-                                CompositionLocalProvider(LocalContext provides detailContext) {
-                                    AdaptiveActivityPage(
-                                        isTopPage = state.pages.lastOrNull() === page,
-                                        onBack = { state.pop(page) },
-                                    ) { close ->
-                                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                                            DetailPage(
-                                                page.intent,
-                                                session = session,
-                                                onBack = close,
-                                                onSourceSelected = onSourceSelected,
-                                                onLoggedIn = { state.pop(page); page.onSuccess?.invoke() },
-                                            )
+                                if (page.playlistId == null) {
+                                    val detailContext = remember(context, state, page) { DetailContext(context, state, page) }
+                                    CompositionLocalProvider(LocalContext provides detailContext) {
+                                        AdaptiveActivityPage(
+                                            isTopPage = state.pages.lastOrNull() === page,
+                                            onBack = { state.pop(page) },
+                                        ) { close ->
+                                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                                                DetailPage(
+                                                    page.intent,
+                                                    session = session,
+                                                    onBack = close,
+                                                    onSourceSelected = onSourceSelected,
+                                                    onLoggedIn = { state.pop(page); page.onSuccess?.invoke() },
+                                                )
+                                            }
                                         }
                                     }
                                 }
+                                playlistSlot(index + 1)
                             }
                         }
                     }
@@ -404,9 +440,8 @@ private fun AdaptiveActivityPage(
     onBack: () -> Unit,
     content: @Composable (() -> Unit) -> Unit,
 ) {
-    val progress = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
+    val progress = remember { Animatable(0f) }
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
     val close: () -> Unit = {
@@ -461,7 +496,11 @@ private fun DetailPage(
     when (intent.component?.className) {
         MeloXSettingsDetailActivity::class.java.name -> MeloXSettingsDetailPage(intent, onBack, session)
         MeloXCollectionDetailActivity::class.java.name -> MeloXCollectionDetailPage(intent, onBack)
-        MeloXAccountActivity::class.java.name -> AccountHomeScreen(intent.getLongExtra("user_id", -1L), onBack)
+        MeloXAccountActivity::class.java.name -> AccountHomeScreen(
+            userId = intent.getLongExtra(MeloXAccountActivity.EXTRA_USER_ID, -1L),
+            onBack = onBack,
+            isOwnProfile = intent.getBooleanExtra(MeloXAccountActivity.EXTRA_OWN_PROFILE, false),
+        )
         MeloXProviderServicesActivity::class.java.name -> ProviderServicesPage(onBack, onSourceSelected, session)
         MeloXSongWikiActivity::class.java.name -> MeloXSongWikiPage(intent, onBack)
         MeloXMessagesActivity::class.java.name -> MessagesScreen(onBack = onBack)

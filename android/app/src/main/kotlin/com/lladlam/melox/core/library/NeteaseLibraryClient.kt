@@ -215,20 +215,15 @@ class NeteaseLibraryClient(
         userId: Long? = null,
         podcastsEnabled: Boolean = true,
         refresh: Boolean = false,
+        includeRecommendedPlaylists: Boolean = true,
     ): NeteaseHomeContent = withContext(Dispatchers.IO) {
         val authenticated = NeteaseSessionStore.containsMusicU(cookieProvider())
-        val serverBlocks = if (authenticated) {
-            runCatching {
-                NeteaseHomeBlockParser.parse(
-                    eapi("/api/homepage/block/page", JSONObject().put("refresh", refresh), true),
-                )
-            }.getOrNull()
-        } else null
+        val serverBlocks = if (authenticated) homeBlocks(refresh) else null
 
         // Only fetch the fallback sections the home block did not fill. Previously
         // every fallback was requested eagerly even when the server block was
         // complete, adding eight unnecessary authenticated calls per refresh.
-        val fallbackPlaylists = if (serverBlocks?.recommendedPlaylists.isNullOrEmpty()) {
+        val fallbackPlaylists = if (includeRecommendedPlaylists && serverBlocks?.recommendedPlaylists.isNullOrEmpty()) {
             val playlistsResponse = eapi(
                 "/api/personalized/playlist",
                 JSONObject().put("limit", limit).put("total", true).put("n", 1_000),
@@ -307,7 +302,7 @@ class NeteaseLibraryClient(
 
         fun <T> serverOrFallback(server: List<T>?, fallback: List<T>): List<T> = server?.takeIf { it.isNotEmpty() } ?: fallback
         NeteaseHomeContent(
-            playlists = serverOrFallback(serverBlocks?.recommendedPlaylists, fallbackPlaylists),
+            playlists = if (includeRecommendedPlaylists) serverOrFallback(serverBlocks?.recommendedPlaylists, fallbackPlaylists) else emptyList(),
             newSongs = fallbackNewSongs,
             recentlyTrending = serverOrFallback(serverBlocks?.recentlyTrending, fallbackRecent),
             tailoredSongs = serverBlocks?.tailoredSongs.orEmpty(),
@@ -320,6 +315,24 @@ class NeteaseLibraryClient(
             podcasts = if (podcastsEnabled) serverOrFallback(serverBlocks?.podcasts, fallbackPodcasts) else emptyList(),
         )
     }
+
+    private suspend fun homeBlocks(refresh: Boolean) = try {
+        NeteaseHomeBlockParser.parse(
+            eapi("/api/homepage/block/page", JSONObject().put("refresh", refresh), true),
+        )
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
+    }
+
+    internal suspend fun homeRecommendedPlaylists(limit: Int = 12): List<NeteasePlaylistSummary> =
+        withContext(Dispatchers.IO) {
+            val recommended = if (NeteaseSessionStore.containsMusicU(cookieProvider())) {
+                homeBlocks(refresh = false)?.recommendedPlaylists
+            } else null
+            (recommended?.takeIf { it.isNotEmpty() } ?: explorePlaylists("推荐歌单", limit)).take(limit)
+        }
 
     suspend fun explorePlaylists(category: String, limit: Int = 50): List<NeteasePlaylistSummary> =
         withContext(Dispatchers.IO) {

@@ -46,8 +46,9 @@ object ProviderPlaybackCommands {
         selectedIndex: Int,
         startPositionMs: Long = C.TIME_UNSET,
         onFailure: ((Throwable) -> Unit)? = null,
+        userInitiated: Boolean = true,
     ) {
-        dispatchQueue(context, tracks, selectedIndex, startPositionMs, onFailure)
+        dispatchQueue(context, tracks, selectedIndex, startPositionMs, onFailure, userInitiated)
     }
 
     private fun dispatchQueue(
@@ -56,6 +57,7 @@ object ProviderPlaybackCommands {
         selectedIndex: Int?,
         startPositionMs: Long,
         onFailure: ((Throwable) -> Unit)?,
+        userInitiated: Boolean = true,
     ) {
         val appContext = context.applicationContext
         if (tracks.isEmpty()) {
@@ -153,9 +155,10 @@ object ProviderPlaybackCommands {
                     // "播放完列表没歌"（provider 路径也 setMediaItems 了 1 首）。
                     if (smartQueue) MeloXSmartQueueBuilder.begin(items, startIndex)
                     else MeloXSmartQueueBuilder.reset()
-                    controller.setMediaItems(orderedItems, orderedStartIndex, startPositionMs)
-                    controller.prepare()
-                    controller.play()
+                    controller.playSelection(context, userInitiated) {
+                        controller.setMediaItems(orderedItems, orderedStartIndex, startPositionMs)
+                        controller.prepare()
+                    }
                 }.onFailure { error ->
                     MeloXPlaybackNotice.show(
                         appContext,

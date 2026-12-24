@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lladlam.melox.ui.animation.PlaylistArtworkAnchor
+import com.lladlam.melox.core.network.originalArtwork
 import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
@@ -241,6 +243,7 @@ internal fun SonifyArtwork(
     cornerRadius: Dp = 3.5.dp,
     contentDescription: String? = null,
     fullCover: Boolean = false,
+    artworkAnchor: PlaylistArtworkAnchor? = null,
 ) {
     Box(
         modifier
@@ -250,6 +253,7 @@ internal fun SonifyArtwork(
         if (!url.isNullOrBlank()) {
             AsyncImage(
                 model = if (fullCover) originalArtwork(url) else thumbnailArtwork(url),
+                onSuccess = { artworkAnchor?.thumbnail = it.painter },
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

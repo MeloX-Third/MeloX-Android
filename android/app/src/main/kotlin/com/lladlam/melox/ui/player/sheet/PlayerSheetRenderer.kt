@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
@@ -212,8 +213,7 @@ internal class PlayerSheetLayers(
         //   ⚠ `miniBounds` 还没测量到（首帧/relocate）时回退到 `sourceContainer`，
         //     否则会收敛到一个空矩形。
         //   ⚠ 只改**收起方向**；打开方向仍用 `hostBounds`（全屏端），不受影响。
-        val settledSource = if (miniBounds.isUsable()) miniBounds else sourceContainer
-        val target = if (returning) hostBounds else settledSource
+        val target = if (returning) hostBounds else settledMiniBounds
         closingDrag = false
         // 🔴 2026-12-17：`endDrag` 由手势收尾 / 预测返回驱动，可能晚于页面离开组合 ——
         //   此时 `scope` 已 forget，裸 `launch` 会抛 ForgottenCoroutineScopeException。
@@ -259,13 +259,27 @@ internal class PlayerSheetLayers(
         release.reset()
     }
 
-    // Continue a released drag from its visible bounds, easing out its offset at either endpoint.
+    // 保留打断时的可见外壳，随后把偏差平滑衰减到 0。
     private var interruptedFrame by mutableStateOf<PlayerSheetMotionFrame?>(null)
 
+    /**
+     * 用户中途接管时，取消正在播放的松手回弹动画。
+     *
+     * 背景：`PlayerSheetRelease` 用**自己的**两根弹簧（`morph` / `top`）驱动外壳几何，
+     * 与 `GlasmioBottomSheetState` 的 value 动画是两套并行时间线。
+     * 如果用户在新的 `beginDrag()` 之前不把它停掉，它会继续把 `release.frame` 推向旧目标，
+     * 与用户刚拖出的 value 争夺 `cachedMotionFrame` 的所有权 ⇒ 表现为
+     * 「打断后卡一手 / 几何回弹一下再跟手」。
+     *
+     * ⇒ 打断时立刻取消，并 `release.reset()`（清空 `start` ⇒ `release.frame` 返回 null），
+     *   让 `cachedMotionFrame` 回落到 `motionPath.frame(state.progress, …)` 这条由 value
+     *   驱动的路径上。因为 `state.beginDrag()` 是从**当前** `value` 接管的，
+     *   两条路径在切换那一帧的几何一致，所以不会有跳变。
+     */
     fun cancelReleaseForInterrupt() {
-        val current = release.frame
+        val current = if (release.hasFrame || sink.isActive) motionFrame else null
         cancelClosingChannels()
-        if (current != null && current.morphProgress > 0f && current.morphProgress < 1f) {
+        if (current != null && current.morphProgress < 1f) {
             // Transfer the visible size (not the old finger position) into the new motion.
             interruptedFrame = current
             state.snapTo(state.collapsedBound + (state.expandedBound - state.collapsedBound) * current.morphProgress)
@@ -308,7 +322,7 @@ internal class PlayerSheetLayers(
             //     目标一翻回 expanded，立刻把所有权交还 `motionPath`（由 value 驱动）。
             //     `returning=true`（展开态下拉后弹回）本身就是朝 hostBounds 收敛，
             //     与打开同向，照旧采用 ⇒ 基线纵向回弹 ζ=0.9 一个字不动。
-            val released = release.frame?.takeIf {
+            val released = release.frame(settledMiniBounds)?.takeIf {
                 release.returning || state.targetAnchor != expandedAnchor
             }
             released ?: run {
@@ -476,7 +490,7 @@ internal class PlayerSheetLayers(
     var fullArtworkBounds by mutableStateOf(Rect.Zero)
     var fullArtworkLayoutSize by mutableStateOf(IntSize.Zero)
     var fullArtworkGeometry by mutableStateOf<(() -> PlayerArtworkGeometry)?>(null)
-    var artworkPlaybackScale by mutableStateOf<(() -> Float)?>(null)
+    var artworkPlaybackSize by mutableStateOf<PlaybackArtworkSize?>(null)
     var artworkCornerRadius by mutableStateOf<() -> Dp>({ 12.dp })
     var artworkShadowElevation by mutableStateOf<() -> Dp>({ 16.dp })
     var artworkBackgroundColor by mutableStateOf(Color.Transparent)
@@ -615,6 +629,8 @@ internal class PlayerSheetLayers(
             return if (cached != null && lastUsableSourceHost == hostBounds) cached else computed
         }
 
+    private val settledMiniBounds: Rect get() = miniBounds.takeIf { it.isUsable() } ?: sourceContainer
+
     /** 迷你栏上报自身几何时同步刷新兜底缓存（见上方 `sourceContainer` 的说明）。 */
     fun reportMiniBounds(bounds: Rect) {
         miniBounds = bounds
@@ -629,12 +645,14 @@ internal class PlayerSheetLayers(
         frozenMiniArtwork,
         miniLayoutBounds(miniArtworkCoordinates) ?: miniArtworkBounds,
     )
-    private val targetArtworkGeometry get() = frozenTargetArtwork ?: playerArtworkTargetGeometry(
+    private val targetArtworkGeometry get() = playerArtworkTargetGeometry(
         fullArtworkGeometry?.invoke(),
         hostBounds,
-        artworkPlaybackScale?.invoke(),
+        artworkPlaybackSize,
     ) {
-        PlayerArtworkGeometry(fullArtworkCoordinates.visualBounds() ?: fullArtworkBounds, fullArtworkLayoutSize)
+        frozenTargetArtwork ?: PlayerArtworkGeometry(
+            fullArtworkCoordinates.visualBounds() ?: fullArtworkBounds, fullArtworkLayoutSize,
+        )
     }
     val targetArtwork get() = targetArtworkGeometry.bounds
     val targetArtworkLayoutSize get() = targetArtworkGeometry.layoutSize
@@ -719,9 +737,12 @@ internal class PlayerSheetLayers(
     val sharesArtwork get() = artworkOwnership.value
 
     fun flyingArtworkBounds(progress: Float): Rect {
-        val artwork = playerContainerAnchoredArtworkRect(sourceArtwork, targetArtwork, sourceContainer, hostBounds, progress)
-        return (if (portraitFade > 0f) playerImmersiveFlightRect(artwork, progress) else artwork)
-            .translate(motionOffset)
+        // The mini row is replayed inside this same shell. Its release spring and
+        // the chrome resize can move the shell away from the linear cover path.
+        val artwork = playerContainerAnchoredArtworkRect(
+            sourceArtwork, targetArtwork, sourceContainer, hostBounds, progress, movingContainer = containerBounds,
+        )
+        return if (portraitFade > 0f) playerImmersiveFlightRect(artwork, progress) else artwork
     }
 
     private fun openingBounds(capturedBounds: Rect?, currentBounds: Rect): Rect = playerMiniTransitionBounds(
@@ -834,16 +855,17 @@ internal class PlayerSheetLayers(
         }
     }
 
-    fun shouldCapture(layer: GraphicsLayer): Boolean =
-        // Lyrics keep updating in the full foreground; mini snapshots retain ownership.
-        isTransitioning && recordedTransitionLayers.shouldCapture(layer, sharesArtwork, live = layer === fullContent)
+    fun shouldCapture(layer: GraphicsLayer, layoutSize: IntSize, frozen: Boolean): Boolean =
+        isTransitioning && recordedTransitionLayers.shouldCapture(
+            layer, sharesArtwork, layoutSize, live = layer === fullContent && !frozen,
+        )
 
     fun updateTransitionFrame() {
         pressRelease.update(state.progress)
     }
 
-    fun markCaptured(layer: GraphicsLayer) {
-        recordedTransitionLayers.markCaptured(layer, sharesArtwork)
+    fun markCaptured(layer: GraphicsLayer, layoutSize: IntSize) {
+        recordedTransitionLayers.markCaptured(layer, sharesArtwork, layoutSize)
     }
 
 }
@@ -878,10 +900,12 @@ internal fun Modifier.recordPlayerContent(
     drawInPlace: () -> Boolean,
 ): Modifier = drawWithContent {
     val visible = drawInPlace()
-    // 转场期「提前画好缓存」：fullContent 的 shouldCapture 恒 true（live=true），
-    //   转场期每帧都重建整页 display list。开启后：转场第一帧录一次，之后 `frozenSkip`
-    //   跳过重录，只靠外层 `drawLayer(fullContent)` 复用纹理。转场结束复位，下次重新录。
+    // Reuse the full page between layout and cover-ownership changes.
     val isFull = layer === layers.fullContent
+    // The mini host itself stays full width while its child capsule resizes.
+    // Invalidate the host recording too, so its child can record the new layout.
+    val captureSize = if (layer === layers.miniHost) layers.miniBounds.size else size
+    val layoutSize = IntSize(captureSize.width.roundToInt(), captureSize.height.roundToInt())
     // 🔬 2026-12-03（修 inFlight 判据）：用 progress 区间判据实测不成立（22 次 record 只有
     //   5 次 inFlight=true），改为**几何是否逐帧变化**：容器矩形或 morphProgress
     //   与上一帧不同 ⇒ 真正在动。这两个值本来就每帧都读（绘制期），比较成本可忽略。
@@ -898,13 +922,13 @@ internal fun Modifier.recordPlayerContent(
     }
     // Keep the fast recorded path until the first real interaction; then the user's
     // press highlight, pause state and slider feedback must be visible immediately.
-    val frozenSkip = freezeDuringTransition && isFull && moving && !layers.interactingDuringOpen &&
+    val frozen = freezeDuringTransition && isFull && moving && !layers.interactingDuringOpen &&
         layers.fullContentFrozen && layer.size.width > 0
-    if (!frozenSkip && ((warmWhileVisible && visible) ||
-            (warmWhileHidden && !visible && !layers.isTransitioning) || layers.shouldCapture(layer))) {
+    val warm = (warmWhileVisible && visible) || (warmWhileHidden && !visible && !layers.isTransitioning)
+    if ((!frozen && warm) || layers.shouldCapture(layer, layoutSize, frozen)) {
         // 🔬 临时探针（MeloXRecAudit）：谁在什么时候以多大尺寸重新录制。
         layer.record { this@drawWithContent.drawContent() }
-        layers.markCaptured(layer)
+        layers.markCaptured(layer, layoutSize)
         if (freezeDuringTransition && isFull) layers.fullContentFrozen = true
     }
     if (visible) {
@@ -918,6 +942,29 @@ internal fun Modifier.recordPlayerContent(
     }
 }
 
+// The shadow is a sibling of the endpoint image. Keep its blur at a constant
+// resolution and move the finished layer with the shared image in screen space.
+internal fun Modifier.playerArtworkShadow(layers: PlayerSheetLayers?): Modifier {
+    if (layers == null) return this
+    return graphicsLayer {
+        // A bounded offscreen alpha layer would crop the blur along all four edges.
+        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+        if (!layers.sharesArtwork) return@graphicsLayer
+        val progress = layers.motionProgress
+        alpha = playerArtworkShadowHandoff(progress)
+        if (alpha == 0f) return@graphicsLayer
+
+        val target = layers.targetArtwork
+        val shadow = playerArtworkShadowBounds(
+            layers.flyingArtworkBounds(progress), layers.containerBounds, layers.hostBounds,
+        )
+        scaleX = shadow.width / target.width
+        scaleY = shadow.height / target.height
+        translationX = shadow.center.x - target.center.x
+        translationY = shadow.center.y - target.center.y
+    }
+}
+
 @Composable
 internal fun Modifier.playerArtwork(
     cornerRadius: () -> Dp = { 12.dp },
@@ -927,7 +974,7 @@ internal fun Modifier.playerArtwork(
     shadowElevation: () -> Dp = { 16.dp },
     backgroundColor: Color = MaterialTheme.colorScheme.surfaceVariant,
     geometry: (() -> PlayerArtworkGeometry)? = null,
-    playbackScale: (() -> Float)? = null,
+    playbackSize: PlaybackArtworkSize? = null,
 ): Modifier {
     val layers = LocalPlayerSheet.current ?: return this
     SideEffect {
@@ -938,13 +985,13 @@ internal fun Modifier.playerArtwork(
         layers.artworkShadowElevation = shadowElevation
         layers.artworkBackgroundColor = backgroundColor
         layers.fullArtworkGeometry = geometry
-        layers.artworkPlaybackScale = playbackScale
+        layers.artworkPlaybackSize = playbackSize
     }
     DisposableEffect(layers) {
         onDispose {
             layers.portraitFade = 0f
             layers.fullArtworkGeometry = null
-            layers.artworkPlaybackScale = null
+            layers.artworkPlaybackSize = null
             layers.fullArtworkCoordinates = null
             layers.fullArtworkBounds = Rect.Zero
             layers.fullArtworkLayoutSize = IntSize.Zero
@@ -1910,14 +1957,24 @@ internal fun PlayerSheetArtworkOverlay(layers: PlayerSheetLayers) {
                         layers.artworkCornerRadius().toPx() * target.width / logicalTargetWidth
                     val radius = mix(sourceRadius, targetRadius, progress) /
                         visualScaleX.coerceAtLeast(0.001f)
-                    val continuity = if (layers.circularArtwork) {
-                        if (progress == 1f) G1Continuity else
-                            Continuity.Default.lerp(G1Continuity, progress.toDouble())
-                    } else Continuity.Default
-                    shape = ContinuousRoundedRectangle(radius.toDp(), continuity = continuity)
+                    val handoff = playerArtworkShadowHandoff(progress)
+                    // The mini cover has continuous corners. Match the endpoint's circular
+                    // arcs before the image is handed back, including for a paused cover.
+                    val arcBlend = if (layers.circularArtwork) progress else handoff
+                    shape = when {
+                        arcBlend <= 0f -> ContinuousRoundedRectangle(radius.toDp())
+                        arcBlend >= 1f -> RoundedCornerShape(radius.toDp())
+                        else -> ContinuousRoundedRectangle(
+                            radius.toDp(), continuity = Continuity.Default.lerp(G1Continuity, arcBlend.toDouble()),
+                        )
+                    }
                     clip = true
+                    // Retire the platform shadow while the live, cover-tinted blur takes over.
+                    val shadowWeight = 1f - handoff
                     shadowElevation = layers.artworkShadowElevation().toPx() * progress *
-                        imageWidth / logicalTargetWidth * (1f - layers.portraitFade)
+                        imageWidth / logicalTargetWidth * (1f - layers.portraitFade) * shadowWeight
+                    ambientShadowColor = Color.Black.copy(alpha = shadowWeight)
+                    spotShadowColor = ambientShadowColor
                 }
                 .then(
                     if (layers.portraitFade > 0f && layers.sharesArtwork) {

@@ -16,6 +16,21 @@ internal data class MeloXDetailPalette(
     companion object {
         val LightFallback = MeloXDetailPalette(Color(0xFFE0E0E0), false)
         val DarkFallback = MeloXDetailPalette(Color(0xFF292929), true)
+
+        fun fromArtwork(average: Color, luma: Float): MeloXDetailPalette {
+            val dark = luma < 0.52f
+            val mix = if (dark) 0.055f else 0.94f
+            val sourceWeight = if (dark) 0.38f else 0.30f
+            val neutralWeight = 1f - sourceWeight
+            return MeloXDetailPalette(
+                background = Color(
+                    red = average.red * sourceWeight + mix * neutralWeight,
+                    green = average.green * sourceWeight + mix * neutralWeight,
+                    blue = average.blue * sourceWeight + mix * neutralWeight,
+                ),
+                prefersDarkAppearance = dark,
+            )
+        }
     }
 }
 

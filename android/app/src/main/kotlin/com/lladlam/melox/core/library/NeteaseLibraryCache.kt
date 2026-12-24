@@ -15,7 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Persistent metadata cache with one network refresh per cold-start process.
+ * Persistent library and home metadata cache.
  *
  * 公开构造接收 Android [Context]，目录固定在 `filesDir/netease_library_cache`；
  * [internal] 构造接收任意 [File]，仅供单元测试注入临时目录（JVM 测试没有 [Context]）。
@@ -47,30 +47,60 @@ class NeteaseLibraryCache internal constructor(
         writeJson(File(directory, "playlist_$playlistId.json")) { encodePlaylistDetail(detail) }
     }
 
-    suspend fun loadHomeContent(cacheKey: String): NeteaseHomeContent? = readJson(File(directory, "home_${safeCacheKey(cacheKey)}.json")) { value ->
-        NeteaseHomeContent(
-            playlists = decodePlaylists(value.optJSONArray("playlists") ?: JSONArray()),
-            newSongs = decodeSongs(value.optJSONArray("newSongs") ?: JSONArray()),
-            recentlyTrending = decodeSongs(value.optJSONArray("recentlyTrending") ?: JSONArray()),
-            tailoredSongs = decodeSongs(value.optJSONArray("tailoredSongs") ?: JSONArray()),
-            chartPlaylists = decodePlaylists(value.optJSONArray("chartPlaylists") ?: JSONArray()),
-            radarPlaylists = decodePlaylists(value.optJSONArray("radarPlaylists") ?: JSONArray()),
-            personalPlaylists = decodePlaylists(value.optJSONArray("personalPlaylists") ?: JSONArray()),
-            regionalSongs = decodeSongs(value.optJSONArray("regionalSongs") ?: JSONArray()),
-            roamingSongs = decodeSongs(value.optJSONArray("roamingSongs") ?: JSONArray()),
-            similarSongs = decodeSongs(value.optJSONArray("similarSongs") ?: JSONArray()),
-            podcasts = decodeHomePodcasts(value.optJSONArray("podcasts") ?: JSONArray()),
-        )
-    }
+    suspend fun loadHomeContent(cacheKey: String): NeteaseHomeContent? =
+        readJson(File(directory, "home_${safeCacheKey(cacheKey)}.json"), ::decodeNeteaseHomeContent)
+
     suspend fun saveHomeContent(cacheKey: String, content: NeteaseHomeContent) {
-        writeJson(File(directory, "home_${safeCacheKey(cacheKey)}.json")) { JSONObject()
-            .put("playlists", encodePlaylists(content.playlists)).put("newSongs", encodeSongs(content.newSongs))
-            .put("recentlyTrending", encodeSongs(content.recentlyTrending)).put("tailoredSongs", encodeSongs(content.tailoredSongs))
-            .put("chartPlaylists", encodePlaylists(content.chartPlaylists))
-            .put("radarPlaylists", encodePlaylists(content.radarPlaylists)).put("personalPlaylists", encodePlaylists(content.personalPlaylists))
-            .put("regionalSongs", encodeSongs(content.regionalSongs)).put("roamingSongs", encodeSongs(content.roamingSongs))
-            .put("similarSongs", encodeSongs(content.similarSongs)).put("podcasts", encodeHomePodcasts(content.podcasts)) }
+        writeJson(File(directory, "home_${safeCacheKey(cacheKey)}.json")) { encodeNeteaseHomeContent(content) }
     }
+
+    internal suspend fun loadLegacyHomeSection(cacheKey: String): CachedHomeSection<NeteaseHomeContent>? {
+        val file = File(directory, "home_${safeCacheKey(cacheKey)}.json")
+        return readJson(file) {
+            CachedHomeSection(decodeNeteaseHomeContent(it).copy(playlists = emptyList()), file.lastModified(), "", emptyMap())
+        }
+    }
+
+    internal suspend fun <T> loadHomeSection(key: String, decode: (JSONObject) -> T): CachedHomeSection<T>? =
+        readJson(homeSectionFile(key)) {
+            val palettes = it.optJSONObject("palettes") ?: JSONObject()
+            CachedHomeSection(
+                value = decode(it.getJSONObject("content")),
+                savedAtMillis = it.getLong("savedAt"),
+                localDay = it.getString("day"),
+                palettes = palettes.keys().asSequence().associateWith(palettes::getString),
+            )
+        }
+
+    internal suspend fun <T> saveHomeSection(key: String, entry: CachedHomeSection<T>, encode: (T) -> JSONObject) {
+        withContext(Dispatchers.IO) {
+            directory.mkdirs()
+            val file = android.util.AtomicFile(homeSectionFile(key))
+            val data = JSONObject()
+                .put("content", encode(entry.value))
+                .put("day", entry.localDay)
+                .put("savedAt", entry.savedAtMillis)
+                .put("palettes", JSONObject(entry.palettes))
+            val output = file.startWrite()
+            try {
+                output.write(data.toString().encodeToByteArray())
+                file.finishWrite(output)
+            } catch (error: Exception) {
+                file.failWrite(output)
+                throw error
+            }
+            pruneCache()
+        }
+    }
+
+    internal suspend fun <T> withHomeSectionLock(key: String, action: suspend () -> T): T =
+        homeSectionLocks[Math.floorMod(homeSectionFile(key).hashCode(), homeSectionLocks.size)].withLock { action() }
+
+    internal suspend fun deleteHomeSection(key: String) = withContext(Dispatchers.IO) {
+        android.util.AtomicFile(homeSectionFile(key)).delete()
+    }
+
+    private fun homeSectionFile(key: String) = File(directory, "home_section_${safeCacheKey(key)}.json")
 
     private fun exploreFile(key: String) = File(directory, "explore_${safeCacheKey(key)}.json")
 
@@ -140,7 +170,6 @@ class NeteaseLibraryCache internal constructor(
         }
         pruneCache()
     }
-
     /**
      * 清理缓存目录里的「瞬态」文件：home / explore / playlist 这类随浏览、刷新反复落盘
      * 的文件。
@@ -161,7 +190,7 @@ class NeteaseLibraryCache internal constructor(
      */
     @Suppress("MemberVisibilityCanBePrivate")
     internal fun pruneCache() {
-        val files = directory.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") }.orEmpty()
+        val files = directory.listFiles()?.filter { it.isFile && it.extension == "json" }.orEmpty()
         // Favorites snapshots must survive pruning (they are expensive to rebuild
         // and a lost snapshot looks like the user's library disappeared).
         val library = files.filter { it.name.startsWith("library_") }
@@ -190,6 +219,7 @@ class NeteaseLibraryCache internal constructor(
         private val refreshedPlaylists = mutableSetOf<Long>()
         private val refreshedHomes = mutableSetOf<String>()
         private val exploreLocks = Array(64) { Mutex() }
+        private val homeSectionLocks = Array(32) { Mutex() }
         private val exploreCapacity = Semaphore(2)
         private val rateLimitedAt = mutableMapOf<File, Long>()
 
@@ -278,11 +308,11 @@ private fun decodePlaylistDetail(value: JSONObject): NeteasePlaylistDetail {
     )
 }
 
-private fun encodePlaylists(values: List<NeteasePlaylistSummary>) = JSONArray().apply {
+internal fun encodePlaylists(values: List<NeteasePlaylistSummary>) = JSONArray().apply {
     values.forEach { put(encodePlaylist(it)) }
 }
 
-private fun decodePlaylists(values: JSONArray) = buildList {
+internal fun decodePlaylists(values: JSONArray) = buildList {
     for (index in 0 until values.length()) {
         values.optJSONObject(index)?.let { add(decodePlaylist(it)) }
     }
@@ -311,7 +341,7 @@ private fun decodePlaylist(value: JSONObject) = NeteasePlaylistSummary(
     specialType = value.optInt("specialType", -1).takeIf { it >= 0 },
 )
 
-private fun encodeSongs(values: List<SearchSong>) = JSONArray().apply {
+internal fun encodeSongs(values: List<SearchSong>) = JSONArray().apply {
     values.forEach { song ->
         put(
             JSONObject()
@@ -325,7 +355,7 @@ private fun encodeSongs(values: List<SearchSong>) = JSONArray().apply {
     }
 }
 
-private fun decodeSongs(values: JSONArray) = buildList {
+internal fun decodeSongs(values: JSONArray) = buildList {
     for (index in 0 until values.length()) {
         val song = values.optJSONObject(index) ?: continue
         add(
@@ -374,3 +404,25 @@ private fun safeCacheKey(value: String): String =
     MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
         .joinToString("") { "%02x".format(it) }
 private fun JSONObject.optNullableString(name: String): String? = if (isNull(name)) null else optString(name).takeIf(String::isNotBlank)
+
+internal fun decodeNeteaseHomeContent(value: JSONObject) = NeteaseHomeContent(
+    playlists = decodePlaylists(value.optJSONArray("playlists") ?: JSONArray()),
+    newSongs = decodeSongs(value.optJSONArray("newSongs") ?: JSONArray()),
+    recentlyTrending = decodeSongs(value.optJSONArray("recentlyTrending") ?: JSONArray()),
+    tailoredSongs = decodeSongs(value.optJSONArray("tailoredSongs") ?: JSONArray()),
+    chartPlaylists = decodePlaylists(value.optJSONArray("chartPlaylists") ?: JSONArray()),
+    radarPlaylists = decodePlaylists(value.optJSONArray("radarPlaylists") ?: JSONArray()),
+    personalPlaylists = decodePlaylists(value.optJSONArray("personalPlaylists") ?: JSONArray()),
+    regionalSongs = decodeSongs(value.optJSONArray("regionalSongs") ?: JSONArray()),
+    roamingSongs = decodeSongs(value.optJSONArray("roamingSongs") ?: JSONArray()),
+    similarSongs = decodeSongs(value.optJSONArray("similarSongs") ?: JSONArray()),
+    podcasts = decodeHomePodcasts(value.optJSONArray("podcasts") ?: JSONArray()),
+)
+
+internal fun encodeNeteaseHomeContent(content: NeteaseHomeContent) = JSONObject()
+    .put("playlists", encodePlaylists(content.playlists)).put("newSongs", encodeSongs(content.newSongs))
+    .put("recentlyTrending", encodeSongs(content.recentlyTrending)).put("tailoredSongs", encodeSongs(content.tailoredSongs))
+    .put("chartPlaylists", encodePlaylists(content.chartPlaylists))
+    .put("radarPlaylists", encodePlaylists(content.radarPlaylists)).put("personalPlaylists", encodePlaylists(content.personalPlaylists))
+    .put("regionalSongs", encodeSongs(content.regionalSongs)).put("roamingSongs", encodeSongs(content.roamingSongs))
+    .put("similarSongs", encodeSongs(content.similarSongs)).put("podcasts", encodeHomePodcasts(content.podcasts))

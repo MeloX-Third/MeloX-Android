@@ -174,6 +174,7 @@ import com.lladlam.melox.core.update.MeloXForcedUpdate
 import com.lladlam.melox.core.update.MeloXRelease
 import com.lladlam.melox.core.update.MeloXDevCommit
 import com.lladlam.melox.core.update.MeloXUpdateClient
+import com.lladlam.melox.playback.OpenPlayerOnPlayKey
 import com.lladlam.melox.playback.PlaybackCommands
 import com.lladlam.melox.playback.MeloXAutoMixFadeCurve
 import com.lladlam.melox.playback.MeloXAutoMixDiagnostics
@@ -2138,6 +2139,14 @@ private fun PlaybackSettings(context: android.content.Context) {
     val qualityOptions = MusicQuality.entries.map { it to it.displayLabel() }
     var volumeMode by remember { mutableStateOf(MeloXSettingsRuntime.volumeControlMode) }
     SettingsGlassGroup {
+        SettingsToggleRow(
+            context,
+            stringResource(R.string.settings_open_player_on_play),
+            OpenPlayerOnPlayKey,
+            true,
+            stringResource(R.string.settings_open_player_on_play_note),
+            grouped = true,
+        )
         MeloXSettingsDropdown(
             title = stringResource(R.string.settings_playback_quality),
             selected = quality,
@@ -3548,6 +3557,7 @@ private fun ContentSettings(context: android.content.Context) {
         )
         SettingsToggleRow(context, stringResource(R.string.settings_content_hq_playlists), "content_high_quality_playlist", true, grouped = true)
         SettingsToggleRow(context, stringResource(R.string.settings_content_play_count), "content_playlist_play_count", true, grouped = true)
+        SettingsToggleRow(context, stringResource(R.string.sonify_library_netease_favorite_playlists), "content_netease_favorite_playlists", false, grouped = true)
         SettingsExternalToggleRow(
             title = stringResource(R.string.settings_content_cross_provider),
             value = crossProviderFallback,

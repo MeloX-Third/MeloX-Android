@@ -14,11 +14,10 @@ import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop as glasmio
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition as glasmioTrackBackdropPosition
 
 import com.lladlam.melox.ui.layout.LocalMeloXListDetail
+import com.lladlam.melox.ui.layout.MeloXAdaptiveDetail
 import com.lladlam.melox.ui.layout.rememberMeloXDetailSelection
 import com.lladlam.melox.core.music.provider.loadAllMusicPages
 
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.interaction.InteractionSource
@@ -72,7 +71,6 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Easing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.fadeIn
@@ -94,7 +92,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.Modifier
@@ -112,7 +110,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
+import com.lladlam.melox.ui.animation.PlaylistArtworkAnchor
 import androidx.compose.ui.layout.onGloballyPositioned
+import com.lladlam.melox.ui.animation.PlaylistArtworkSource
+import com.lladlam.melox.ui.animation.rememberPlaylistArtworkAnchor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -154,23 +155,23 @@ import com.lladlam.melox.core.music.provider.HomeFeedCapability
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
 import com.lladlam.melox.core.music.provider.MeloXLegacyUiBridge
 import com.lladlam.melox.core.music.provider.PlaylistCapability
+import com.lladlam.melox.core.music.provider.ProviderAccountManager
 import com.lladlam.melox.core.music.provider.RankingCapability
 import com.lladlam.melox.core.music.provider.UserLibraryCapability
 import com.lladlam.melox.core.recommendation.LocalRecommendationStore
 import com.lladlam.melox.playback.PlaybackCommands
 import com.lladlam.melox.playback.ProviderPlaybackCommands
+import com.lladlam.melox.ui.animation.PlaylistLayer
+import com.lladlam.melox.ui.animation.PlaylistLayers
+import com.lladlam.melox.ui.animation.PlaylistLayerSurface
+import com.lladlam.melox.ui.animation.MeloXPlaylistSlidePage
+import com.lladlam.melox.ui.animation.PlaylistBackScope
+import com.lladlam.melox.ui.animation.rememberPlaylistLayers
 import com.lladlam.melox.ui.animation.MeloXMotion
 import com.lladlam.melox.ui.animation.boundsInRootUnclipped
 import com.lladlam.melox.ui.animation.MeloXPageBoundsTransform
 import com.lladlam.melox.ui.animation.MeloXPageSpec
-import com.lladlam.melox.ui.MeloXInterruptiblePage
 import com.lladlam.melox.ui.MeloXSlideShapeCache
-import com.lladlam.melox.ui.meloXQuantizedScale
-import com.lladlam.melox.ui.animation.cardExpandSpecMillis
-import com.lladlam.melox.ui.animation.meloXFallbackReturnSpec
-import com.lladlam.melox.ui.animation.meloXReturnCornerSpec
-import com.lladlam.melox.ui.animation.meloXPageCornerSpec
-import com.lladlam.melox.ui.animation.meloXSettledMillis
 import com.lladlam.melox.ui.account.MeloXAccountActivity
 import com.lladlam.melox.ui.account.ProviderAccountHomeScreen
 import com.lladlam.melox.ui.collection.MeloXCollectionDetailActivity
@@ -187,8 +188,8 @@ import com.lladlam.melox.ui.glass.MeloXIosTopBar
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.MeloXSymbolVariant
-import com.lladlam.melox.ui.library.MeloXDetailPalette
-import com.lladlam.melox.ui.library.MeloXDetailPaletteProvider
+import com.lladlam.melox.ui.library.LocalMeloXHomeArtworkPalettes
+import com.lladlam.melox.ui.library.PrewarmPlaylistArtworkPalette
 import com.lladlam.melox.ui.player.MeloXFlowingLightBackdrop
 import com.lladlam.melox.ui.podcast.MeloXPodcastScreen
 import com.lladlam.melox.ui.library.MeloXUnifiedPlaylistDetailScreen
@@ -210,12 +211,10 @@ import com.lladlam.melox.ui.meloXPageRecede
 import com.lladlam.melox.ui.layout.rememberMeloXStableStatusBarHeight
 import com.lladlam.melox.ui.layout.rememberMeloXWindowInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.collect
 
 private val Accent = Color(0xFFFF3147)
@@ -260,10 +259,6 @@ private val EXPLORE_HEADER_COLLAPSED =
     ExploreHeaderTopInsetCollapsed + ExploreTitleBlockCollapsed + ExploreTitleGapCollapsed + ExploreTabsBlock
 // 折叠行程（滚动距离）：越大折叠越「绵」，与标题/标签的视觉缩放解耦。
 private val EXPLORE_COLLAPSE_SCROLL = 120.dp
-
-// 首页/发现页覆盖层过渡的收尾余量：动画时长之外再留一点，等 sharedElement 的
-// overlay 层真正收干净，再解锁并放开卡片。给少了会在切换瞬间看到 overlay 残影。
-private const val DiscoveryOverlaySettleMillis = 60L
 
 /** Home cards animate/press via navigation and haptics; disable the rectangular ripple. */
 private object HomeNoIndication : IndicationNodeFactory {
@@ -438,43 +433,31 @@ private fun NeteaseHomeDataScreen(
     val onDetailSelected = rememberMeloXDetailSelection()
     val hostContext = LocalContext.current
     val context = LocalContext.current.applicationContext
-    val cache = remember(context) { NeteaseLibraryCache(context) }
-    val client by remember(context) {
-        lazy { NeteaseLibraryClient({ NeteaseSessionStore.readCookie(context) }, context = context.applicationContext) }
-    }
     val scope = rememberCoroutineScope()
     val session = rememberNeteaseSessionStore()
-    var content by rememberRetainedPageState(session.cookie, MeloXSettingsRuntime.musicArea, MeloXSettingsRuntime.podcastsEnabled) { mutableStateOf<NeteaseHomeContent?>(null) }
-    var refreshing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val area = MeloXSettingsRuntime.musicArea
+    val podcasts = MeloXSettingsRuntime.podcastsEnabled
+    val homeFeeds = remember(context, session.cookie) { NeteaseHomeFeeds(context, session.cookie) }
+    val client = homeFeeds.client
+    val regularHome = remember(homeFeeds, area, podcasts) { homeFeeds.regular(area, podcasts) }
+    var regularSnapshot by rememberRetainedPageState(session.cookie, area, podcasts) { mutableStateOf<PreparedHomeSection<NeteaseHomeContent>?>(null) }
+    var dailySnapshot by rememberRetainedPageState(session.cookie) { mutableStateOf<PreparedHomeSection<List<NeteasePlaylistSummary>>?>(null) }
+    var dailySongsSnapshot by rememberRetainedPageState(session.cookie) { mutableStateOf<PreparedHomeSection<List<SearchSong>>?>(null) }
+    var refreshing by remember(regularHome) { mutableStateOf(false) }
+    var error by remember(regularHome) { mutableStateOf<String?>(null) }
+    var refreshGeneration by remember(regularHome) { mutableStateOf(0) }
+    val homePalettes = remember(regularSnapshot, dailySnapshot, dailySongsSnapshot) {
+        regularSnapshot?.palettes.orEmpty() + dailySnapshot?.palettes.orEmpty() + dailySongsSnapshot?.palettes.orEmpty()
+    }
     var selectedCollection by rememberSaveable(stateSaver = DiscoveryCollectionSaver) { mutableStateOf(restoreLastCollection(context)) }
-    // 内容与可见性分开持有：返回时只把 selectedCollection 置空（让列表卡片重新进入过渡），
-    // overlayCollection 保留，退出过渡期间详情仍被组合 → 封面才能一镜到底地 morph 回卡片。
-    var overlayCollection by remember { mutableStateOf<DiscoveryCollection?>(null) }
-    // Activity/process recreation restores selectedCollection; the transient
-    // overlay content must be repopulated or the detail would render nothing.
-    LaunchedEffect(selectedCollection) {
-        if (selectedCollection != null && overlayCollection == null) {
-            overlayCollection = selectedCollection
-        }
-        rememberLastCollection(context, selectedCollection)
-    }
+    LaunchedEffect(selectedCollection) { rememberLastCollection(context, selectedCollection) }
     var songList by rememberSaveable(stateSaver = HomeSongListSaver) { mutableStateOf<HomeSongList?>(null) }
-    // 「每日推荐 / 热歌榜 / 私人雷达」歌单页的内容持有物。与 selectedCollection 同理：
-    // 可见性看 songList（返回时置空，让底下首页复位），内容另存 overlaySongList、返回时不清。
-    // 两边共用一个 state 的话，返回瞬间 content lambda 取到的是 null，AnimatedVisibility
-    // 的退场过渡在演一个空壳 ⇒ 观感就是「没有返回动画」。
-    var overlaySongList by remember { mutableStateOf<HomeSongList?>(null) }
-    LaunchedEffect(songList) {
-        if (songList != null && overlaySongList == null) overlaySongList = songList
-    }
     var activeAction by remember { mutableStateOf<String?>(null) }
     // Reopening a loaded quick action (daily/ranked/radar) must not depend on a
     // second upstream request: the first request may be rate-limited by NetEase.
     var quickActionCache by rememberRetainedPageState(session.cookie) { mutableStateOf<Map<String, List<SearchSong>>>(emptyMap()) }
     var localRecommendations by rememberRetainedPageState { mutableStateOf(emptyList<com.lladlam.melox.core.recommendation.LocalRecommendationItem>()) }
     var localCandidates by rememberRetainedPageState { mutableStateOf(emptyList<MusicTrack>()) }
-    val homeCacheKey = "${session.cookie.hashCode()}_${MeloXSettingsRuntime.musicArea}_${MeloXSettingsRuntime.podcastsEnabled}"
 
     // A request running during recreation was cancelled; the restored skeleton
     // must not stay "loaded but empty" forever.
@@ -485,11 +468,12 @@ private fun NeteaseHomeDataScreen(
         restoredSongListRetry = true
         val action = list.title
         if (action !in HomeSongListActions) return@LaunchedEffect
-        songList = list.copy(loading = true)
+        val pending = list.copy(loading = true)
+        songList = pending
         scope.launch {
             val songs = runCatching {
                 when (action) {
-                    "每日推荐" -> client.dailyRecommendedSongs()
+                    "每日推荐" -> homeFeeds.refreshDailySongs().also { dailySongsSnapshot = it }.value
                     "热歌榜" -> client.hotSongs()
                     "私人雷达" -> {
                         val uid = session.profile?.userId ?: throw IllegalStateException("请先登录网易云音乐")
@@ -500,54 +484,75 @@ private fun NeteaseHomeDataScreen(
                     else -> emptyList()
                 }
             }.getOrElse { emptyList() }
-            val current = songList ?: return@launch
+            val current = songList?.takeIf { it === pending } ?: return@launch
             val updated = if (songs.isEmpty()) {
                 current.copy(loading = false)
             } else {
-                current.copy(loading = false, songs = songs, subtitle = "网易云音乐 · ${songs.size} 首歌曲")
+                current.copy(loading = false, songs = songs, artworkUrl = songs.firstOrNull()?.artworkUrl, subtitle = "网易云音乐 · ${songs.size} 首歌曲")
             }
             songList = updated
-            overlaySongList = updated
-            if (songs.isNotEmpty()) quickActionCache = quickActionCache + (action to songs)
+            if (action != "每日推荐" && songs.isNotEmpty()) quickActionCache = quickActionCache + (action to songs)
         }
     }
 
-    fun refresh(forceServer: Boolean = false) {
-        if (refreshing) return
-        scope.launch {
-            refreshing = true
-            runCatching {
-                if (session.isLoggedIn && session.profile == null) session.refreshProfile(force = true)
-                withContext(Dispatchers.IO) {
-                    client.homeContent(
-                        area = MeloXSettingsRuntime.musicArea,
-                        userId = session.profile?.userId,
-                        podcastsEnabled = MeloXSettingsRuntime.podcastsEnabled,
-                        refresh = forceServer,
-                    )
-                }
-            }.onSuccess {
-                content = it
-                cache.saveHomeContent(homeCacheKey, it)
-                error = null
-            }.onFailure { error = it.message ?: "首页加载失败" }
-            refreshing = false
-        }
+    fun refresh() {
+        if (!refreshing) refreshGeneration++
     }
 
-    LaunchedEffect(homeCacheKey) {
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        session.reloadFromStorage()
+        refresh()
+    }
+    LaunchedEffect(context) {
         val localData = withContext(Dispatchers.IO) {
             LocalRecommendationStore.readRecommendations(context) to
                 LocalRecommendationStore.readCandidateTracks(context)
         }
         localRecommendations = localData.first
         localCandidates = localData.second
-        if (content == null) content = cache.loadHomeContent(homeCacheKey)
-        if (session.isLoggedIn) session.refreshProfile()
-        if (content == null || NeteaseLibraryCache.beginHomeColdStartRefresh(homeCacheKey, cache.cacheDir)) refresh(false)
+    }
+    LaunchedEffect(regularHome, refreshGeneration) {
+        refreshing = true
+        error = null
+        try {
+            coroutineScope {
+                launch {
+                    if (dailySnapshot == null) dailySnapshot = homeFeeds.recommendations.cached()
+                    loadHomeResult { homeFeeds.refreshRecommendations() }
+                        .onSuccess { dailySnapshot = it }
+                        .onFailure { if (dailySnapshot == null) error = it.message ?: "每日推荐加载失败" }
+                }
+                launch {
+                    if (!session.isLoggedIn) return@launch
+                    if (dailySongsSnapshot == null) dailySongsSnapshot = homeFeeds.dailySongs.cached()
+                    loadHomeResult { homeFeeds.refreshDailySongs() }.onSuccess { dailySongsSnapshot = it }
+                }
+                launch {
+                    if (regularSnapshot == null) regularSnapshot = regularHome.cached()
+                    loadHomeResult {
+                        if (session.isLoggedIn) session.refreshProfile()
+                        regularHome.refresh {
+                            client.homeContent(
+                                area = area,
+                                userId = session.profile?.userId,
+                                podcastsEnabled = podcasts,
+                                refresh = refreshGeneration > 0,
+                                includeRecommendedPlaylists = false,
+                            )
+                        }
+                    }.onSuccess { regularSnapshot = it }
+                        .onFailure { if (regularSnapshot == null) error = it.message ?: "首页加载失败" }
+                }
+            }
+        } finally {
+            refreshing = false
+        }
     }
 
-    val blocks = content?.let { value ->
+    val content = regularSnapshot?.value
+    val dailyPlaylists = dailySnapshot?.value.orEmpty()
+    val blocks = if (content == null && dailySnapshot == null) null else {
+        val value = content ?: NeteaseHomeContent(emptyList(), emptyList())
         buildList<HomeBlock> {
             if (localRecommendations.isNotEmpty()) {
                 val orderedCandidates = localRecommendations.mapNotNull { recommendation ->
@@ -560,8 +565,8 @@ private fun NeteaseHomeDataScreen(
             MeloXSettingsRuntime.homeSectionOrder.forEach { section ->
                 when (section) {
                     "QuickActions" -> if (MeloXSettingsRuntime.homeQuickActionsEnabled) add(HomeBlock.QuickActions)
-                    "Playlists" -> if (MeloXSettingsRuntime.homePlaylistsEnabled && value.playlists.isNotEmpty()) {
-                        add(HomeBlock.Collections(stringResource(R.string.home_action_daily), stringResource(R.string.home_pull_to_refresh), value.playlists.map { DiscoveryCollection.Netease(it) }))
+                    "Playlists" -> if (MeloXSettingsRuntime.homePlaylistsEnabled && dailyPlaylists.isNotEmpty()) {
+                        add(HomeBlock.Collections(stringResource(R.string.home_action_daily), stringResource(R.string.home_pull_to_refresh), dailyPlaylists.map { DiscoveryCollection.Netease(it) }))
                     }
                     "NewSongs" -> if (MeloXSettingsRuntime.homeNewSongsEnabled && value.newSongs.isNotEmpty()) {
                         add(HomeBlock.Tracks(stringResource(R.string.home_for_you), stringResource(R.string.home_new_songs), value.newSongs.map { DiscoveryTrack.Netease(it) }))
@@ -591,58 +596,13 @@ private fun NeteaseHomeDataScreen(
             subtitle = profile.signature
                 ?.takeUnless { it.isBlank() || it.equals("null", ignoreCase = true) }
                 ?: stringResource(R.string.home_profile_subtitle),
-            onClick = { MeloXAccountActivity.launch(hostContext, profile.userId) },
+            onClick = { MeloXAccountActivity.launch(hostContext, profile.userId, isOwnProfile = true) },
         )
     }
 
     SharedTransitionLayout(Modifier.fillMaxSize()) {
         val sharedScope = this
 
-        // 详情页 hero 的封面位图是否已经可以画。**展开动画等它**（见下面 expansionState）：
-        // 详情页是点开才组合的，hero 的 AsyncImage 要走一次异步解码；不等就会出现
-        // 「点下去先变一块灰、再长出页面」——用户 2026-11-08：「不是从那个地方展开」。
-        // 点卡时清零，hero 图就绪（成功/失败）后置 true。
-        var detailArtworkReady by remember { mutableStateOf(false) }
-
-        // ── 首页歌单卡「展开成全屏」的唯一驱动源（Apple Music 式，2026-11-08）────────
-        // 0 = 还贴在首页上的那张卡；1 = 已经铺满全屏。
-        //   · 源卡（CollectionCard）把封面矩形报给 host，详情根自己用 `graphicsLayer`
-        //     从这个矩形补间到整屏（不再走 sharedBounds，见详情页里那段注释）；
-        //   · 圆角三段（用户 2026-11-08 定）：14dp → 线性放大 → 过半切系统屏幕圆角
-        //     → 铺平结束立刻直角。全部在详情页的 layer 阶段算，本 host 不参与。
-        // ⚠ 时间规格必须用 meloXPageCornerSpec()：与 boundsTransform **逐字同源**
-        //   （同一条 meloXPageMillis() + 同一个私有 MeloXPageEasing）。换 Material 的
-        //   FastOutSlowInEasing 会让「圆角抹平」和「边界长大」不同拍，像两条动画。
-        // 2026-12-16：详情页**封面已滚出可见区**时走降级路径（整页缩小 + 交叉淡化），
-        // 这时要立刻把源卡放出来，否则淡化期间那块是空的、只能等动画结束才 pop。
-        // ⚠ 声明必须在 `expansionState` 之前：降级收回要按它切换时长规格（见下）。
-        var revealSourceCard by remember { mutableStateOf(false) }
-        // ⚠⚠ **保持 State（不要 `by` 展开成 Float）**：详情页的圆角裁剪在 Draw 阶段读它，
-        //   一旦在这里读值就会把整个首页 host 拖进「每帧重组」，展开首帧必掉。
-        val expansionState = animateFloatAsState(
-            // ⚠ 目标是「选中 **且** 详情 hero 的封面已经能画」才置 1。
-            //   否则动画会在详情页还在解封面位图时先跑起来 —— 开头几帧窗口里是占位灰块，
-            //   看起来就不是「从那张卡展开」。等图就位 ⇒ 第一帧画面 = 源卡本身。
-            targetValue = if (selectedCollection != null && detailArtworkReady) 1f else 0f,
-            // 2026-12-17「回退，只保留过冲」：展开仍 330ms tween（已验收，别动）；
-            //   两条收回（普通 330 / 无封面降级 450）回到 tween 时长，只把曲线换成
-            //   「尾段过冲」（[MeloXReturnOvershootEasing]，≈1.5% 的 settle 余韵）——
-            //   不要 spring 的时长/手感。
-            animationSpec = when {
-                selectedCollection != null -> meloXPageCornerSpec()   // 展开：无过冲
-                revealSourceCard -> meloXFallbackReturnSpec()          // 降级收回：450 + 过冲
-                else -> meloXReturnCornerSpec()                        // 普通收回：330 + 过冲
-            },
-            label = "home-collection-expansion",
-        )
-        // 保底：图挂了 / 没有封面 / 回调没来 —— 最多等 [MeloXExpandArtworkWaitMillis] 就照常开始，
-        // 绝不把页面锁在 0（那是「点了没反应」，比一次占位灰更糟）。
-        LaunchedEffect(selectedCollection) {
-            if (selectedCollection != null && !detailArtworkReady) {
-                delay(MeloXExpandArtworkWaitMillis)
-                detailArtworkReady = true
-            }
-        }
         // 源卡只给**常量**起始圆角：它在 350ms 内 alpha→0，圆角变化肉眼不可见；
         // 换成逐帧 Dp 会让 LazyColumn 里每张卡都重组，得不偿失。
         // 🔴 2026-12-16：AM（Sonify）外观的首页卡是 150dp 方图 + 7dp 圆角 ⇒ 起始圆角
@@ -654,86 +614,16 @@ private fun NeteaseHomeDataScreen(
         }
         // 点击那一刻被点卡片的**封面矩形**（root 坐标）—— 详情页展开动画的起点。
         // 只在点击时写一次（同帧与 selectedCollection 一起生效），不参与逐帧动画。
-        var cardStartBounds by remember { mutableStateOf(Rect.Zero) }
+        var cardSource by remember { mutableStateOf<PlaylistArtworkSource?>(null) }
         // 2026-12-17：点击那一刻被点卡片的**整卡矩形**（root 坐标）—— 降级收回时
         // 「源卡接回」飞行归位的终点（落定帧与首页卡逐像素对齐）。
         var cardHomeBounds by remember { mutableStateOf(Rect.Zero) }
         // 宿主根原点 / 尺寸（飞行源卡层定位用；同帧只写一次，不参与逐帧动画）。
         var hostOrigin by remember { mutableStateOf(Offset.Zero) }
         var hostSize by remember { mutableStateOf(IntSize.Zero) }
-        // 「展开窗口已经离开源卡」——动画进行中把源卡自己的封面藏掉，否则会同时出现两份同样的
-        // 封面（窗口一份、原位一份）。⚠ 用 `derivedStateOf` 收敛成布尔：直接读
-        // `expansionState.value` 会把整个首页 host 拖进每帧重组（见上面那行注释）。
-        // 门限 0.001：`e = 0` 那帧窗口正好盖在源卡上，此刻切换看不出；收回时最后同样看不出。
-        val expandWindowAway by remember {
-            derivedStateOf { expansionState.value > 0.001f }
-        }
-        // 被提起来的那张卡的 key。点击时写入、动画结束清空 —— 不能跟着 `selectedCollection`
-        // 走（返回时它立刻为 null，收回途中源卡封面会提前回来 = 两张同图）。
-        var expandArtworkKey by remember { mutableStateOf<String?>(null) }
-        // 收回到位（progress 回 0）才释放；此刻窗口正好落回源卡矩形，切换看不出来。
-        LaunchedEffect(expandWindowAway) {
-            if (!expandWindowAway) {
-                expandArtworkKey = null
-                revealSourceCard = false
-            }
-        }
-        // 2026-12-17（用户：「文字就在原地，参与的只有卡片」）：
-        //   · 首页那张卡在动画期间**只隐藏封面**（`artworkHidden`），文字（标题/副标题/播放量）
-        //     全程常驻原位、alpha 恒 1 —— 不隐藏、不淡入、不跟随；
-        //   · 判据统一：动画在跑（窗口不在原位，`expandWindowAway`）就隐藏首页封面 ——
-        //     展开窗口飞离 / 降级收回飞行两条路共用；落定（`expandWindowAway=false`）同一帧恢复。
-        val sourceArtworkHiddenKey =
-            if (expandWindowAway && expandArtworkKey != null) expandArtworkKey else null
-
-        // 覆盖层内容生命周期：只做「退场跑完再释放 overlayCollection」——
-        // 退场期间详情子树仍在组合，封面才有机会一镜到底 morph 回卡片。
-        // ⚠ 不再上锁/排队：退出途中再点卡会让 selectedCollection 立刻变非空 ⇒ 本 effect 被
-        //   取消重启，内容不被清、直接续上；滑动改向由 MeloXInterruptiblePage 的弹簧接管。
-        LaunchedEffect(selectedCollection) {
-            if (selectedCollection == null && overlayCollection != null) {
-                // 🔴 等收回补间**真的跑完**再释放内容 —— 不要用固定时长去猜（2026-11-09）。
-                //   旧写法是 `delay(meloXSettledMillis(PageExitMillis, 60))`：这条 delay 用
-                //   协程里的 `MotionDurationScale` 折算，而 Compose 补间走的是动画自己的
-                //   scale，两者并不保证同一个值。实测（logcat MXFLASH）delay 到点时补间
-                //   还剩 73ms ⇒ 窗口先被摘掉、源卡封面却还藏着 ⇒ 落定后整整 4 帧空白，
-                //   用户口径就是「返回时会闪一下」（22fps 录屏 rc3/098~101）。
-                //   `expandWindowAway` 是收回进度的派生布尔：它变 false = 窗口已经收敛回
-                //   源卡矩形，同一帧源卡封面也恢复（见上面 `sourceArtworkHiddenKey`），
-                //   再留一点让重组落定，卸载就一定发生在恢复之后。
-                //   ⚠ 必须有超时兜底：任何原因让它停在 true（补间被取消等）都不能把内容锁死。
-                withTimeoutOrNull(1_500L) {
-                    snapshotFlow { expandWindowAway }.first { !it }
-                }
-                delay(DiscoveryOverlaySettleMillis)
-                overlayCollection = null
-            }
-        }
-        // 歌单页退场跑完再释放内容，理由同 overlayCollection。
-        LaunchedEffect(songList) {
-            if (songList == null && overlaySongList != null) {
-                // songList 走整页 push（MeloXPageSpec，350ms），不是卡片展开那条曲线 ⇒ 保持原时长。
-                delay(meloXSettledMillis(MeloXMotion.PageExitMillis, DiscoveryOverlaySettleMillis))
-                overlaySongList = null
-            }
-        }
-        // ⚠ **hero push 时旧页也左移让出 1/3**（2026-10-02）：与推入页走同一条弹簧
-        //   （[meloXPagePushSpec] / [MeloXPageSpec] 同参数）⇒ 两页严格互补，
-        //   观感与「无 hero 的整页推入」完全一致，区别只是多了一个封面 morph。
-        //   ⚠ 旧页位移必须走 [meloXPageRecede] 的**布局期** place：共享元素 morph 的 bounds
-        //     取自 lookahead 布局坐标，走 graphicsLayer 的话封面不跟随、半路与卡片脱开。
-        val homeRecede = remember { Animatable(0f) }
-        // ⚠ 2026-11-08：**只有列表页（songList）**才让旧页左移。
-        //   歌单卡片现在是「原地长大铺满全屏」（sharedBounds）：旧页若同时左移，
-        //   卡片的**源矩形每帧都在变** ⇒ 展开落点一路漂，读成「一边长大一边往左滑」。
-        //   卡片展开期间首页必须**完全不动**，展开才是唯一的一条动效。
-        //   （2026-10-18 那条「列表页也要左移」的修复保留：songList 仍走老路径。）
-        val homeCollectionOpen = songList != null
-        LaunchedEffect(homeCollectionOpen) {
-            val target = if (homeCollectionOpen) 1f else 0f
-            if (homeRecede.value == target) return@LaunchedEffect // 首帧 / 已到位：不重播
-            homeRecede.animateTo(target, MeloXPageSpec)
-        }
+        val expansionState = rememberDiscoveryLayers(selectedCollection, cardSource, cardHomeBounds, homeCardCorner)
+        val sourceArtworkHiddenKeys = expansionState.hiddenArtwork()
+        val homeRecede = rememberPlaylistLayers(songList, songList?.title)
         // ── 背景页下沉：`e = 0` 是首页原样，`e = 1` 是退到后面一层 ────────────────────
         // 卡片封面被「拎起来」铺满全屏的同时，首页整层缩小 + 起圆角 + 下移，四周露出舞台底。
         // 全部是 `e`（= 详情页展开补间）的**纯函数**，见 [MeloXBackgroundSinkScale] 的说明。
@@ -769,7 +659,7 @@ private fun NeteaseHomeDataScreen(
                 val t = (e / MeloXBackgroundSinkCornerSpan).coerceIn(0f, 1f)
                 val cornerPx = MeloXBackgroundSinkCorner.toPx() * (t * t * (3f - 2f * t))
                 clip = cornerPx > 0.5f
-                if (clip) shape = backdropShape.of(cornerPx, meloXQuantizedScale(sunk))
+                if (clip) shape = backdropShape.of(cornerPx, sunk)
             },
         ) {
         CompositionLocalProvider(LocalIndication provides HomeNoIndication) {
@@ -779,7 +669,7 @@ private fun NeteaseHomeDataScreen(
             blocks = blocks,
             refreshing = refreshing,
             error = error,
-            onRefresh = { refresh(true) },
+            onRefresh = ::refresh,
             onOpenSettings = onOpenSettings,
             activeAction = activeAction,
             onQuickAction = quickAction@ { action ->
@@ -810,20 +700,21 @@ private fun NeteaseHomeDataScreen(
                 //   **先把页面骨架推上去**，网络请求在页面里跑。原先是等 `client.*`
                 //   返回才推页 ⇒ 点下去没反应、要等一次网络往返才进得去（用户报障：
                 //   「点击要刷新过一会儿才进去」）。与歌单卡片「点下去即响应」同口径。
-                if (action in HomeSongListActions) {
-                    val pending = HomeSongList(
+                val pending = if (action in HomeSongListActions) {
+                    HomeSongList(
                         title = action,
                         subtitle = "网易云音乐",
                         artworkUrl = null,
                         songs = emptyList(),
                         loading = true,
-                    )
-                    onDetailSelected()
-                    songList = pending
-                    overlaySongList = pending
-                }
+                    ).also {
+                        onDetailSelected()
+                        songList = it
+                    }
+                } else null
                 scope.launch {
-                    quickActionCache[action]?.takeIf(List<SearchSong>::isNotEmpty)?.let { songs ->
+                    val cached = if (action == "每日推荐") null else quickActionCache[action]
+                    cached?.takeIf(List<SearchSong>::isNotEmpty)?.let { songs ->
                         if (action in HomeSongListActions) {
                             val list = HomeSongList(
                                 title = action,
@@ -831,20 +722,18 @@ private fun NeteaseHomeDataScreen(
                                 artworkUrl = songs.firstOrNull()?.artworkUrl,
                                 songs = songs,
                             )
-                            onDetailSelected()
-                            songList = list
-                            overlaySongList = list
+                            if (songList === pending) songList = list
                         } else {
                             songs.firstOrNull()?.let {
                                 PlaybackCommands.playQueue(context, songs, it.id, heartMode = action == "心动模式")
                             }
                         }
-                        activeAction = null
+                        if (activeAction == action) activeAction = null
                         return@launch
                     }
                     runCatching {
                         when (action) {
-                            "每日推荐" -> client.dailyRecommendedSongs()
+                            "每日推荐" -> homeFeeds.refreshDailySongs().also { dailySongsSnapshot = it }.value
                             "热歌榜" -> client.hotSongs()
                             "私人漫游" -> client.personalFm(explore = true)
                             "私人雷达" -> {
@@ -866,7 +755,7 @@ private fun NeteaseHomeDataScreen(
                             else -> emptyList()
                         }
                     }.onSuccess { songs ->
-                        if (songs.isNotEmpty()) quickActionCache = quickActionCache + (action to songs)
+                        if (action != "每日推荐" && songs.isNotEmpty()) quickActionCache = quickActionCache + (action to songs)
                         if (action in HomeSongListActions) {
                             // 已推入页面但结果是空的：把转圈换成提示，别停在那里。
                             val list = if (songs.isNotEmpty()) {
@@ -885,8 +774,7 @@ private fun NeteaseHomeDataScreen(
                                     error = "没有可播放的推荐歌曲",
                                 )
                             }
-                            songList = list
-                            overlaySongList = list
+                            if (songList === pending) songList = list
                         } else {
                             songs.firstOrNull()?.let {
                                 PlaybackCommands.playQueue(context, songs, it.id, heartMode = action == "心动模式")
@@ -903,37 +791,24 @@ private fun NeteaseHomeDataScreen(
                                 songs = emptyList(),
                                 error = message,
                             )
-                            songList = failed
-                            overlaySongList = failed
+                            if (songList === pending) songList = failed
                         } else {
                             error = message
                         }
                     }
-                    activeAction = null
+                    if (activeAction == action) activeAction = null
                 }
             },
             onCollection = {
                 onDetailSelected()
-                // 每张卡都要重新等自己的 hero 封面就位（见 detailArtworkReady 的说明）。
-                detailArtworkReady = false
-                // 立即写入，不排队：退场途中再点卡时由 MeloXInterruptiblePage 的弹簧在途改向
-                // （继承当前位移与速度），点下去即响应 —— 这正是「退出后能立刻点击」。
                 selectedCollection = it
-                overlayCollection = it
-                // 记下「是哪张卡的封面被提起来了」。⚠ 不能用 `selectedCollection` 现算：
-                // 返回时 `onBack` 会**立刻**把它清空，而收回动画还要跑一段 —— 那一瞬源卡
-                // 封面就会重新出现，屏幕上又变成两张同图（实测 frame 173）。
-                // 这里只在点击时写、动画结束（progress 回 0）时清，才盖住整段收回。
-                expandArtworkKey = it.key
-                revealSourceCard = false
-                //   与播放页的 tap-open 区分（card-open = 卡片展开，全屏详情无播放器外壳）。
             },
             selectedCollectionKey = selectedCollection?.key,
             sharedTransitionScope = sharedScope,
             cardCorner = homeCardCorner,
-            onCardBounds = { _, rect -> cardStartBounds = rect },
+            onCardBounds = { _, rect -> cardSource = rect },
             onCardRect = { _, rect -> cardHomeBounds = rect },
-            sourceArtworkHiddenKey = sourceArtworkHiddenKey,
+            sourceArtworkHiddenKeys = sourceArtworkHiddenKeys,
             // 2026-12-17：文字常驻、只飞封面 ⇒ 不再整卡隐藏 / 文字淡入（其余参数默认 null）。
         )
         }
@@ -941,112 +816,25 @@ private fun NeteaseHomeDataScreen(
         } // Box: 下沉舞台（舞台底 + 首页本体）
         // 被 hero 推入页盖住的旧页（退让 1/3 屏宽）
 
-        // 首页留在底下。⚠ 打开歌单**不再**「从右侧滑入」：整页位移会与「卡片原地长大」
-        // 叠成两条动效。enterSlide=false ⇒ 页面直接以整屏矩形就位，缩放/圆角全部由详情页
-        // 自己的 graphicsLayer 按 collectionExpansion 补间（预见式返回手势仍走 progress 通道）。
-        HomeOverlayPage(
-            shown = selectedCollection != null,
-            enterSlide = false,
-            // ⚠ 返回同步清空「隐藏集合」：卡片立即可见 ⇒ morph 落点有目标（不破坏一镜到底）。
-            //   注意：只清在真实返回时；并行连点（A→B）走 onCollection 累加、不在此清，故旧卡片不闪回。
-            onBack = {
-                //   与播放页的 tap-close 区分（card-close = 卡片收回，全屏详情无播放器外壳）。
+        CompositionLocalProvider(LocalMeloXHomeArtworkPalettes provides homePalettes) {
+            HomeOverlayPage(expansionState, sharedScope, hostOrigin, hostSize, homePage = true) {
                 selectedCollection = null
-            },
-        ) {
-            overlayCollection?.let { collection ->
-                DiscoveryCollectionDetail(
-                    collection = collection,
-                    onBack = {
-                        //   （PredictiveBackHandler 的上层 onBack 也会走这里，双保险）。
-                        selectedCollection = null
-                    },
-                    sharedTransitionScope = sharedScope,
-                    animatedVisibilityScope = this,
-                    artworkSharedKey = discoveryCollectionArtworkSharedKey(collection),
-                    cardExpandCorner = homeCardCorner,
-                    // 捕获的是 State 本身 ⇒ 详情页在 layer 阶段读到逐帧值，不触发重组。
-                    cardExpandProgress = { expansionState.value },
-                    cardExpandStartBounds = cardStartBounds.takeIf { it.width > 0f },
-                    // hero 封面一能画就放行动画：第一帧画面 = 源卡本身，不会先闪占位灰。
-                    onExpandArtworkReady = { detailArtworkReady = true },
-                    // 封面滚走 ⇒ 降级路径；立刻放出源卡，交叉淡化才有「渐显」。
-                    onExpandFallbackChanged = { revealSourceCard = it },
-                )
             }
         }
-        HomeOverlayPage(
-            shown = songList != null,
-            onBack = { songList = null },
-        ) {
-            // 取 overlaySongList（返回时不清）：退场过渡期间详情仍被组合，那一滑才有东西可画。
-            overlaySongList?.let { list ->
-                HomeSongListDetail(list = list, onBack = { songList = null })
-            }
-        }
-
-        // ── 2026-12-17：降级收回的「源卡接回」飞行层 ──────────────────────────
-        // 只在「歌单页已上滑到封面滚走 + 按返回」的降级路径出现：
-        //   · 首页列表里那张卡从这里起**整张隐藏**（见 sourceCardHidden*），屏幕上看不到
-        //     「首页已经摆着一张、再飞回来一张」；
-        //   · e 降到 MeloXFallbackCardRevealE 时，源卡贴着收缩窗口顶边出现（放大 1.28×），
-        //     跟着窗口继续缩小，之后矩形连续插值回首页原格；
-        //   · e = 0 矩形与首页卡精确重合，revealSourceCard 变 false 的同帧把真卡放回来
-        //     （飞卡卸载 / 真卡恢复读的是同一个状态 ⇒ 同帧切换零跳变）。
-        // 几何全部在 [meloXFallbackCardFrame] 里，逐帧只在 layer 阶段读状态 ⇒ 零重组。
-        val flyingActive by remember {
-            derivedStateOf { revealSourceCard && selectedCollection == null }
-        }
-        if (flyingActive) {
-            overlayCollection?.let { collection ->
-                val density = LocalDensity.current
-                val flyingFrame = remember { MeloXFallbackCardFrame() }
-                val flyingCardW = with(density) { cardHomeBounds.width.toDp() }
-                val flyingCardH = with(density) { cardHomeBounds.height.toDp() }
-                Box(Modifier.fillMaxSize().zIndex(2f)) {
-                    Box(
-                        Modifier
-                            .size(flyingCardW, flyingCardH)
-                            .graphicsLayer {
-                                meloXFallbackCardFrame(
-                                    out = flyingFrame,
-                                    e = expansionState.value,
-                                    start = cardStartBounds,
-                                    home = cardHomeBounds,
-                                    rootWidth = hostSize.width.toFloat(),
-                                )
-                                alpha = flyingFrame.alpha
-                                transformOrigin = TransformOrigin(0f, 0f)
-                                scaleX = flyingFrame.scale
-                                scaleY = flyingFrame.scale
-                                translationX = flyingFrame.left - hostOrigin.x
-                                translationY = flyingFrame.top - hostOrigin.y
-                            },
-                    ) {
-                        if (MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify) {
-                            SonifyHomeCardContent(
-                                title = collection.title,
-                                subtitle = collection.creatorName
-                                    .takeIf { it.isNotBlank() }
-                                    ?: collection.description.orEmpty(),
-                                artworkUrl = collection.artworkUrl,
-                                // 2026-12-17：飞行途中只画封面，文字等落定后淡入。
-                                textAlphaProvider = { 0f },
-                            )
-                        } else {
-                            CollectionCard(
-                                value = collection,
-                                modifier = Modifier,
-                                onClick = {},
-                                cardCorner = homeCardCorner,
-                                // 同上：飞行途中不画标题 / 播放量。
-                                textAlphaProvider = { 0f },
-                            )
-                        }
-                    }
+        val closeSongList = { songList = null }
+        MeloXAdaptiveDetail(songList != null, onDismiss = closeSongList) { shown ->
+            MeloXPlaylistSlidePage(
+                target = songList.takeIf { shown },
+                onBack = closeSongList,
+                modifier = Modifier.zIndex(1f),
+                layers = homeRecede,
+            ) { list ->
+                CompositionLocalProvider(LocalMeloXHomeArtworkPalettes provides homePalettes) {
+                    HomeSongListDetail(list = list, onBack = closeSongList)
                 }
             }
         }
+
     }
 }
 
@@ -1085,46 +873,142 @@ private val MeloXBackgroundSinkCorner = 22.dp
  *  背景页自身「全程线性缩小/下沉」同拍 —— 背景圆角依旧从 `e = 0` 就开始动，没有新顿挫。 */
 private const val MeloXBackgroundSinkCornerSpan = 0.80f
 
+private data class DiscoveryCard(
+    val collection: DiscoveryCollection,
+    val source: PlaylistArtworkSource?,
+    val home: Rect,
+    val corner: Dp,
+    val caption: SonifyExploreCaption? = null,
+    val featured: Boolean = false,
+)
+
 @Composable
-private fun HomeOverlayPage(
-    shown: Boolean,
-    onBack: () -> Unit,
-    // false = 页面自身不做「从右侧推入」，让位给「卡片展开成全屏」（sharedBounds）。
-    // 默认 true，其余调用方（每日推荐 / 热歌榜等）行为不变。
-    enterSlide: Boolean = true,
-    // 以 receiver 暴露 AnimatedVisibilityScope，让内部详情页能把封面
-    // 接到同一个 SharedTransitionLayout 里的列表卡片上（一镜到底）。
-    content: @Composable AnimatedVisibilityScope.() -> Unit,
-) {
-    val progress = remember { Animatable(0f) }
-    // 手势返回走完后 progress 停在 1（页面已滑出屏外）。下一次进入必须归零，
-    // 否则新页面会带着满位移进来、永远停在屏幕右侧外面。
-    LaunchedEffect(shown) { if (shown) progress.snapTo(0f) }
-    // 详情叠在首页上。普通返回和预见式返回都先关掉它，
-    // 滑开时露出底下的首页，而不是灰色底或「再按一次退出」。
-    // ⚠ 普通返回键交给 MeloXInterruptiblePage 接管（onBack）：它在「退出途中」也保持启用并
-    //   吞掉事件，避免连点穿透把页面连锁关掉。手势路径仍走下面的 PredictiveBackHandler。
-    PredictiveBackHandler(enabled = shown) {
-        try {
-            it.collect { event -> progress.snapTo(event.progress) }
-            // 先启动退出过渡：此刻位移仍在手势落点上，封面从这里一镜到底
-            // morph 回列表卡片，剩余位移随后收尾。
-            // 不能在 onBack() 之后 snapTo(0f)：那会在页面已经在屏外时把位移
-            // 瞬间归零，整页闪回屏幕正中再滑出。
-            onBack()
-            progress.animateTo(1f, tween(160))
-        } catch (_: CancellationException) {
-            progress.animateTo(0f, tween(160))
+private fun rememberDiscoveryLayers(
+    selected: DiscoveryCollection?,
+    source: PlaylistArtworkSource?,
+    home: Rect,
+    corner: Dp,
+    caption: SonifyExploreCaption? = null,
+    featured: Boolean = false,
+): PlaylistLayers<DiscoveryCard> = rememberPlaylistLayers(
+    target = selected?.let { DiscoveryCard(it, source, home, source?.anchor?.corner ?: corner, caption, featured) },
+    id = selected?.key,
+)
+
+// 每张飞行中的封面分别占用原卡位。预览退回零时可以显示原卡，取消时仍复用原窗口。
+@Composable
+private fun PlaylistLayers<DiscoveryCard>.hiddenArtwork(flying: Boolean = true): Set<String> {
+    val hidden by remember(this, flying) {
+        derivedStateOf {
+            entries.mapNotNullTo(mutableSetOf()) { layer ->
+                layer.page.collection.key.takeIf {
+                    layer.away && layer.page.source?.canHideOriginal == true && (flying || !layer.fallback)
+                }
+            }
         }
     }
-    MeloXInterruptiblePage(
-        visible = shown,
-        retreatProgress = { progress.value },
-        onBack = onBack,
-        enterSlide = enterSlide,
-        modifier = Modifier.fillMaxSize().zIndex(if (shown) 1f else 0f),
+    return hidden
+}
+
+@Composable
+private fun HomeOverlayPage(
+    layers: PlaylistLayers<DiscoveryCard>,
+    sharedScope: SharedTransitionScope,
+    hostOrigin: Offset = Offset.Zero,
+    hostSize: IntSize = IntSize.Zero,
+    homePage: Boolean = false,
+    onBack: () -> Unit,
+) {
+    MeloXAdaptiveDetail(layers.active != null, onDismiss = onBack) {
+        for (layer in layers.entries) key(layer.id) {
+            val active = layer === layers.active
+            val card = layer.page
+            val collection = card.collection
+            val close = { if (active) onBack() }
+            PlaylistBackScope(layer.motion, close, enabled = active) {
+                PlaylistLayerSurface(
+                    layer.motion, active, Modifier.zIndex(if (active) 2f else 1f),
+                    source = card.source,
+                ) {
+                    AnimatedVisibility(visible = true, modifier = Modifier.fillMaxSize()) {
+                        DiscoveryCollectionDetail(
+                            collection = collection,
+                            onBack = close,
+                            sharedTransitionScope = sharedScope,
+                            animatedVisibilityScope = this,
+                            artworkSharedKey = discoveryCollectionArtworkSharedKey(collection),
+                            cardExpandCorner = card.corner,
+                            cardExpandProgress = { layer.motion.value },
+                            cardExpandSource = card.source,
+                            cardExpandCaption = card.caption?.let { caption ->
+                                { SonifyExploreCoverCaption(collection.title, caption) }
+                            } ?: if (card.featured) {
+                                { FeaturedCollectionCaption(collection) }
+                            } else null,
+                            onExpandFallbackChanged = { layer.fallback = it },
+                        )
+                    }
+                    if (hostSize.width > 0) FlyingSourceCard(layer, hostOrigin, hostSize, homePage)
+                }
+            }
+        }
+    }
+}
+
+/** 封面滚出可见区域时，飞回各自的源卡。整个飞行层和对应的详情同进同退。 */
+@Composable
+private fun FlyingSourceCard(
+    layer: PlaylistLayer<DiscoveryCard>,
+    hostOrigin: Offset,
+    hostSize: IntSize,
+    homePage: Boolean,
+) {
+    val flying by remember(layer) {
+        derivedStateOf { layer.fallback && layer.motion.value > 0f && layer.motion.value < 1f }
+    }
+    if (!flying) return
+    val card = layer.page
+    val collection = card.collection
+    val density = LocalDensity.current
+    val source = card.source ?: return
+    val frame = remember { MeloXFallbackCardFrame() }
+    Box(
+        Modifier
+            .size(with(density) { card.home.width.toDp() }, with(density) { card.home.height.toDp() })
+            .graphicsLayer {
+                val start = source.current
+                val home = source.cardBounds(card.home, start)
+                meloXFallbackCardFrame(
+                    out = frame,
+                    e = layer.motion.value,
+                    start = start,
+                    home = home,
+                    rootWidth = hostSize.width.toFloat(),
+                )
+                alpha = frame.alpha
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = frame.scale * (start.width / source.initial.width)
+                scaleY = scaleX
+                translationX = frame.left - hostOrigin.x
+                translationY = frame.top - hostOrigin.y
+            },
     ) {
-        content()
+        if (homePage && MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify) {
+            SonifyHomeCardContent(
+                title = collection.title,
+                subtitle = collection.creatorName.takeIf { it.isNotBlank() } ?: collection.description.orEmpty(),
+                artworkUrl = collection.artworkUrl,
+                textAlphaProvider = { 0f },
+            )
+        } else {
+            CollectionCard(
+                value = collection,
+                modifier = Modifier,
+                onClick = {},
+                cardCorner = card.corner,
+                textAlphaProvider = { 0f },
+            )
+        }
     }
 }
 
@@ -1286,125 +1170,87 @@ private fun ProviderHomeDataScreen(
 ) {
     val onDetailSelected = rememberMeloXDetailSelection()
     val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
     val registry = remember(source) { MeloXMusicProviders.create(context) }
     val provider = remember(source, registry) { registry.require(source) }
     val home = provider as? HomeFeedCapability
     val library = provider as? UserLibraryCapability
-    var feed by rememberRetainedPageState(source) { mutableStateOf<MusicHomeFeed?>(null) }
-    var account by rememberRetainedPageState(source) { mutableStateOf<MusicAccountSummary?>(null) }
-    var accountCenterOpen by remember(source) { mutableStateOf(false) }
-    var refreshing by remember(source) { mutableStateOf(false) }
-    var error by remember(source) { mutableStateOf<String?>(null) }
-    var selectedCollection by rememberRetainedPageState(source) { mutableStateOf<DiscoveryCollection?>(null) }
-    // 内容与可见性分开持有（与网易云首页同款）：返回时只把 selectedCollection 置空，
-    // overlayCollection 保留到退场过渡跑完，否则退场期间 content lambda 已取到 null，
-    // 那个过渡在演一个空壳 ⇒「没有返回动画」。
-    var overlayCollection by remember(source) { mutableStateOf(selectedCollection) }
-
-    // ── 2026-12-17 用户：「能做全做，跟网易云一模一样」────────────────────────
-    //   其他音源（QQ / 酷狗 / 汽水…）的首页歌单卡此前**没有**卡片展开：只挂了
-    //   sharedElement 飞封面，点开是「整页推入」。这里逐字补齐网易云首页那套
-    //   （`NeteaseHomeDataScreen` 588-668 行的 host 状态 + 975-1036 行的飞行卡层）。
-    //   ⚠ 一行曲线/时长都不新造：全部复用 `meloXPageCornerSpec` / `meloXReturnCornerSpec` /
-    //     `meloXFallbackReturnSpec`，与网易云同源同拍。
-    var detailArtworkReady by remember { mutableStateOf(false) }
-    // ⚠ 声明必须在 `expansionState` 之前：降级收回要按它切换时长规格。
-    var revealSourceCard by remember { mutableStateOf(false) }
-    // ⚠⚠ 保持 State（不要 `by` 展开成 Float）：详情页的圆角裁剪在 Draw 阶段读它，
-    //   在这里读值会把整个首页 host 拖进每帧重组。
-    val expansionState = animateFloatAsState(
-        // 选中 **且** hero 封面能画才置 1，否则开头几帧是占位灰块。
-        targetValue = if (selectedCollection != null && detailArtworkReady) 1f else 0f,
-        animationSpec = when {
-            selectedCollection != null -> meloXPageCornerSpec()   // 展开：无过冲
-            revealSourceCard -> meloXFallbackReturnSpec()          // 降级收回：450 + 过冲
-            else -> meloXReturnCornerSpec()                        // 普通收回：330 + 过冲
-        },
-        label = "provider-home-collection-expansion",
-    )
-    // 保底：图挂了 / 回调没来，最多等一个常量就照常开始（绝不把页面锁在 0）。
-    LaunchedEffect(selectedCollection) {
-        if (selectedCollection != null && !detailArtworkReady) {
-            delay(MeloXExpandArtworkWaitMillis)
-            detailArtworkReady = true
-        }
+    val accountManager = remember(context) { ProviderAccountManager(context) }
+    var accountState by remember(source, accountManager) { mutableStateOf(accountManager.state(source)) }
+    val homeFeeds = remember(context, source, accountState) { ProviderHomeFeeds(context, source, accountState) }
+    var dailySnapshot by rememberRetainedPageState(accountState) { mutableStateOf<PreparedHomeSection<MusicHomeFeed>?>(null) }
+    var regularSnapshot by rememberRetainedPageState(accountState) { mutableStateOf<PreparedHomeSection<MusicHomeFeed>?>(null) }
+    var account by rememberRetainedPageState(accountState) { mutableStateOf<MusicAccountSummary?>(null) }
+    val homePalettes = remember(dailySnapshot, regularSnapshot) {
+        regularSnapshot?.palettes.orEmpty() + dailySnapshot?.palettes.orEmpty()
     }
-    // 起始圆角与网易云首页同一口径（AM 14dp / Sonify 7dp），否则 e=0 那帧卡片形状会跳。
+    var accountCenterOpen by remember(source) { mutableStateOf(false) }
+    var refreshing by remember(homeFeeds) { mutableStateOf(false) }
+    var error by remember(homeFeeds) { mutableStateOf<String?>(null) }
+    var refreshGeneration by remember(homeFeeds) { mutableStateOf(0) }
+    var selectedCollection by rememberRetainedPageState(source) { mutableStateOf<DiscoveryCollection?>(null) }
     val homeCardCorner = if (MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify) {
         MeloXSonifyCardCornerDp.dp
     } else {
         MeloXHomeCardCornerDp.dp
     }
     // 点击那一刻被点卡片的封面矩形 / 整卡矩形（root 坐标）：展开起点 / 飞行归位终点。
-    var cardStartBounds by remember { mutableStateOf(Rect.Zero) }
+    var cardSource by remember { mutableStateOf<PlaylistArtworkSource?>(null) }
     var cardHomeBounds by remember { mutableStateOf(Rect.Zero) }
     // 宿主根原点 / 尺寸（飞行源卡层定位用）。
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
     var hostSize by remember { mutableStateOf(IntSize.Zero) }
-    // 「展开窗口已离开源卡」：动画期间藏掉源卡封面，否则屏幕上两份同图。
-    //   ⚠ 用 `derivedStateOf` 收敛成布尔：直接读 `expansionState.value` 会每帧重组。
-    val expandWindowAway by remember {
-        derivedStateOf { expansionState.value > 0.001f }
+    val expansionState = key(source) {
+        rememberDiscoveryLayers(selectedCollection, cardSource, cardHomeBounds, homeCardCorner)
     }
-    // 被提起来的那张卡的 key：点击时写、动画结束（progress 回 0）清。
-    //   ⚠ 不能跟着 `selectedCollection` 现算 —— 返回时它立刻为 null，源卡封面会提前回来。
-    var expandArtworkKey by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(expandWindowAway) {
-        if (!expandWindowAway) {
-            expandArtworkKey = null
-            revealSourceCard = false
-        }
-    }
-    val sourceArtworkHiddenKey =
-        if (expandWindowAway && expandArtworkKey != null) expandArtworkKey else null
+    val sourceArtworkHiddenKeys = expansionState.hiddenArtwork()
     // 背景页下沉的圆角形状缓存：`MeloSmoothCornerShape` 没实现 `equals`，每帧 new 一个
     // 会让 RenderNode 每帧重建 outline + 重栅格化裁剪（网易云首页同款，见其 721 行）。
     val backdropShape = remember { MeloXSlideShapeCache() }
 
     fun refresh() {
-        if (refreshing || home == null) return
-        scope.launch {
-            refreshing = true
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val feedResult = home.homeFeed(playlistLimit = 12, newSongLimit = 16, rankingLimit = 10)
-                    val accountResult = runCatching { library?.accountSummary() }.getOrNull()
-                    feedResult to accountResult
+        if (!refreshing && home != null) refreshGeneration++
+    }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        accountState = accountManager.state(source)
+        refresh()
+    }
+    LaunchedEffect(accountCenterOpen, source) {
+        if (!accountCenterOpen) accountState = accountManager.state(source)
+    }
+    LaunchedEffect(homeFeeds, refreshGeneration) {
+        if (home == null) return@LaunchedEffect
+        refreshing = true
+        error = null
+        try {
+            coroutineScope {
+                if (provider is PlaylistCapability) launch {
+                    if (dailySnapshot == null) dailySnapshot = homeFeeds.recommendations.cached()
+                    loadHomeResult { homeFeeds.refreshRecommendations(home) }
+                        .onSuccess { dailySnapshot = it }
+                        .onFailure { if (dailySnapshot == null) error = it.message ?: "每日推荐加载失败" }
                 }
-            }.onSuccess { (feedResult, accountResult) ->
-                feed = feedResult
-                account = accountResult
-                error = null
-            }.onFailure { error = it.message ?: "首页加载失败" }
+                launch {
+                    if (regularSnapshot == null) regularSnapshot = homeFeeds.regular.cached()
+                    loadHomeResult {
+                        homeFeeds.regular.refresh {
+                            home.homeFeed(0, 16, 10).copy(recommendedPlaylists = emptyList())
+                        }
+                    }.onSuccess { regularSnapshot = it }
+                        .onFailure { if (regularSnapshot == null) error = it.message ?: "首页加载失败" }
+                }
+                launch { loadHomeResult { library?.accountSummary() }.onSuccess { account = it } }
+            }
+        } finally {
             refreshing = false
         }
     }
 
-    LaunchedEffect(source) { if (feed == null) refresh() }
-
-    // 退场过渡跑完再释放歌单页内容（理由见 overlayCollection）。
-    LaunchedEffect(selectedCollection) {
-        if (selectedCollection == null && overlayCollection != null) {
-            // 🔴 2026-12-17：与网易云首页逐字同款 —— 不再用固定延时去猜时长。
-            //   旧写法 `delay(meloXSettledMillis(cardExpandSpecMillis(), …))` 是**猜**：
-            //   协程的 MotionDurationScale 与动画自己的 scale 不保证同一个值，实测会早 73ms
-            //   ⇒ 窗口先被摘掉、源卡封面还藏着 ⇒ 落定后 4 帧空白（用户报「返回时闪一下」）。
-            //   `expandWindowAway` 是收回进度的派生布尔：它变 false = 窗口已收敛回源卡矩形，
-            //   同一帧源卡封面也恢复 ⇒ 卸载必然发生在恢复之后。
-            //   ⚠ 必须有超时兜底：任何原因让它停在 true 都不能把内容锁死。
-            withTimeoutOrNull(1_500L) {
-                snapshotFlow { expandWindowAway }.first { !it }
-            }
-            delay(DiscoveryOverlaySettleMillis)
-            overlayCollection = null
-        }
-    }
-
-    val blocks = feed?.let { value ->
+    val dailyPlaylists = dailySnapshot?.value?.recommendedPlaylists.orEmpty()
+    val blocks = if (regularSnapshot == null && dailySnapshot == null) null else {
+        val value = regularSnapshot?.value ?: MusicHomeFeed()
         buildList<HomeBlock> {
-            if (provider is PlaylistCapability && value.recommendedPlaylists.isNotEmpty()) {
-                add(HomeBlock.Collections(stringResource(R.string.home_action_daily), source.displayName, value.recommendedPlaylists.map { DiscoveryCollection.ProviderPlaylist(it) }))
+            if (provider is PlaylistCapability && dailyPlaylists.isNotEmpty()) {
+                add(HomeBlock.Collections(stringResource(R.string.home_action_daily), source.displayName, dailyPlaylists.map { DiscoveryCollection.ProviderPlaylist(it) }))
             }
             if (value.newSongs.isNotEmpty()) {
                 add(HomeBlock.Tracks(stringResource(R.string.home_for_you), stringResource(R.string.home_new_songs), value.newSongs.map { DiscoveryTrack.Provider(it) }))
@@ -1485,7 +1331,7 @@ private fun ProviderHomeDataScreen(
                 val t = (e / MeloXBackgroundSinkCornerSpan).coerceIn(0f, 1f)
                 val cornerPx = MeloXBackgroundSinkCorner.toPx() * (t * t * (3f - 2f * t))
                 clip = cornerPx > 0.5f
-                if (clip) shape = backdropShape.of(cornerPx, meloXQuantizedScale(sunk))
+                if (clip) shape = backdropShape.of(cornerPx, sunk)
             },
         ) {
             MeloXHomeLayout(
@@ -1508,112 +1354,22 @@ private fun ProviderHomeDataScreen(
                 },
                 onCollection = {
                     onDetailSelected()
-                    // 每张卡都要重新等自己的 hero 封面就位。
-                    detailArtworkReady = false
                     selectedCollection = it
-                    overlayCollection = it
-                    // 记下「哪张卡的封面被提起来了」：只在点击时写、动画结束才清 ——
-                    // 不能用 `selectedCollection` 现算（返回时它立刻为 null ⇒ 源卡封面提前回来）。
-                    expandArtworkKey = it.key
-                    revealSourceCard = false
                 },
                 selectedCollectionKey = selectedCollection?.key,
                 sharedTransitionScope = sharedScope,
                 cardCorner = homeCardCorner,
-                onCardBounds = { _, rect -> cardStartBounds = rect },
+                onCardBounds = { _, rect -> cardSource = rect },
                 onCardRect = { _, rect -> cardHomeBounds = rect },
-                sourceArtworkHiddenKey = sourceArtworkHiddenKey,
+                sourceArtworkHiddenKeys = sourceArtworkHiddenKeys,
                 // 文字常驻、只飞封面 ⇒ sourceCardHidden* / cardTextAlpha* 保持 null（同网易云）。
             )
         } // Box: 下沉的首页本体
         } // Box: 宿主根（origin/size 测量）
         // 卡片展开：详情页以「原地长大」的窗口几何就位，不再叠加整页左移。
-        HomeOverlayPage(
-            shown = selectedCollection != null,
-            enterSlide = false,
-            onBack = { selectedCollection = null },
-        ) {
-            // 取 overlayCollection（返回时不清），退场过渡期间详情仍被组合。
-            overlayCollection?.let { collection ->
-                DiscoveryCollectionDetail(
-                    collection = collection,
-                    onBack = { selectedCollection = null },
-                    sharedTransitionScope = sharedScope,
-                    animatedVisibilityScope = this,
-                    artworkSharedKey = discoveryCollectionArtworkSharedKey(collection),
-                    cardExpandCorner = homeCardCorner,
-                    // 捕获的是 State 本身 ⇒ 详情页在 layer 阶段读逐帧值，不触发重组。
-                    cardExpandProgress = { expansionState.value },
-                    cardExpandStartBounds = cardStartBounds.takeIf { it.width > 0f },
-                    onExpandArtworkReady = { detailArtworkReady = true },
-                    onExpandFallbackChanged = { revealSourceCard = it },
-                )
-            }
-        }
-        // ── 降级收回的「源卡接回」飞行层（与网易云首页 975-1036 行逐字同款）─────
-        // 只在「歌单页已上滑到封面滚走 + 按返回」时出现：源卡贴着收缩窗口顶边出现、
-        // 跟着窗口继续缩小，之后矩形连续插值回首页原格；e = 0 时与真卡精确重合。
-        // 几何全部在 [meloXFallbackCardFrame] 里，逐帧只在 layer 阶段读状态 ⇒ 零重组。
-        val flyingActive by remember {
-            derivedStateOf { revealSourceCard && selectedCollection == null }
-        }
-        if (flyingActive) {
-            overlayCollection?.let { collection ->
-                val density = LocalDensity.current
-                val flyingFrame = remember { MeloXFallbackCardFrame() }
-                val flyingCardW = with(density) { cardHomeBounds.width.toDp() }
-                val flyingCardH = with(density) { cardHomeBounds.height.toDp() }
-                Box(Modifier.fillMaxSize().zIndex(2f)) {
-                    Box(
-                        Modifier
-                            .size(flyingCardW, flyingCardH)
-                            .graphicsLayer {
-                                meloXFallbackCardFrame(
-                                    out = flyingFrame,
-                                    e = expansionState.value,
-                                    start = cardStartBounds,
-                                    home = cardHomeBounds,
-                                    rootWidth = hostSize.width.toFloat(),
-                                )
-                                alpha = flyingFrame.alpha
-                                transformOrigin = TransformOrigin(0f, 0f)
-                                scaleX = flyingFrame.scale
-                                scaleY = flyingFrame.scale
-                                translationX = flyingFrame.left - hostOrigin.x
-                                translationY = flyingFrame.top - hostOrigin.y
-                            },
-                    ) {
-                        // 🔴🔴 2026-12-18（用户：「非网易云的 AppleMusic 外观下会出现这种跳动」+ 录屏）：
-                        //   飞行卡**必须按外观分支**，与网易云首页（975-1036 行）逐字同款。
-                        //   原来这里无条件画 `CollectionCard`（弥乐样式：灰底方盒 + 封面内缩 8dp +
-                        //   下方留出标题/播放量区）⇒ AM 外观下飞行途中是一只「灰盒子」，
-                        //   而首页真卡是**纯封面无盒子**（`SonifyHomeCardContent`，7dp 圆角、
-                        //   无内边距）⇒ 落定那一帧盒子消失、封面从 14dp 圆角跳成 7dp、
-                        //   内缩 8dp 的封面又弹回贴边 —— 录屏里读作「卡片突然跳一下」。
-                        //   `coverOffsetX/Y` 在 Sonify 下本来就是 0（封面铺满整卡），
-                        //   所以只要飞行卡本身也用 Sonify 内容，途中与落点就全程同形。
-                        if (MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify) {
-                            SonifyHomeCardContent(
-                                title = collection.title,
-                                subtitle = collection.creatorName
-                                    .takeIf { it.isNotBlank() }
-                                    ?: collection.description.orEmpty(),
-                                artworkUrl = collection.artworkUrl,
-                                // 飞行途中只画封面，文字等落定后淡入。
-                                textAlphaProvider = { 0f },
-                            )
-                        } else {
-                            CollectionCard(
-                                value = collection,
-                                modifier = Modifier,
-                                onClick = {},
-                                cardCorner = homeCardCorner,
-                                // 同上：飞行途中不画标题 / 播放量。
-                                textAlphaProvider = { 0f },
-                            )
-                        }
-                    }
-                }
+        CompositionLocalProvider(LocalMeloXHomeArtworkPalettes provides homePalettes) {
+            HomeOverlayPage(expansionState, sharedScope, hostOrigin, hostSize, homePage = true) {
+                selectedCollection = null
             }
         }
     }
@@ -1640,14 +1396,14 @@ private fun MeloXHomeLayout(
     // `cardExpandProgress` 计算。
     cardCorner: Dp? = null,
     // 点击那一刻把「这张卡封面的屏幕矩形」报给 host，详情页用它当展开起点。
-    onCardBounds: ((DiscoveryCollection, Rect) -> Unit)? = null,
+    onCardBounds: ((DiscoveryCollection, PlaylistArtworkSource?) -> Unit)? = null,
     // 2026-12-17：点击那一刻把「这张卡**整卡**的屏幕矩形」报给 host ——
     // 降级收回（封面滚走按返回）时源卡飞行归位的终点（落定帧与首页卡逐像素对齐）。
     onCardRect: ((DiscoveryCollection, Rect) -> Unit)? = null,
     // 展开/收回动画期间要**藏掉封面的那张卡**（= 正在展开的那张）。
     // 见 `CollectionCard(artworkHidden)` 的说明：窗口已经飞离原位，源卡若还画着同一张图，
     // 屏幕上就会同时出现两份一模一样的封面。
-    sourceArtworkHiddenKey: String? = null,
+    sourceArtworkHiddenKeys: Set<String> = emptySet(),
     // 2026-12-17 降级收回：正在「飞回首页」的源卡 key + **整张卡隐藏**判据
     // （不只是封面；layer 阶段读，不逐帧重组）。见 host `sourceCardHiddenProvider`。
     sourceCardHiddenKey: String? = null,
@@ -1731,8 +1487,8 @@ private fun MeloXHomeLayout(
                                         // 2026-12-16：AM 外观也走「点封面 → 卡片展开铺满」
                                         // —— 卡片把封面/整卡矩形报给 host，详情页拿它当展开起点、
                                         // 降级收回时拿整卡矩形当源卡归位终点。
-                                        onClick = { artworkBounds, cardBounds ->
-                                            onCardBounds?.invoke(collection, artworkBounds)
+                                        onClick = { artworkSource, cardBounds ->
+                                            onCardBounds?.invoke(collection, artworkSource)
                                             onCardRect?.invoke(collection, cardBounds)
                                             onCollection(collection)
                                         },
@@ -1772,7 +1528,7 @@ private fun MeloXHomeLayout(
             onRefresh = onRefresh,
             accountContent = { account?.let { HomeAccountButton(it) } },
             // 2026-12-16：与弥乐外观首页同一套展开动画 —— 正在展开的那张卡不画封面。
-            sourceArtworkHiddenKey = sourceArtworkHiddenKey,
+            sourceArtworkHiddenKeys = sourceArtworkHiddenKeys,
             // 2026-12-17：降级收回的源卡接回 —— 飞行期间整张隐藏首页里那张卡；
             // 文字另外走 alpha 通道：飞行不画、落定淡入。
             sourceCardHiddenKey = sourceCardHiddenKey,
@@ -1885,7 +1641,7 @@ private fun MeloXHomeLayout(
                                     sharedTransitionScope = sharedTransitionScope,
                                     cardCorner = cardCorner,
                                     onCardBounds = onCardBounds,
-                                    sourceArtworkHiddenKey = sourceArtworkHiddenKey,
+                                    sourceArtworkHiddenKeys = sourceArtworkHiddenKeys,
                                     onCardRect = onCardRect,
                                     sourceCardHiddenKey = sourceCardHiddenKey,
                                     sourceCardHidden = sourceCardHidden,
@@ -2061,7 +1817,7 @@ private fun HomeQuickActionCard(
     modifier: Modifier,
 ) {
     Column(
-        modifier = modifier.clickable(enabled = active == null) { perform(action.key) },
+        modifier = modifier.clickable(enabled = active == null || action.key in HomeSongListActions) { perform(action.key) },
     ) {
         Text(action.eyebrow.uppercase(), color = MaterialTheme.colorScheme.onBackground.copy(alpha = .55f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(action.title, modifier = Modifier.padding(top = 2.dp), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2123,8 +1879,6 @@ private fun NeteaseExploreDataScreen(cookie: String, recommendationKey: String) 
     var refreshGeneration by remember(category, sonify) { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var selectedCollection by rememberSaveable(stateSaver = DiscoveryCollectionSaver) { mutableStateOf<DiscoveryCollection?>(null) }
-    // 见 NeteaseHomeDataScreen：内容保留到退出过渡结束，返回时封面才能 morph 回卡片。
-    var overlayCollection by remember { mutableStateOf(selectedCollection) }
 
     suspend fun load(
         category: String,
@@ -2134,7 +1888,7 @@ private fun NeteaseExploreDataScreen(cookie: String, recommendationKey: String) 
         val key = if (category == "推荐歌单") recommendationKey else category
         if (showCached != null) cache.loadExplore(key)?.let(showCached)
         return cache.loadOrRefreshExplore(key, forceRefresh) {
-            NeteaseLibraryClient({ cookie }).explorePlaylists(category)
+            NeteaseLibraryClient({ cookie }, context = context.applicationContext).explorePlaylists(category)
         }
     }
 
@@ -2169,9 +1923,9 @@ private fun NeteaseExploreDataScreen(cookie: String, recommendationKey: String) 
         //   ⚠ 发现页的卡是 300:356 长方卡 ⇒ 起点矩形传**整卡**尺寸，
         //     hero 一侧由详情页回报，公式不用改（窗口本来就与封面解耦）。
         val exploreSonify = MeloXSettingsRuntime.pageAppearance == MeloXPageAppearance.Sonify
-        var detailArtworkReady by remember { mutableStateOf(false) }
         // 点击那一刻被点卡片的屏幕矩形（root 坐标）。
-        var cardStartBounds by remember { mutableStateOf(Rect.Zero) }
+        var cardSource by remember { mutableStateOf<PlaylistArtworkSource?>(null) }
+        var sonifyCaption by remember { mutableStateOf<SonifyExploreCaption?>(null) }
         // 2026-12-17：整卡矩形（降级收回飞行归位的终点）。
         var exploreCardHomeBounds by remember { mutableStateOf(Rect.Zero) }
         // 宿主根原点 / 尺寸（飞行源卡层定位用）。
@@ -2185,51 +1939,12 @@ private fun NeteaseExploreDataScreen(cookie: String, recommendationKey: String) 
                 if (exploreSonify) MeloXSonifyExploreCardCornerDp.dp else MeloXHeroCardCornerDp,
             )
         }
-        // 同首页：降级路径时立刻放出源卡（交叉淡化要有「渐显」）。
-        // ⚠ 声明必须在下面 `exploreExpansion` 之前：animationSpec 要读它决定收回曲线。
-        var exploreRevealSourceCard by remember { mutableStateOf(false) }
-        val exploreExpansion = animateFloatAsState(
-            targetValue = if (selectedCollection != null && detailArtworkReady) 1f else 0f,
-            // 🔴 2026-12-17：补成与首页同款三态 —— 原来恒用 `meloXPageCornerSpec()`
-            //   ⇒ 收回方向也是展开曲线（无尾段过冲），与首页/其他音源不一致。
-            animationSpec = when {
-                selectedCollection != null -> meloXPageCornerSpec()   // 展开：无过冲
-                exploreRevealSourceCard -> meloXFallbackReturnSpec()   // 降级收回：450 + 过冲
-                else -> meloXReturnCornerSpec()                        // 普通收回：330 + 过冲
-            },
-            label = "explore-card-expansion",
+        val exploreLayers = rememberDiscoveryLayers(
+            selectedCollection, cardSource, exploreCardHomeBounds, exploreCardCorner,
+            caption = sonifyCaption,
+            featured = !exploreSonify && exploreCardCorner == MeloXHeroCardCornerDp,
         )
-        // 保底：hero 位图迟迟不来也绝不把页面锁在 0（同首页口径）。
-        LaunchedEffect(selectedCollection) {
-            if (selectedCollection != null && !detailArtworkReady) {
-                delay(MeloXExpandArtworkWaitMillis)
-                detailArtworkReady = true
-            }
-        }
-        val exploreWindowAway by remember { derivedStateOf { exploreExpansion.value > 0.001f } }
-        var exploreArtworkKey by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(exploreWindowAway) {
-            if (!exploreWindowAway) {
-                exploreArtworkKey = null
-                exploreRevealSourceCard = false
-            }
-        }
-        val exploreHiddenKey =
-            if (exploreWindowAway && !exploreRevealSourceCard) exploreArtworkKey else null
-
-        // 覆盖层内容生命周期：同 NeteaseHomeDataScreen，只做「退场跑完再释放内容」。
-        LaunchedEffect(selectedCollection) {
-            if (selectedCollection == null && overlayCollection != null) {
-                // 展开型入口要等补间**真的跑完**（见首页同名注释：固定 delay 会闪）。
-                if (exploreSonify) {
-                    withTimeoutOrNull(1_500L) {
-                        snapshotFlow { exploreWindowAway }.first { !it }
-                    }
-                }
-                delay(DiscoveryOverlaySettleMillis)
-                overlayCollection = null
-            }
-        }
+        val exploreHiddenKeys = exploreLayers.hiddenArtwork(flying = false)
         // ⚠ hero push 时旧页也左移让出 1/3（与首页同款，2026-10-02）：与推入页走同一条弹簧
         //   （[MeloXPageSpec]），两页严格互补，观感与「无 hero 的整页推入」一致，
         //   区别只是多一个封面 morph。旧页位移走 [meloXPageRecede] 的**布局期** place：
@@ -2251,19 +1966,21 @@ private fun NeteaseExploreDataScreen(cookie: String, recommendationKey: String) 
                 onCollection = {
                     onDetailSelected()
                     selectedCollection = it
-                    overlayCollection = it
                 },
                 // 2026-12-16：与首页同一套卡片展开（正在展开的那张卡不画封面）。
-                sourceArtworkHiddenKey = exploreHiddenKey,
-                onCardBounds = { collection, rect ->
-                    detailArtworkReady = false
-                    exploreArtworkKey = collection.key
-                    exploreRevealSourceCard = false
-                    cardStartBounds = rect
+                hiddenArtworkCategories = exploreLayers.entries.mapNotNull { layer ->
+                    val card = layer.page
+                    card.caption?.takeIf { card.collection.key in exploreHiddenKeys }?.let {
+                        card.collection.key to it.category
+                    }
+                }.toMap(),
+                onCardBounds = { _, rect, caption ->
+                    sonifyCaption = caption
+                    cardSource = rect
                     // 2026-12-17：Sonify 发现页的大卡「展开起点」本来就是**整卡**矩形
                     //   （见 `ExploreHeroCard` 的 300:356 长卡），所以飞行归位终点同值，
                     //   不需要再走一条独立的 onCardRect 通道。
-                    exploreCardHomeBounds = rect
+                    exploreCardHomeBounds = rect?.initial ?: Rect.Zero
                 },
             )
         } else {
@@ -2279,14 +1996,7 @@ private fun NeteaseExploreDataScreen(cookie: String, recommendationKey: String) 
                 showPodcast = category == "播客",
                 onCollection = {
                     onDetailSelected()
-                    // 每张卡都要重新等自己的 hero 封面就位。
-                    detailArtworkReady = false
-                    // 立即写入，不排队：退场途中再点卡时由 MeloXInterruptiblePage 的弹簧在途改向
-                    // （继承当前位移与速度），点下去即响应 —— 这正是「退出后能立刻点击」。
                     selectedCollection = it
-                    overlayCollection = it
-                    exploreArtworkKey = it.key
-                    exploreRevealSourceCard = false
                 },
                 selectedCollectionKey = selectedCollection?.key,
                 sharedTransitionScope = sharedScope,
@@ -2296,36 +2006,13 @@ private fun NeteaseExploreDataScreen(cookie: String, recommendationKey: String) 
                 //   同时决定封面形状 ⇒ 必须等于卡片默认值，否则会改掉卡片外观。
                 //   真正的「展开起始圆角」走 onCardCorner 按卡上报（hero 28 / 普通 14）。
                 cardCorner = MeloXGridCardCornerDp,
-                onCardBounds = { _, rect -> cardStartBounds = rect },
+                onCardBounds = { _, rect -> cardSource = rect },
                 onCardRect = { _, rect -> exploreCardHomeBounds = rect },
                 onCardCorner = { _, corner -> exploreCardCorner = corner },
-                sourceArtworkHiddenKey = exploreHiddenKey,
+                sourceArtworkHiddenKeys = exploreHiddenKeys,
             )
         }
-        HomeOverlayPage(
-            shown = selectedCollection != null,
-            // 2026-12-17：两个外观都走卡片展开 ⇒ 详情一律以「原地长大」的窗口几何就位，
-            // 不再叠加整页左移（位移会与「原地长大」叠成两条动效）。
-            enterSlide = false,
-            // ⚠ 返回同步清空「隐藏集合」：卡片立即可见 ⇒ morph 落点有目标（不破坏一镜到底）。
-            onBack = { selectedCollection = null },
-        ) {
-            overlayCollection?.let { collection ->
-                DiscoveryCollectionDetail(
-                    collection = collection,
-                    onBack = { selectedCollection = null },
-                    sharedTransitionScope = sharedScope,
-                    animatedVisibilityScope = this,
-                    artworkSharedKey = discoveryCollectionArtworkSharedKey(collection),
-                    // 2026-12-17：AM 外观发现页也走卡片展开（此前只有 Sonify 有）。
-                    cardExpandCorner = exploreCardCorner,
-                    cardExpandProgress = { exploreExpansion.value },
-                    cardExpandStartBounds = cardStartBounds.takeIf { it.width > 0f },
-                    onExpandArtworkReady = { detailArtworkReady = true },
-                    onExpandFallbackChanged = { exploreRevealSourceCard = it },
-                )
-            }
-        }
+        HomeOverlayPage(exploreLayers, sharedScope) { selectedCollection = null }
     }
 }
 
@@ -2354,31 +2041,6 @@ private fun ProviderExploreDataScreen(source: MusicSource) {
     var refreshing by remember(source) { mutableStateOf(false) }
     var error by remember(source) { mutableStateOf<String?>(null) }
     var selectedCollection by rememberRetainedPageState(source) { mutableStateOf<DiscoveryCollection?>(null) }
-    // 内容与可见性分开持有（与网易云首页同款）：返回时只把 selectedCollection 置空，
-    // overlayCollection 保留到退场过渡跑完，否则退场期间 content lambda 已取到 null，
-    // 那个过渡在演一个空壳 ⇒「没有返回动画」。
-    var overlayCollection by remember(source) { mutableStateOf(selectedCollection) }
-
-    // ── 2026-12-17 用户：「能做全做，跟网易云一模一样」────────────────────────
-    //   其他音源发现页此前也没有卡片展开（只挂 sharedElement 飞封面）。补齐同一套。
-    var detailArtworkReady by remember { mutableStateOf(false) }
-    var revealSourceCard by remember { mutableStateOf(false) }
-    // ⚠⚠ 保持 State（不 `by` 展开）：详情页的圆角裁剪在 Draw 阶段读它。
-    val expansionState = animateFloatAsState(
-        targetValue = if (selectedCollection != null && detailArtworkReady) 1f else 0f,
-        animationSpec = when {
-            selectedCollection != null -> meloXPageCornerSpec()
-            revealSourceCard -> meloXFallbackReturnSpec()
-            else -> meloXReturnCornerSpec()
-        },
-        label = "provider-explore-collection-expansion",
-    )
-    LaunchedEffect(selectedCollection) {
-        if (selectedCollection != null && !detailArtworkReady) {
-            delay(MeloXExpandArtworkWaitMillis)
-            detailArtworkReady = true
-        }
-    }
     // 发现页起始圆角：**按被点卡片的真实圆角**上报（网格 hero 28dp / 普通卡 14dp）。
     //   ⚠ 之前这里写死 16dp 是错的：hero 卡视觉是 `MeloXShapes.largeCard`（28dp）
     //     ⇒ e=0 那一帧窗口比卡片更小圆角，读起来是形状跳一下（用户报的「跳动」）。
@@ -2391,22 +2053,17 @@ private fun ProviderExploreDataScreen(source: MusicSource) {
             },
         )
     }
-    var cardStartBounds by remember { mutableStateOf(Rect.Zero) }
+    var cardSource by remember { mutableStateOf<PlaylistArtworkSource?>(null) }
     var cardHomeBounds by remember { mutableStateOf(Rect.Zero) }
     var hostOrigin by remember { mutableStateOf(Offset.Zero) }
     var hostSize by remember { mutableStateOf(IntSize.Zero) }
-    val expandWindowAway by remember {
-        derivedStateOf { expansionState.value > 0.001f }
+    val expansionState = key(source) {
+        rememberDiscoveryLayers(
+            selectedCollection, cardSource, cardHomeBounds, exploreCardCorner,
+            featured = exploreCardCorner == MeloXHeroCardCornerDp,
+        )
     }
-    var expandArtworkKey by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(expandWindowAway) {
-        if (!expandWindowAway) {
-            expandArtworkKey = null
-            revealSourceCard = false
-        }
-    }
-    val sourceArtworkHiddenKey =
-        if (expandWindowAway && expandArtworkKey != null) expandArtworkKey else null
+    val sourceArtworkHiddenKeys = expansionState.hiddenArtwork()
     val exploreBackdropShape = remember { MeloXSlideShapeCache() }
 
     fun refresh() {
@@ -2425,20 +2082,6 @@ private fun ProviderExploreDataScreen(source: MusicSource) {
     }
 
     LaunchedEffect(source) { if (feed == null) refresh() }
-
-    // 退场过渡跑完再释放歌单页内容（理由见 overlayCollection）。
-    LaunchedEffect(selectedCollection) {
-        if (selectedCollection == null && overlayCollection != null) {
-            // 🔴 2026-12-17：与网易云首页逐字同款 —— 不用固定延时去猜时长。
-            //   `expandWindowAway` 变 false = 窗口已收敛回源卡矩形，同一帧源卡封面也恢复
-            //   ⇒ 卸载必然发生在恢复之后。超时兜底防内容锁死。
-            withTimeoutOrNull(1_500L) {
-                snapshotFlow { expandWindowAway }.first { !it }
-            }
-            delay(DiscoveryOverlaySettleMillis)
-            overlayCollection = null
-        }
-    }
 
     val categories = buildList {
         add("推荐歌单")
@@ -2488,7 +2131,7 @@ private fun ProviderExploreDataScreen(source: MusicSource) {
                     val t = (e / MeloXBackgroundSinkCornerSpan).coerceIn(0f, 1f)
                     val cornerPx = MeloXBackgroundSinkCorner.toPx() * (t * t * (3f - 2f * t))
                     clip = cornerPx > 0.5f
-                    if (clip) shape = exploreBackdropShape.of(cornerPx, meloXQuantizedScale(sunk))
+                    if (clip) shape = exploreBackdropShape.of(cornerPx, sunk)
                 },
         ) {
         MeloXExploreLayout(
@@ -2503,12 +2146,7 @@ private fun ProviderExploreDataScreen(source: MusicSource) {
             showPodcast = false,
             onCollection = {
                 onDetailSelected()
-                // 每张卡都要重新等自己的 hero 封面就位。
-                detailArtworkReady = false
                 selectedCollection = it
-                overlayCollection = it
-                expandArtworkKey = it.key
-                revealSourceCard = false
             },
             // ⚠ 2026-10-16：此前 provider 发现页**漏传** selectedCollectionKey ⇒ 被打开的那张卡片
             //   永远 `visible = true`（不「退出」）⇒ sharedElement 少了一端、封面不会一镜到底
@@ -2519,76 +2157,15 @@ private fun ProviderExploreDataScreen(source: MusicSource) {
             // ⚠ `cardCorner` 在 `CollectionCard` 里同时决定卡片自身形状 ⇒ 必须传普通卡的
             //   默认圆角（14dp）；展开起始圆角走 onCardCorner 按卡上报。
             cardCorner = MeloXGridCardCornerDp,
-            onCardBounds = { _, rect -> cardStartBounds = rect },
+            onCardBounds = { _, rect -> cardSource = rect },
             onCardRect = { _, rect -> cardHomeBounds = rect },
             onCardCorner = { _, corner -> exploreCardCorner = corner },
-            sourceArtworkHiddenKey = sourceArtworkHiddenKey,
+            sourceArtworkHiddenKeys = sourceArtworkHiddenKeys,
         )
         } // Box: 下沉的发现页本体
         } // Box: 宿主根（origin/size 测量）
         // 卡片展开：详情页以「原地长大」的窗口几何就位，不再叠加整页左移。
-        HomeOverlayPage(
-            shown = selectedCollection != null,
-            enterSlide = false,
-            onBack = { selectedCollection = null },
-        ) {
-            // 取 overlayCollection（返回时不清），退场过渡期间详情仍被组合。
-            overlayCollection?.let { collection ->
-                DiscoveryCollectionDetail(
-                    collection = collection,
-                    onBack = { selectedCollection = null },
-                    sharedTransitionScope = sharedScope,
-                    animatedVisibilityScope = this,
-                    artworkSharedKey = discoveryCollectionArtworkSharedKey(collection),
-                    cardExpandCorner = exploreCardCorner,
-                    cardExpandProgress = { expansionState.value },
-                    cardExpandStartBounds = cardStartBounds.takeIf { it.width > 0f },
-                    onExpandArtworkReady = { detailArtworkReady = true },
-                    onExpandFallbackChanged = { revealSourceCard = it },
-                )
-            }
-        }
-        // ── 降级收回的「源卡接回」飞行层（与网易云首页同款）─────────────────
-        val flyingActive by remember {
-            derivedStateOf { revealSourceCard && selectedCollection == null }
-        }
-        if (flyingActive) {
-            overlayCollection?.let { collection ->
-                val density = LocalDensity.current
-                val flyingFrame = remember { MeloXFallbackCardFrame() }
-                val flyingCardW = with(density) { cardHomeBounds.width.toDp() }
-                val flyingCardH = with(density) { cardHomeBounds.height.toDp() }
-                Box(Modifier.fillMaxSize().zIndex(2f)) {
-                    Box(
-                        Modifier
-                            .size(flyingCardW, flyingCardH)
-                            .graphicsLayer {
-                                meloXFallbackCardFrame(
-                                    out = flyingFrame,
-                                    e = expansionState.value,
-                                    start = cardStartBounds,
-                                    home = cardHomeBounds,
-                                    rootWidth = hostSize.width.toFloat(),
-                                )
-                                alpha = flyingFrame.alpha
-                                transformOrigin = TransformOrigin(0f, 0f)
-                                scaleX = flyingFrame.scale
-                                scaleY = flyingFrame.scale
-                                translationX = flyingFrame.left - hostOrigin.x
-                                translationY = flyingFrame.top - hostOrigin.y
-                            },
-                    ) {
-                        CollectionCard(
-                            value = collection,
-                            modifier = Modifier,
-                            onClick = {},
-                            cardCorner = exploreCardCorner,
-                            textAlphaProvider = { 0f },
-                        )
-                    }
-                }
-            }
-        }
+        HomeOverlayPage(expansionState, sharedScope, hostOrigin, hostSize) { selectedCollection = null }
     }
 }
 
@@ -2609,9 +2186,9 @@ private fun MeloXExploreLayout(
     // 🔴 2026-12-17：卡片展开的参数链（其他音源发现页用；网易云走 SonifyExploreFeed 或
     //   不传 = 旧行为）。全默认 null ⇒ 既有调用点行为逐像素不变。
     cardCorner: Dp? = null,
-    onCardBounds: ((DiscoveryCollection, Rect) -> Unit)? = null,
+    onCardBounds: ((DiscoveryCollection, PlaylistArtworkSource?) -> Unit)? = null,
     onCardRect: ((DiscoveryCollection, Rect) -> Unit)? = null,
-    sourceArtworkHiddenKey: String? = null,
+    sourceArtworkHiddenKeys: Set<String> = emptySet(),
     /** 点击时上报该卡**真实**视觉圆角（网格里 hero 28dp / 普通 14dp 不同）。 */
     onCardCorner: ((DiscoveryCollection, Dp) -> Unit)? = null,
 ) {
@@ -2729,7 +2306,7 @@ private fun MeloXExploreLayout(
                             cardCorner = cardCorner,
                             onCardBounds = onCardBounds,
                             onCardRect = onCardRect,
-                            sourceArtworkHiddenKey = sourceArtworkHiddenKey,
+                            sourceArtworkHiddenKeys = sourceArtworkHiddenKeys,
                             onCardCorner = onCardCorner,
                             // 🔴 2026-11-16（用户：「其他四个页的标题高度都不一致，统一成首页的」）：
                             //   大标题 + 分类栏在网格头部 ⇒ 网格顶 padding 只给 statusBar + 18dp
@@ -3118,9 +2695,9 @@ private fun CollectionRow(
     sharedTransitionScope: SharedTransitionScope? = null,
     cardCorner: Dp? = null,
     // 点击瞬间把「这张卡封面的屏幕矩形」报给 host —— 详情页用它当展开动画的起点。
-    onCardBounds: ((DiscoveryCollection, Rect) -> Unit)? = null,
+    onCardBounds: ((DiscoveryCollection, PlaylistArtworkSource?) -> Unit)? = null,
     // 见 `MeloXHomeLayout` 同名参数：正在展开的那张卡在动画期间不画封面。
-    sourceArtworkHiddenKey: String? = null,
+    sourceArtworkHiddenKeys: Set<String> = emptySet(),
     // 2026-12-17：点击瞬间把「这张卡**整卡**的屏幕矩形」报给 host（源卡归位终点）；
     // 降级收回飞行期间整张卡隐藏（见 `MeloXHomeLayout(sourceCardHidden*)`）。
     onCardRect: ((DiscoveryCollection, Rect) -> Unit)? = null,
@@ -3139,7 +2716,7 @@ private fun CollectionRow(
             itemsIndexed(values, key = { _, value -> value.key }) { index, collection ->
                 // 这张卡封面当前的屏幕矩形：`onGloballyPositioned` 在每次布局后刷新，
                 // 点击时直接取（与卡片动画无关，不受 exit 影响）。
-                var artworkBounds by remember(collection.key) { mutableStateOf(Rect.Zero) }
+                val artwork = rememberPlaylistArtworkAnchor(collection.key, cardCorner ?: MeloXGridCardCornerDp)
                 // 2026-12-17：整卡容器矩形（飞行源卡归位的终点）。
                 var cardBounds by remember(collection.key) { mutableStateOf(Rect.Zero) }
                 // ⚠⚠⚠ 占位尺寸（宽 + 高）必须打在 `AnimatedVisibility` **外面这一层**（空的 `Box`），
@@ -3175,20 +2752,15 @@ private fun CollectionRow(
                             value = collection,
                             modifier = Modifier,
                             onClick = {
-                                onCardBounds?.invoke(collection, artworkBounds)
+                                onCardBounds?.invoke(collection, artwork.capture())
                                 onCardRect?.invoke(collection, cardBounds)
                                 onSelect(collection)
                             },
                             sharedTransitionScope = sharedTransitionScope,
                             animatedVisibilityScope = this,
                             cardCorner = cardCorner,
-                            onArtworkBounds = if (cardCorner != null) {
-                                { artworkBounds = it }
-                            } else {
-                                null
-                            },
-                            artworkHidden = sourceArtworkHiddenKey != null &&
-                                collection.key == sourceArtworkHiddenKey,
+                            artworkAnchor = artwork.takeIf { cardCorner != null },
+                            artworkHidden = collection.key in sourceArtworkHiddenKeys,
                             cardHiddenProvider = if (
                                 sourceCardHidden != null && collection.key == sourceCardHiddenKey
                             ) {
@@ -3243,9 +2815,9 @@ private fun CollectionGrid(
     header: (androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit)? = null,
     // 🔴 2026-12-17：卡片展开参数链（其他音源发现页用）。全默认 null ⇒ 既有调用点行为不变。
     cardCorner: Dp? = null,
-    onCardBounds: ((DiscoveryCollection, Rect) -> Unit)? = null,
+    onCardBounds: ((DiscoveryCollection, PlaylistArtworkSource?) -> Unit)? = null,
     onCardRect: ((DiscoveryCollection, Rect) -> Unit)? = null,
-    sourceArtworkHiddenKey: String? = null,
+    sourceArtworkHiddenKeys: Set<String> = emptySet(),
     /**
      * 点击时把**这张卡封面的真实圆角**报给 host。
      *
@@ -3267,7 +2839,7 @@ private fun CollectionGrid(
         values.firstOrNull()?.let { hero ->
             item(key = "hero-${hero.key}", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                 // 封面 / 整卡矩形：`onGloballyPositioned` 每次布局后刷新，点击时直接取。
-                var heroArtworkBounds by remember(hero.key) { mutableStateOf(Rect.Zero) }
+                val artwork = rememberPlaylistArtworkAnchor(hero.key, MeloXHeroCardCornerDp)
                 var heroCardBounds by remember(hero.key) { mutableStateOf(Rect.Zero) }
                 // ⚠ 同 `CollectionRow`：占位高度打在 `AnimatedVisibility` 外面的 `Box` 上，
                 //   避免 exit dispose 后该 item 高度塌成 0、整排 section 上移。231dp 与标准卡一致。
@@ -3285,7 +2857,7 @@ private fun CollectionGrid(
                         HeroCollectionCard(
                             value = hero,
                             onClick = {
-                                onCardBounds?.invoke(hero, heroArtworkBounds)
+                                onCardBounds?.invoke(hero, artwork.capture())
                                 onCardRect?.invoke(hero, heroCardBounds)
                                 // hero 卡视觉圆角恒为 `MeloXShapes.largeCard`（28dp）。
                                 onCardCorner?.invoke(hero, MeloXHeroCardCornerDp)
@@ -3294,20 +2866,15 @@ private fun CollectionGrid(
                             sharedTransitionScope = sharedTransitionScope,
                             animatedVisibilityScope = this,
                             cardCorner = cardCorner,
-                            onArtworkBounds = if (cardCorner != null) {
-                                { heroArtworkBounds = it }
-                            } else {
-                                null
-                            },
-                            artworkHidden = sourceArtworkHiddenKey != null &&
-                                hero.key == sourceArtworkHiddenKey,
+                            artworkAnchor = artwork.takeIf { cardCorner != null },
+                            artworkHidden = hero.key in sourceArtworkHiddenKeys,
                         )
                     }
                 }
             }
         }
         items(values.drop(1), key = DiscoveryCollection::key) { collection ->
-            var gridArtworkBounds by remember(collection.key) { mutableStateOf(Rect.Zero) }
+            val artwork = rememberPlaylistArtworkAnchor(collection.key, MeloXGridCardCornerDp)
             var gridCardBounds by remember(collection.key) { mutableStateOf(Rect.Zero) }
             // ⚠ 同 `CollectionRow`：占位高度打在 `AnimatedVisibility` 外面的 `Box` 上，
             //   exit dispose 后该 item 仍占 254dp，下方 section 不再上跳（详见 `CollectionRow` 注释）。
@@ -3325,7 +2892,7 @@ private fun CollectionGrid(
                             value = collection,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
-                                onCardBounds?.invoke(collection, gridArtworkBounds)
+                                onCardBounds?.invoke(collection, artwork.capture())
                                 onCardRect?.invoke(collection, gridCardBounds)
                                 // 网格普通卡的视觉圆角 = `RoundedCornerShape(14.dp)`。
                                 onCardCorner?.invoke(collection, MeloXGridCardCornerDp)
@@ -3334,13 +2901,8 @@ private fun CollectionGrid(
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = this,
                         cardCorner = cardCorner,
-                        onArtworkBounds = if (cardCorner != null) {
-                            { gridArtworkBounds = it }
-                        } else {
-                            null
-                        },
-                        artworkHidden = sourceArtworkHiddenKey != null &&
-                            collection.key == sourceArtworkHiddenKey,
+                        artworkAnchor = artwork.takeIf { cardCorner != null },
+                        artworkHidden = collection.key in sourceArtworkHiddenKeys,
                     )
                 }
             }
@@ -3356,12 +2918,13 @@ private fun HeroCollectionCard(
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     // 🔴 2026-12-17：与 `CollectionCard` 同款三件套（卡片展开入口用）。
     //   非 null = 走「卡片展开成全屏」：本卡不挂共享元素，封面就是普通图；
-    //   整页 morph 由详情页按 `onArtworkBounds` 报上来的封面矩形自己做。
+    //   整页 morph 由详情页按 `artworkAnchor` 报上来的封面矩形自己做。
     //   null = 老路径（sharedElement 只飞封面），既有调用点行为不变。
     cardCorner: Dp? = null,
-    onArtworkBounds: ((Rect) -> Unit)? = null,
+    artworkAnchor: PlaylistArtworkAnchor? = null,
     artworkHidden: Boolean = false,
 ) {
+    PrewarmPlaylistArtworkPalette(value.artworkUrl)
     Box(
         Modifier
             .fillMaxWidth()
@@ -3384,6 +2947,7 @@ private fun HeroCollectionCard(
         AsyncImage(
             thumbnailArtwork(value.artworkUrl),
             null,
+            onSuccess = { artworkAnchor?.thumbnail = it.painter },
             contentScale = ContentScale.Crop,
             // 🔴 同步修 hero 卡：外层 Box 的 largeCard 圆角不随共享子树进 overlay，
             //   给内层 AsyncImage 自身也挂一份 clip，飞行/落定时都带圆角（与长卡片同修法）。
@@ -3397,8 +2961,8 @@ private fun HeroCollectionCard(
                             animatedVisibilityScope = animatedVisibilityScope,
                             key = discoveryCollectionArtworkSharedKey(value),
                         )
-                    } else if (onArtworkBounds != null) {
-                        Modifier.onGloballyPositioned { onArtworkBounds(it.boundsInRootUnclipped()) }
+                    } else if (artworkAnchor != null) {
+                        Modifier.onGloballyPositioned(artworkAnchor::position)
                     } else {
                         Modifier
                     },
@@ -3408,6 +2972,15 @@ private fun HeroCollectionCard(
                 // 展开/收回动画期间藏掉封面，避免屏幕上出现两份同图。
                 .graphicsLayer { alpha = if (artworkHidden) 0f else 1f },
         )
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (artworkHidden) 0f else 1f }) {
+            FeaturedCollectionCaption(value)
+        }
+    }
+}
+
+@Composable
+private fun FeaturedCollectionCaption(value: DiscoveryCollection) {
+    Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f)))))
         Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
             Text(stringResource(R.string.home_featured_this_week), color = Color.White.copy(alpha = .72f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -3425,12 +2998,12 @@ private fun CollectionCard(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     // 非 null = 「卡片展开成全屏」入口（首页）：本卡不再挂共享元素，封面就是普通图；
-    // 整页 morph 由详情页按 `onArtworkBounds` 报上来的封面矩形自己做（见
-    // `MeloXPlaylistDetailScreen` 的 cardExpandStartBounds）。
+    // 整页 morph 由详情页按 `artworkAnchor` 报上来的封面矩形自己做（见
+    // `MeloXPlaylistDetailScreen` 的 cardExpandSource）。
     // null = 老路径（sharedElement 只飞封面），发现页/搜索保持原样。
     cardCorner: Dp? = null,
     // 封面的屏幕矩形（root 坐标）—— 卡片展开动画的起点。只在 cardCorner != null 时使用。
-    onArtworkBounds: ((Rect) -> Unit)? = null,
+    artworkAnchor: PlaylistArtworkAnchor? = null,
     /**
      * 动画期间**不画封面**（只留一块同形状的占位面）。
      *
@@ -3451,6 +3024,7 @@ private fun CollectionCard(
     // 上游 0.7.5：sonify 外观下的大卡尺寸。
     large: Boolean = false,
 ) {
+    PrewarmPlaylistArtworkPalette(value.artworkUrl)
     Column(
         modifier
             .graphicsLayer {
@@ -3475,11 +3049,11 @@ private fun CollectionCard(
                 .fillMaxWidth()
                 .height(if (large) 228.dp else 174.dp)
                 .then(
-                    if (onArtworkBounds != null) {
+                    if (artworkAnchor != null) {
                         // ⚠ 必须用「不裁剪」的矩形：这张卡在横向列表里可能只露一半，
                         //   `boundsInRoot()` 会把露到屏幕外的那半截裁掉 ⇒ 展开锚点错位。
                         //   见 `boundsInRootUnclipped` 的 KDoc。
-                        Modifier.onGloballyPositioned { onArtworkBounds(it.boundsInRootUnclipped()) }
+                        Modifier.onGloballyPositioned(artworkAnchor::position)
                     } else {
                         Modifier
                     },
@@ -3516,6 +3090,7 @@ private fun CollectionCard(
             AsyncImage(
                 thumbnailArtwork(value.artworkUrl),
                 null,
+                onSuccess = { artworkAnchor?.thumbnail = it.painter },
                 contentScale = ContentScale.Crop,
                 modifier = artworkModifier
                     .fillMaxSize()
@@ -3583,15 +3158,6 @@ private const val MeloXHomeCardCornerDp = 14f
 
 /** AM（Sonify）外观首页歌单卡封面的圆角（`SonifyCollectionCard` 里的 7dp）。 */
 private const val MeloXSonifyCardCornerDp = 7f
-
-/**
- * 「等详情页 hero 封面就位」的**最长**等待（ms）。
- *
- * 展开动画要等 hero 的封面位图能画了再开始（否则开头几帧是占位灰），但绝不能无限等：
- * 封面加载失败 / 没有封面 / 回调丢失时，最多等这么久就照常开始。
- * 正常情况是内存缓存命中，1~2 帧就有结果，这个上限实际碰不到。
- */
-private const val MeloXExpandArtworkWaitMillis = 200L
 
 /**
  * 把列表卡片封面挂到宿主顶层的 SharedTransitionLayout 上，使首页/发现页
@@ -3678,9 +3244,8 @@ private fun DiscoveryCollectionDetail(
     // 展开进度 0→1，只在详情页的 layer 更新阶段被读取（不给则视为已完成）。
     cardExpandProgress: () -> Float = { 1f },
     // 源卡封面的屏幕矩形（root 坐标）—— 展开动画的起点。
-    cardExpandStartBounds: Rect? = null,
-    // hero 封面位图就绪 —— host 收到后才让展开进度从 0 开始走（否则开头几帧是占位灰）。
-    onExpandArtworkReady: (() -> Unit)? = null,
+    cardExpandSource: PlaylistArtworkSource? = null,
+    cardExpandCaption: (@Composable () -> Unit)? = null,
     // 降级路径开关（返回时封面已滚出可见区）⇒ host 要把源卡封面放出来做交叉淡化。
     onExpandFallbackChanged: ((Boolean) -> Unit)? = null,
 ) {
@@ -3702,8 +3267,8 @@ private fun DiscoveryCollectionDetail(
                 artworkSharedKey = artworkSharedKey,
                 cardExpandCorner = cardExpandCorner,
                 cardExpandProgress = cardExpandProgress,
-                cardExpandStartBounds = cardExpandStartBounds,
-                onExpandArtworkReady = onExpandArtworkReady,
+                cardExpandSource = cardExpandSource,
+                cardExpandCaption = cardExpandCaption,
                 onExpandFallbackChanged = onExpandFallbackChanged,
             )
             return
@@ -3717,8 +3282,8 @@ private fun DiscoveryCollectionDetail(
                 artworkSharedKey = artworkSharedKey,
                 cardExpandCorner = cardExpandCorner,
                 cardExpandProgress = cardExpandProgress,
-                cardExpandStartBounds = cardExpandStartBounds,
-                onExpandArtworkReady = onExpandArtworkReady,
+                cardExpandSource = cardExpandSource,
+                cardExpandCaption = cardExpandCaption,
                 onExpandFallbackChanged = onExpandFallbackChanged,
             )
             return
@@ -3729,7 +3294,6 @@ private fun DiscoveryCollectionDetail(
     var refreshVersion by rememberSaveable(collection.key) { mutableStateOf(0) }
     var tracks by rememberRetainedPageState(collection.key, refreshVersion) { mutableStateOf<List<DiscoveryTrack>?>(null) }
     var error by remember(collection.key) { mutableStateOf<String?>(null) }
-    BackHandler(onBack = onBack)
 
     // ⚠ 2026-10-16：排行榜详情此前是「裸 LazyColumn」—— **整页没有任何背景**。
     //   2026-12-18 起整条裸列表已删除（改为始终走统一详情页，背景/可读性层/展开几何
@@ -3779,17 +3343,10 @@ private fun DiscoveryCollectionDetail(
             artworkSharedKey = artworkSharedKey ?: discoveryCollectionArtworkSharedKey(collection),
             source = ranking.id.sourceId.builtIn,
             onRefresh = { refreshVersion++ },
-            // 🔴 2026-12-18（用户：「qq音乐和其他音乐的排行榜进入会丢失动画」）：
-            //   根因就在这里 —— host 侧（首页/发现页）已经开启了卡片展开
-            //   （卡片藏封面 + 背景页缩小 + 等 hero 就绪），但排行榜这条详情**没接**
-            //   展开参数 ⇒ 详情页不会画窗口几何、也不会回调 `onExpandArtworkReady`
-            //   ⇒ 表现为「背景缩了、窗口没长」的跳动 + 进入动画丢失。
-            //   参数链在 `MeloXUnifiedSongListDetailScreen` 里早已具备（透传给
-            //   `MeloXPlaylistDetailScreen`），只是这里漏传。
             cardExpandCorner = cardExpandCorner,
             cardExpandProgress = cardExpandProgress,
-            cardExpandStartBounds = cardExpandStartBounds,
-            onExpandArtworkReady = onExpandArtworkReady,
+            cardExpandSource = cardExpandSource,
+            cardExpandCaption = cardExpandCaption,
             onExpandFallbackChanged = onExpandFallbackChanged,
         )
         return

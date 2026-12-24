@@ -102,6 +102,7 @@ import com.lladlam.melox.playback.MeloXPlaybackNotice
 import com.lladlam.melox.playback.MeloXAutoMixTransitionRuntime
 import com.lladlam.melox.playback.MeloXPlaybackModeRuntime
 import com.lladlam.melox.playback.PlaybackCommands
+import com.lladlam.melox.playback.playSelection
 import com.lladlam.melox.playback.NeteasePlaybackResolver
 import com.lladlam.melox.playback.PlaybackTrackIdentity
 import com.lladlam.melox.core.music.model.MusicArtistRef
@@ -867,7 +868,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         controller?.let { player ->
             // 用 UI 口径（播放意图）判断：缓冲期间 `player.isPlaying` 是 false，
             // 若照它判断，此时点暂停会变成又一次 `play()`（点了没反应）。
-            if (player.isPlaybackActiveForUi()) player.pause() else player.play()
+            if (player.isPlaybackActiveForUi()) player.pause() else player.playSelection(appContext)
         }
     }
 
@@ -994,8 +995,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     fun playQueueIndex(index: Int) {
         val player = controller ?: return
         if (index !in 0 until player.mediaItemCount) return
-        player.seekToDefaultPosition(index)
-        player.play()
+        player.playSelection(appContext) { player.seekToDefaultPosition(index) }
     }
 
     fun toggleShuffle() {

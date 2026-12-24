@@ -38,10 +38,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
+import com.lladlam.melox.ui.animation.PlaylistArtworkSource
+import com.lladlam.melox.ui.animation.rememberPlaylistArtworkAnchor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
-import com.lladlam.melox.ui.animation.boundsInRootUnclipped
+import com.lladlam.melox.ui.library.PrewarmPlaylistArtworkPalette
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,8 +72,8 @@ internal fun SonifyOnlinePlaylistsPage(
     canDelete: (SonifyPlaylistTarget) -> Boolean = { false },
     onDelete: (suspend (SonifyPlaylistTarget) -> Result<Unit>)? = null,
     // 2026-12-16：AM 外观「点封面 -> 详情页」卡片展开（见 SonifyPlaylistsPage 同名参数）。
-    onOpenPlaylistWithBounds: ((SonifyPlaylistTarget, Rect) -> Unit)? = null,
-    sourceArtworkHiddenKey: String? = null,
+    onOpenPlaylistWithBounds: ((SonifyPlaylistTarget, PlaylistArtworkSource?) -> Unit)? = null,
+    sourceArtworkHiddenKeys: Set<String> = emptySet(),
 ) {
     var sortOrdinal by rememberSaveable { mutableIntStateOf(SonifyLibrarySort.Name.ordinal) }
     var descending by rememberSaveable { mutableStateOf(false) }
@@ -141,7 +142,8 @@ internal fun SonifyOnlinePlaylistsPage(
             key = { index, item -> "online-playlist-$index-${item.summary.id}" },
             contentType = { _, _ -> "online_playlist_item" },
         ) { index, target ->
-            var artworkBounds by remember(target.summary.id) { mutableStateOf(Rect.Zero) }
+            PrewarmPlaylistArtworkPalette(target.summary.coverUrl)
+            val artwork = rememberPlaylistArtworkAnchor(target.summary.id, 3.5.dp)
             Row(
                 modifier = Modifier
                     .height(64.dp)
@@ -149,7 +151,7 @@ internal fun SonifyOnlinePlaylistsPage(
                     .combinedClickable(
                         onClick = {
                             if (onOpenPlaylistWithBounds != null) {
-                                onOpenPlaylistWithBounds(target, artworkBounds)
+                                onOpenPlaylistWithBounds(target, artwork.capture())
                             } else {
                                 onOpenPlaylist(target)
                             }
@@ -165,9 +167,10 @@ internal fun SonifyOnlinePlaylistsPage(
                     url = target.summary.coverUrl,
                     modifier = Modifier
                         .size(52.dp)
-                        .onGloballyPositioned { artworkBounds = it.boundsInRootUnclipped() }
-                        .graphicsLayer { alpha = if (sourceArtworkHiddenKey == target.expandKey()) 0f else 1f },
-                    cornerRadius = 3.5.dp,
+                        .onGloballyPositioned(artwork::position)
+                        .graphicsLayer { alpha = if (target.expandKey() in sourceArtworkHiddenKeys) 0f else 1f },
+                    cornerRadius = artwork.corner,
+                    artworkAnchor = artwork,
                     contentDescription = target.summary.name,
                 )
                 Column(

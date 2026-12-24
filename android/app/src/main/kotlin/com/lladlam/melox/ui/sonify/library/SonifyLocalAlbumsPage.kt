@@ -34,10 +34,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
+import com.lladlam.melox.ui.animation.PlaylistArtworkSource
+import com.lladlam.melox.ui.animation.rememberPlaylistArtworkAnchor
 import androidx.compose.ui.graphics.graphicsLayer
+import com.lladlam.melox.ui.animation.PlaylistArtworkAnchor
 import androidx.compose.ui.layout.onGloballyPositioned
-import com.lladlam.melox.ui.animation.boundsInRootUnclipped
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,8 +59,8 @@ internal fun SonifyLocalAlbumsPage(
     loading: Boolean = false,
     error: String? = null,
     // 2026-12-16：AM 外观「点封面 -> 详情页」卡片展开（见 SonifyPlaylistsPage 同名参数）。
-    onOpenAlbumWithBounds: ((SonifyAlbumTarget, Rect) -> Unit)? = null,
-    sourceArtworkHiddenKey: String? = null,
+    onOpenAlbumWithBounds: ((SonifyAlbumTarget, PlaylistArtworkSource?) -> Unit)? = null,
+    sourceArtworkHiddenKeys: Set<String> = emptySet(),
 ) {
     var searchText by rememberSaveable { mutableStateOf("") }
     var sortOrdinal by rememberSaveable { mutableIntStateOf(SonifyLibrarySort.Name.ordinal) }
@@ -144,16 +145,16 @@ internal fun SonifyLocalAlbumsPage(
                             trackCount = album.songs.size,
                         )
                     }
-                    var artworkBounds by remember(albumTarget) { mutableStateOf(Rect.Zero) }
+                    val artwork = rememberPlaylistArtworkAnchor(albumTarget, SonifyAlbumCorner)
                     SonifyAlbumGridCard(
                         title = album.name,
                         artistOrCount = "${album.songs.size} 首 · ${album.artistText}",
                         artworkUrl = album.artworkUrl,
-                        artworkHidden = sourceArtworkHiddenKey == albumTarget.expandKey(),
-                        onArtworkPositioned = { artworkBounds = it },
+                        artworkHidden = albumTarget.expandKey() in sourceArtworkHiddenKeys,
+                        artworkAnchor = artwork,
                     ) {
                         if (onOpenAlbumWithBounds != null) {
-                            onOpenAlbumWithBounds(albumTarget, artworkBounds)
+                            onOpenAlbumWithBounds(albumTarget, artwork.capture())
                         } else {
                             onOpenAlbum(albumTarget)
                         }
@@ -164,6 +165,8 @@ internal fun SonifyLocalAlbumsPage(
     }
 }
 
+internal val SonifyAlbumCorner = 7.dp
+
 @Composable
 internal fun LazyGridItemScope.SonifyAlbumGridCard(
     title: String,
@@ -171,9 +174,10 @@ internal fun LazyGridItemScope.SonifyAlbumGridCard(
     artworkUrl: String?,
     // 2026-12-16：AM 外观「点封面 -> 详情页」卡片展开用（见 SonifyPlaylistsPage 同名参数）。
     artworkHidden: Boolean = false,
-    onArtworkPositioned: ((Rect) -> Unit)? = null,
+    artworkAnchor: PlaylistArtworkAnchor,
     onClick: () -> Unit,
 ) {
+    com.lladlam.melox.ui.library.PrewarmPlaylistArtworkPalette(artworkUrl)
     Column(
         Modifier
             .fillMaxWidth()
@@ -187,20 +191,15 @@ internal fun LazyGridItemScope.SonifyAlbumGridCard(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .then(
-                    if (onArtworkPositioned != null) {
-                        Modifier.onGloballyPositioned { onArtworkPositioned(it.boundsInRootUnclipped()) }
-                    } else {
-                        Modifier
-                    },
-                ),
+                .onGloballyPositioned(artworkAnchor::position),
         ) {
             SonifyArtwork(
                 url = artworkUrl,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = if (artworkHidden) 0f else 1f },
-                cornerRadius = 7.dp,
+                cornerRadius = artworkAnchor.corner,
+                artworkAnchor = artworkAnchor,
                 contentDescription = title,
             )
         }

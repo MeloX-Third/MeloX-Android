@@ -15,19 +15,35 @@
 package com.lladlam.melox.ui.sonify
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.lladlam.melox.ui.animation.PlaylistArtworkSource
+import com.lladlam.melox.ui.animation.rememberPlaylistArtworkAnchor
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lladlam.melox.R
 import com.lladlam.melox.ui.glass.MeloXGlassHeaderScrim
 import com.lladlam.melox.ui.glass.MeloXSymbol
@@ -36,6 +52,10 @@ import com.lladlam.melox.ui.glass.meloXScrollEdgeContentFade
 import com.lladlam.melox.ui.glass.rememberMeloXHeaderCollapse
 import com.lladlam.melox.ui.glass.rememberMeloXHeaderScrollEdge
 import com.lladlam.melox.ui.layout.rememberMeloXStableStatusBarHeight
+import com.lladlam.melox.ui.library.PrewarmPlaylistArtworkPalette
+import com.lladlam.melox.ui.sonify.library.SonifyArtwork
+import com.lladlam.melox.ui.sonify.library.SonifyPlaylistTarget
+import com.lladlam.melox.ui.sonify.library.expandKey
 import io.github.neoruaa.glasmio.glass.render.backdrops.layerBackdrop as glasmioLayerBackdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop as rememberGlasmioLayerBackdrop
 import io.github.neoruaa.glasmio.glass.trackBackdropPosition as glasmioTrackBackdropPosition
@@ -48,12 +68,15 @@ data class SonifyLibraryEntry(
 )
 
 @Composable
-fun SonifyLibraryPage(
+internal fun SonifyLibraryPage(
     localEntries: List<SonifyLibraryEntry>,
     onlineEntries: List<SonifyLibraryEntry>,
     meloxEntries: List<SonifyLibraryEntry> = emptyList(),
     onOpenSettings: () -> Unit = {},
     showLocal: Boolean = SonifySettings.ShowLocalLibrary,
+    playlistRail: List<SonifyPlaylistTarget> = emptyList(),
+    onPlaylistRailClick: (SonifyPlaylistTarget, PlaylistArtworkSource?) -> Unit = { _, _ -> },
+    playlistRailHiddenArtworkKeys: Set<String> = emptySet(),
 ) {
     val listState = rememberLazyListState()
     // 🔴 2026-11-18（Apple 外观接入 glasmio 渐进模糊）：与 MeloX 外观同构。
@@ -94,6 +117,22 @@ fun SonifyLibraryPage(
                             contentPadding = PaddingValues(horizontal = 20.dp),
                             collapseProgress = headerCollapse,
                         )
+                    }
+                    if (playlistRail.isNotEmpty()) {
+                        item("LibraryPlaylistRail") {
+                            Column {
+                                SonifyListHeader(
+                                    content = stringResource(R.string.sonify_library_netease_favorite_playlists),
+                                    horizontalPadding = 20.dp,
+                                )
+                                SonifyLibraryPlaylistRail(
+                                    targets = playlistRail,
+                                    onClick = onPlaylistRailClick,
+                                    hiddenArtworkKeys = playlistRailHiddenArtworkKeys,
+                                )
+                                SonifyGroupSpacer()
+                            }
+                        }
                     }
                     item("LibraryList") {
                         Column(Modifier.fillMaxSize()) {
@@ -160,5 +199,60 @@ fun SonifyLibraryPage(
             blurProgress = headerEdge,
             modifier = Modifier.align(Alignment.TopCenter),
         )
+    }
+}
+
+/**
+ * Horizontal playlist rail on the first Library page, mirroring the Explore
+ * feed's cover-card rail: one scrollable row of square covers with titles.
+ */
+@Composable
+private fun SonifyLibraryPlaylistRail(
+    targets: List<SonifyPlaylistTarget>,
+    onClick: (SonifyPlaylistTarget, PlaylistArtworkSource?) -> Unit,
+    hiddenArtworkKeys: Set<String>,
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        items(targets, key = { it.summary.id }) { target ->
+            PrewarmPlaylistArtworkPalette(target.summary.coverUrl)
+            val artwork = rememberPlaylistArtworkAnchor(target.summary.id, 14.dp)
+            Column(
+                modifier = Modifier
+                    .width(132.dp)
+                    .clickable { onClick(target, artwork.capture()) },
+            ) {
+                SonifyArtwork(
+                    url = target.summary.coverUrl,
+                    contentDescription = target.summary.name,
+                    cornerRadius = artwork.corner,
+                    artworkAnchor = artwork,
+                    modifier = Modifier
+                        .size(132.dp)
+                        .graphicsLayer { alpha = if (target.expandKey() in hiddenArtworkKeys) 0f else 1f }
+                        .onGloballyPositioned(artwork::position),
+                )
+                Text(
+                    text = target.summary.name,
+                    modifier = Modifier.padding(top = 6.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = stringResource(R.string.library_song_count, target.summary.trackCount),
+                    modifier = Modifier.padding(top = 2.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.48f),
+                )
+            }
+        }
     }
 }

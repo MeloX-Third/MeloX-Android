@@ -1,7 +1,6 @@
 package com.lladlam.melox.ui.animation
 
 import com.lladlam.melox.ui.player.MeloXPlayerAppleEasing
-import com.lladlam.melox.ui.player.MeloXPlayerNoBouncyEasing
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
@@ -19,8 +18,6 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import kotlin.math.PI
-import kotlin.math.sin
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Rect
@@ -629,93 +626,6 @@ internal fun LayoutCoordinates.boundsInRootUnclipped(): Rect {
         bottom = origin.y + size.height,
     )
 }
-
-/**
- * **与 [MeloXPageBoundsTransform] 逐字同源**的 Float 通道 —— 只给「卡片展开」的实时圆角用
- * （资料库歌单：6dp → 0）。
- *
- * 【为什么需要它】卡片展开是**一条**动效，但拆成两个数值：边界矩形（由 boundsTransform 补间）
- * 与圆角（由调用方的 `animateFloatAsState` 补间）。两者若各用各的时长/缓动（例如圆角用
- * Material 的 `FastOutSlowInEasing`），同一帧的边界与圆角进度不同 ⇒ 视觉上圆角「先抹平、
- * 边界还在长」或反之，像两段动画叠在一起。
- *
- * 【为什么是函数不是常量】时长必须**在动画开始时现算**才能跟随 [MeloXSystemScale]
- * —— 与 [MeloXPageBoundsTransform] 的取值方式完全一致（共用 [meloXPageMillis] 与
- * 同一个私有 [MeloXPageEasing]，不是照抄一遍）。
- */
-/**
- * 卡片展开 / 收回的**固定墙钟时长 = 330ms**。
- *
- * 🔴 2026-12-16 用户定案：「把速度固定成 360ms，不受设置控制，跟转场动画独立」；
- *   2026-12-17 00:00 用户实测后调快：「还是慢，调到 330」。
- *   - **不读** `MeloXSettingsRuntime.playerTransitionDurationMs`（那是播放页自己的档位）；
- *   - **不跟随** `MeloXMotion.PageTransitionMillis`（350ms，整页 push/pop 那条）；
- *   - 曲线用 [MeloXPlayerNoBouncyEasing]（2026-12-17 用户：「歌单页卡片展开也换成这个曲线」，
- *     = 播放器转场那条 NoBouncy；形状与原来的 AppleEasing 几乎重合，见 [meloXPageCornerSpec]）。
- *
- * ⚠ 必须走 [MeloXSystemScale.fixedDurationMillis]：`tween(D)` 会被系统
- *   `ANIMATOR_DURATION_SCALE` 整体再乘一次 ⇒ 不除的话「设 360 实跑 486」
- *   （本机三键 1.35 的实测口径）。除完再乘回来，任何缩放下墙钟都是 360ms。
- */
-internal const val CardExpandWallClockMillis = 330
-
-/** [meloXPageCornerSpec] 的固有时长（已抵消系统动画缩放）。延时也要用它，两者才同拍。 */
-internal fun cardExpandSpecMillis(): Int =
-    MeloXSystemScale.fixedDurationMillis(CardExpandWallClockMillis)
-
-internal fun meloXPageCornerSpec(): FiniteAnimationSpec<Float> = tween(
-    durationMillis = cardExpandSpecMillis(),
-    // 2026-12-17 用户：「歌单页卡片展开也换成这个曲线」（= 播放器转场的 NoBouncy）。
-    //   NoBouncy（临界阻尼，ωT=6.23）与原来的 AppleEasing（K=6、初速 0.15）几乎重合：
-    //   330ms 下 50% 差 5ms、90% 差 2ms、99% 差 0ms；中段最大落后 4.3%（t≈50ms）
-    //   ⇒ 读作「起步更沉稳」，时长不变、尾段不变。
-    //   ⚠ 时长仍是 [CardExpandWallClockMillis]（330ms，用户定案），**没有**跟着播放器
-    //     的 360ms 走 —— 两条动画刻意独立。
-    easing = MeloXPlayerNoBouncyEasing,
-)
-
-/**
- * 降级收回（封面已滚出可见区）的固有时长 —— 与正常展开/收回（[CardExpandWallClockMillis]）**独立**。
- *
- * 2026-12-17 用户反馈「没歌单的返回动画过快」：这条路径在同一个 e 上要同时完成
- * 「窗口缩 / 圆角从屏幕圆角收到封面圆角 / 主题色淡出 / 飞行源卡贴边跟随 / 归位」五件事，
- * 330ms 塞太满读作仓促 ⇒ 单独放宽到 450ms。正常展开/收回仍走 330ms（对齐转场，已验收）。
- *
- * ⚠ 同样走 [MeloXSystemScale.fixedDurationMillis]，任何系统动画缩放下墙钟都是 450ms。
- */
-internal const val FallbackReturnWallClockMillis = 450
-
-internal fun meloXFallbackReturnSpec(): FiniteAnimationSpec<Float> = tween(
-    durationMillis = MeloXSystemScale.fixedDurationMillis(FallbackReturnWallClockMillis),
-    easing = MeloXReturnOvershootEasing,
-)
-
-/**
- * 收回的**过冲缓动** —— 2026-12-17 用户：「回退，只保留过冲」。
- *
- * 回退方案②的 spring（时长/手感都不要），回到原来的 tween 时长，**只给收回曲线加过冲**：
- * 尾段轻轻「压过一点再回」，补上 iOS AM 落定前那种 settle 余韵。
- *
- * 实现：以 [MeloXPlayerNoBouncyEasing]（= 展开方向用的同一条曲线）为底，尾段
- *   （fraction 0.75→1）叠加一条 `0.015·sin` 窄峰（峰值 ≈1.5%，约在 fraction 0.875），
- *   fraction=1 精确回 1。
- *   ⇒ 收回时 `e` 在尾段短暂略 <0（窗口比源卡小 ~1.5% 再弹回），落定仍精确到 0。
- * ⚠ 2026-12-17 用户：「展开+收回都换」⇒ 底曲线由 AppleEasing 换成 NoBouncy，
- *   与 [meloXPageCornerSpec] 同一条 ⇒ 两个方向形状完全一致，只有尾段多这一点过冲。
- * ⚠ 过冲只在尾段、幅度 1.5%：`expandWindowAway`（>0.001）在此之前已翻转，
- *   封面恢复 / 飞行卡交接时序不受影响。
- */
-internal val MeloXReturnOvershootEasing: Easing = Easing { f ->
-    val base = MeloXPlayerNoBouncyEasing.transform(f)
-    val tail = ((f - 0.75f) / 0.25f).coerceIn(0f, 1f)
-    base + 0.015f * sin(tail * PI.toFloat())
-}
-
-/** 普通收回（有封面）：330ms + 过冲。 */
-internal fun meloXReturnCornerSpec(): FiniteAnimationSpec<Float> = tween(
-    durationMillis = cardExpandSpecMillis(),
-    easing = MeloXReturnOvershootEasing,
-)
 
 /**
  * 「整页推入」的一对动作：新页自右侧满宽滑入（`fromRight = true`）。
