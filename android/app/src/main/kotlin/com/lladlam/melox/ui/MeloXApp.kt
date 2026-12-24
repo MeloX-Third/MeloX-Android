@@ -2135,13 +2135,13 @@ fun MeloXApp(
                 // ★ tab 切换的统一入口：底部胶囊栏与横屏顶部 tab 栏**共用同一份语义**
                 //   （触感 + 先收键盘 + 当帧翻转主状态 + 清理副产品），
                 //   ⛔ 不允许两处各写一份，否则「横屏点 tab 没反应 / 键盘不收」这类分叉必然出现。
-                val onTabSelect: (AppTab) -> Unit = { tab ->
+                val onTabSelect: (AppTab, Boolean) -> Unit = { tab, fromDrag ->
                     // ★ tab 点击触感（2026-10-06）：原先是 `meloXSelectionHaptic`（SegmentTick，最轻），
                     //   用户反馈太弱 → 先换 Confirm（中等）仍嫌弱 → 换 LongPress（最重可用类型），
                     //   明确强感、与收起落定的落定拍同款力度。只在 tab 真正切换时响
                     //   （维持展开态的重复点击不响、与 tabBarMinimized 变化的 LongPress 不叠加成双 buzz）。
                     val switching = tab != selectedTab
-                    if (switching) tabHaptic(HapticFeedbackType.LongPress)
+                    if (switching && !fromDrag) tabHaptic(HapticFeedbackType.LongPress)
                     if (switching) {
                         // 🔴🔴 2026-11-13（用户复报：「点击搜索页 y 后，底栏首页点了没反应）：
                         //   两害取其轻，最终顺序如下。
@@ -2227,7 +2227,7 @@ fun MeloXApp(
                             MeloXTopTabBar(
                                 selectedTab = selectedTab,
                                 visibleRootTabs = visibleRootTabs,
-                                onSelect = onTabSelect,
+                                onSelect = { onTabSelect(it, false) },
                                 backdrop = glasmioChromeBackdrop,
                                 onSearchBoundsChanged = { chromeOcclusion.searchRect = it },
                             )
@@ -2235,7 +2235,7 @@ fun MeloXApp(
                             MeloXTopTabBarFrosted(
                                 selectedTab = selectedTab,
                                 visibleRootTabs = visibleRootTabs,
-                                onSelect = onTabSelect,
+                                onSelect = { onTabSelect(it, false) },
                                 onSearchBoundsChanged = { chromeOcclusion.searchRect = it },
                             )
                         }
@@ -3498,7 +3498,7 @@ private val SplitBottomDockMiniAlignExtra = 11.dp
 private fun MeloXBottomChrome(
     selectedTab: AppTab,
     source: MusicSource,
-    onSelect: (AppTab) -> Unit,
+    onSelect: (tab: AppTab, fromDrag: Boolean) -> Unit,
     hasMedia: Boolean,
     minimized: Boolean,
     /** ★ 2026-11-11（port/glasmio #4）：连续收缩进度 State（0→1 跟随滚动距离）。
@@ -3613,7 +3613,7 @@ private fun MeloXBottomChrome(
             MeloXGlasmioOfficialChrome(
                 selectedTab = selectedTab,
                 visibleRootTabs = visibleRootTabs,
-                onSelect = onSelect,
+                onSelect = { onSelect(it, false) },
                 onExpand = onExpand,
                 minimized = minimized,
                 compactProgress = compactProgress,
@@ -3648,7 +3648,7 @@ private fun MeloXBottomChrome(
                 //   「收缩态占位房子=首页」的心智模型）。非搜索态收缩点击仍是展开胶囊。
                 onCompactPlaceholderClick = {
                     if (selectedTab == AppTab.Search) {
-                        onSelect(AppTab.Home)
+                        onSelect(AppTab.Home, false)
                     }
                 },
             )
@@ -3722,7 +3722,7 @@ private fun MeloXBottomChrome(
                     MeloXGlasmioOfficialChrome(
                         selectedTab = selectedTab,
                         visibleRootTabs = visibleRootTabs,
-                        onSelect = onSelect,
+                        onSelect = { onSelect(it, false) },
                         onExpand = onExpand,
                         minimized = minimized,
                         compactProgress = compactProgress,
@@ -3772,7 +3772,7 @@ private fun MeloXBottomChrome(
                         embedMini = coupledNow && !navTop,
                         onCompactPlaceholderClick = {
                             if (selectedTab == AppTab.Search) {
-                                onSelect(AppTab.Home)
+                                onSelect(AppTab.Home, false)
                             }
                         },
                     )
@@ -3817,6 +3817,7 @@ private fun MeloXBottomChrome(
     if (!split && landscape) return
     val tabsBackdrop = rememberLayerBackdrop()
     val dockScope = rememberCoroutineScope()
+    val dockHaptic by rememberUpdatedState(meloXHaptic())
     val coupled = meloXChromeScrollCoupled(split, MeloXSettingsRuntime.splitNavigationPosition, MeloXSettingsRuntime.splitMiniPlayerPosition)
     val inlineMini = !split || (coupled && !MeloXSettingsRuntime.splitNavigationPosition.isSideRail)
     val rawProgress by animateFloatAsState(
@@ -4016,7 +4017,7 @@ private fun MeloXBottomChrome(
             chromeOcclusion.navRect = null
             chromeOcclusion.searchRect = null
         }
-        MeloXVerticalNavigation(selectedTab, source, visibleRootTabs, onSelect, navigationModifier, if (coupled) progress else 0f, hasMedia && coupled)
+        MeloXVerticalNavigation(selectedTab, source, visibleRootTabs, { onSelect(it, false) }, navigationModifier, if (coupled) progress else 0f, hasMedia && coupled)
     } else {
     Column(
         modifier = navigationModifier
@@ -4311,6 +4312,7 @@ private fun MeloXBottomChrome(
                 }
 
                 val dampedDock = remember(tabCount) {
+                    var dragValue = selectedIndex.coerceAtLeast(0).toFloat()
                     PublicDampedDragAnimation(
                         animationScope = dockScope,
                         initialValue = selectedIndex.coerceAtLeast(0).toFloat(),
@@ -4319,6 +4321,9 @@ private fun MeloXBottomChrome(
                         initialScale = 1f,
                         // pressedScale = 78/56
                         pressedScale = 78f / 56f,
+                        onDragStarted = {
+                            dragValue = targetValue.coerceIn(0f, (tabCount - 1).toFloat())
+                        },
                         onTap = { position ->
                             // ⚠ position.x 是**水珠局部**坐标（手势挂在 L3 水珠 Box 上，
                             //   宽仅 ~1.15 个 tab）。旧算法把它当面板坐标直接除 tabWidthPx
@@ -4330,18 +4335,18 @@ private fun MeloXBottomChrome(
                                 .roundToInt()
                                 .coerceIn(0, tabCount - 1)
                             if (currentProgress < 0.56f) {
-                                currentOnSelect(currentPrimaryTabs[index].first)
+                                currentOnSelect(currentPrimaryTabs[index].first, false)
                             } else if (currentProgress >= 0.68f) {
-                                currentOnSelect(currentSelectedTab)
+                                currentOnSelect(currentSelectedTab, false)
                             }
                         },
                         onDragStopped = {
-                            val target = targetValue.roundToInt().coerceIn(0, tabCount - 1)
+                            val target = dragValue.roundToInt()
                             animateToValue(target.toFloat())
                             // ⚠ 用 `currentSelectedIndex`（rememberUpdatedState）而不是捕获死的
                             //   `selectedIndex` —— 见上面 currentSelectedIndex 的长注释。
                             if (target != currentSelectedIndex) {
-                                currentOnSelect(currentPrimaryTabs[target].first)
+                                currentOnSelect(currentPrimaryTabs[target].first, true)
                             }
                             dockScope.launch {
                                 panelOffsetAnim.animateTo(
@@ -4351,10 +4356,14 @@ private fun MeloXBottomChrome(
                             }
                         },
                         onDrag = { _, dragAmount ->
-                            updateValue(
-                                (targetValue + dragAmount.x / currentTabWidthPx.coerceAtLeast(1f))
-                                    .coerceIn(0f, (tabCount - 1).toFloat()),
-                            )
+                            val nextValue = (dragValue + dragAmount.x / currentTabWidthPx.coerceAtLeast(1f))
+                                .coerceIn(0f, (tabCount - 1).toFloat())
+                            // 拖动位置连续更新，跨到另一个标签时才触发触感。
+                            if (nextValue.roundToInt() != dragValue.roundToInt()) {
+                                meloXSelectionHaptic(dockHaptic)
+                            }
+                            dragValue = nextValue
+                            updateValue(dragValue)
                             dockScope.launch {
                                 panelOffsetAnim.snapTo(panelOffsetAnim.value + dragAmount.x)
                             }
@@ -4575,7 +4584,7 @@ private fun MeloXBottomChrome(
                                 compactMetrics = splitBottomDock,
                                 onClick = {
                                     puffClickPulse()
-                                    onSelect(tab)
+                                    onSelect(tab, false)
                                 },
                             )
                         }
@@ -4619,9 +4628,9 @@ private fun MeloXBottomChrome(
                                 if (compactLayerAlpha > 0.5f) {
                                     Modifier.clickable {
                                         if (selectedTab == AppTab.Search) {
-                                            onSelect(AppTab.Home)
+                                            onSelect(AppTab.Home, false)
                                         } else {
-                                            onSelect(selectedTab)
+                                            onSelect(selectedTab, false)
                                         }
                                     }
                                 } else {
@@ -4729,7 +4738,7 @@ private fun MeloXBottomChrome(
                         //   与 nav 胶囊同源修正（见 navShape 那处注释）。
                         lensRadius = if (splitBottomDock) 8.dp else 24.dp,
                     )
-                    .clickable(role = Role.Button) { onSelect(AppTab.Search) }
+                    .clickable(role = Role.Button) { onSelect(AppTab.Search, false) }
                     .semantics {
                         contentDescription = searchContentDescription
                     },

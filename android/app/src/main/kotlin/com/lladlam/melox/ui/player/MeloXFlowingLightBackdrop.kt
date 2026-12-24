@@ -90,7 +90,7 @@ internal fun MeloXBlurredArtworkBackdrop(
     val context = LocalContext.current
     val artworkModel = remember(context, artworkUrl, cheap) {
         val size = if (cheap) 64 else 320
-        ImageRequest.Builder(context).data(artworkUrl).size(size, size).crossfade(220).build()
+        ImageRequest.Builder(context).data(artworkUrl).size(size, size).crossfade(120).build()
     }
     // 🔴 2026-11-24 16:0x（对照 meilox `FluidBackground.kt:177-186`）：
     //   无专辑/加载失败时，meilox 在网格位置画**不透明** `Color(0xFF606060)`
@@ -205,7 +205,7 @@ internal fun MeloXLyricsArtworkBackdrop(
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val elapsedWhilePlayingMs = remember(artworkUrl) { mutableLongStateOf(0L) }
     val artworkModel = remember(context, artworkUrl) {
-        ImageRequest.Builder(context).data(artworkUrl).size(384, 384).crossfade(220).build()
+        ImageRequest.Builder(context).data(artworkUrl).size(384, 384).crossfade(120).build()
     }
 
     // The source implementation invalidates its Canvas roughly every 42ms
@@ -214,7 +214,8 @@ internal fun MeloXLyricsArtworkBackdrop(
     // A track change must keep redrawing briefly even while paused: the lyric
     // control surface samples this recorded layer, and a layer that stops
     // drawing keeps the previous track in the blurred controls.
-    val settleUntilMs = remember(artworkUrl) { SystemClock.elapsedRealtime() + 1_600L }
+    // 换封面后继续绘制片刻，暂停时也能更新取色，让背景跟上封面切换。
+    val settleUntilMs = remember(artworkUrl) { SystemClock.elapsedRealtime() + 800L }
     LaunchedEffect(planeCount, artworkUrl, backgroundFrameRate, appInForeground) {
         var previousFrameAt = SystemClock.elapsedRealtime()
         while (true) {
@@ -407,11 +408,7 @@ internal fun MeloXFlowingLightBackdrop(
     // ⚠ 帧指标监听挂在**背景宿主**（`MeloXPlayerBackgroundLayer`）上，不在这里：
     //   自动降级后宿主会把流光换成静态模糊封面，这条 composable 就不再组合了，
     //   监听若挂在这里，Activity 重建后永远不会被重新挂上。
-    val meshWidth = when (renderingQuality) {
-        MeloXLyricsRenderingQuality.Low -> 24
-        MeloXLyricsRenderingQuality.Balanced -> 32
-        MeloXLyricsRenderingQuality.High -> 48
-    }
+    val meshWidth = meloXFlowingLightMeshWidth(renderingQuality)
     val meshHeight = meshWidth * 23 / 10
     val gpuShader: MeloXFlowingLightShader? = remember {
         // 「打开就闪退且无日志」的 ColorOS 系机型走 CPU 网格：AGSL 编译失败在部分
@@ -1115,6 +1112,14 @@ private class PaletteFadeSeed {
     val colors: MutableList<Color> = MutableList(9) { ArtworkDynamicPalette.Fallback.average }
     var average: Color = ArtworkDynamicPalette.Fallback.average
 }
+
+// 预热和正式渲染使用相同网格尺寸，展开时才能复用已生成的首帧。
+internal fun meloXFlowingLightMeshWidth(quality: MeloXLyricsRenderingQuality): Int =
+    when (quality) {
+        MeloXLyricsRenderingQuality.Low -> 24
+        MeloXLyricsRenderingQuality.Balanced -> 32
+        MeloXLyricsRenderingQuality.High -> 40
+    }
 
 private fun lerpColor(from: Color, to: Color, amount: Float): Color = Color(
     red = from.red + (to.red - from.red) * amount,

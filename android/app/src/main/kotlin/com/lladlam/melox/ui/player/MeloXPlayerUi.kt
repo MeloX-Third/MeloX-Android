@@ -456,6 +456,12 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            // Media3 会先于 AutoMix 视觉交接切换当前条目，收到切歌事件时立即更新封面。
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) &&
+                MeloXAutoMixTransitionRuntime.active && !MeloXAutoMixTransitionRuntime.handedOff
+            ) {
+                MeloXAutoMixTransitionRuntime.handoff()
+            }
             val queueDirty = events.contains(Player.EVENT_TIMELINE_CHANGED) ||
                 events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)
             // ⚠⚠⚠ 2026-10-16 修「队列页点模式键后立刻退出会卡住」：随机播放的一次开关会
