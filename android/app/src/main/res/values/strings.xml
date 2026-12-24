@@ -1806,6 +1806,8 @@
     <string name="qishui_refresh_qr">Refresh QR code</string>
     <string name="youtube_login_network_error">Couldn\'t load Google sign-in (%1$d: %2$s). Check your network or VPN and retry.</string>
     <string name="youtube_login_http_error">Google sign-in returned HTTP %1$d. Try again later.</string>
+    <string name="youtube_login_timeout">Google sign-in did not load. Check your network and Android System WebView, then try again.</string>
+    <string name="account_use_phone_login">Use phone number</string>
     <string name="youtube_login_retry">Retry</string>
     <string name="settings_lyrics_qq_bracket_backing">QQ Music: bracket lines as backing vocals</string>
     <string name="player_lyrics_upload">Upload this lyric version</string>

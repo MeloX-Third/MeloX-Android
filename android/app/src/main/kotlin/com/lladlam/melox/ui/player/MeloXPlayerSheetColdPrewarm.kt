@@ -67,7 +67,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * ## 安全性
  *
  * - 只在**进程内第一次**执行（[ColdPrewarmGate]），Activity 重建不重跑。
- * - 等 `hasMedia` 为 true（最多 3s），否则跳过 —— 播放器没内容时展开没有意义。
+ * - 等待队列恢复，空队列预热后回到隐藏态。
  * - 用户已经操作过 sheet（`value != collapsedBound`）则跳过。
  * - `expand`/`collapse` 走的是 `settle()`，副作用只有 `hasBeenShown = true`（无外部引用）
  *   和 `onAnchorChanged` 存锚点（`rememberGrable`），**不触发播放/网络**。
@@ -169,29 +169,30 @@ internal fun MeloXPlayerSheetColdPrewarm(
             withFrameNanos { }
             withFrameNanos { }
             interceptTouch = true
-            sheetState.expandSoft()
-            // 🔴🔴🔴 2026-12-16：等「真到 expanded」，不再用固定 26 帧。
-            //   `PlayerSheetDefaults.spring()` = stiffness 300 / ζ=1 ⇒ 全程 ≈ 650ms；
-            //   26 帧 @90Hz 只有 289ms、@60Hz 433ms ⇒ **展开末段 + 展开后的静态布局**
-            //   从未被画到，而那正是首次真实展开最后卡一下的位置（morph→静态态切换要
-            //   另一套 drawInPlace 绘制 + 大封面 TextureOp）。
-            //   现在等 value 真正落到 expandedBound（上限 1.8s 兜底），再多画 3 帧静态态。
-            withTimeoutOrNull(1800L) {
-                snapshotFlow { sheetState.value == sheetState.expandedBound }.first { it }
+            try {
+                sheetState.expandSoft()
+                withTimeoutOrNull(1800L) {
+                    snapshotFlow { sheetState.isExpanded }.first { it }
+                }
+                repeat(3) { withFrameNanos { } }
+            } finally {
+                // A slow spring can still be running at timeout. Cancel our expansion
+                // before revealing the app, without overriding a new gesture or target.
+                if (!sheetState.isDragging &&
+                    sheetState.targetAnchor == com.lladlam.melox.ui.player.sheet.expandedAnchor
+                ) {
+                    if (hasMediaState.value) sheetState.collapse(snap())
+                    else sheetState.dismissImmediately()
+                }
+                interceptTouch = false
             }
-            repeat(3) { withFrameNanos { } }
-            // 用户若在预热期间抢到了（遮罩拦不住无障碍/按键等），别抢他的播放页。
-            if (!sheetState.isDragging && sheetState.value >= sheetState.expandedBound) {
-                sheetState.collapse(snap())
-            }
-            interceptTouch = false
             repeat(4) { withFrameNanos { } }
         }
 
         // ① 收尾：等 sheet 真正落定到 collapsed（预热把它 snap 回收了，这里复查）。
         withTimeoutOrNull(3000L) {
             snapshotFlow {
-                sheetState.value == sheetState.collapsedBound && !sheetState.isDismissed
+                if (hasMediaState.value) sheetState.isCollapsed else sheetState.isDismissed
             }.first { it }
         }
 
