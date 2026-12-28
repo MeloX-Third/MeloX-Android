@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.download
 
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -58,6 +59,31 @@ internal object ProviderDownloadIndexCodec {
         val owner = identity(row) ?: return@all false
         val path = row.opt("fileName") as? String ?: return@all false
         owner != key && path != fileName
+    }
+
+    /** A retry may replace only an unambiguous, missing private file. Never drop its
+     * index row before the replacement has been downloaded and committed. */
+    fun missingPrivateRow(rows: JSONArray, key: String, directory: File): String? {
+        val row = (0 until rows.length()).asSequence().mapNotNull { rows.optJSONObject(it) }
+            .firstOrNull { identity(it) == key } ?: return null
+        val name = row.opt("fileName") as? String ?: return null
+        if (!name.matches(Regex("[a-f0-9]{64}\\.(mp3|m4a|ogg|audio)")) ||
+            row.has(ProviderDownloadTaskStore.DELETE_FIELD) || !uniqueOwner(rows, key, name, null) ||
+            !directory.isDirectory || !directory.canRead() || File(directory, name).exists()
+        ) return null
+        return row.toString()
+    }
+
+    /** Recheck the observed generation on promotion and rollback. A change of format
+     * must not let this retry take a different record's output path. */
+    fun canPublish(rows: JSONArray, key: String, fileName: String, missingRow: String?): Boolean {
+        if (missingRow == null) return unclaimed(rows, key, fileName)
+        val name = JSONObject(missingRow).getString("fileName")
+        if (!uniqueOwner(rows, key, name, null)) return false
+        return (0 until rows.length()).all {
+            val row = rows.getJSONObject(it)
+            if (identity(row) == key) row.toString() == missingRow else row.getString("fileName") != fileName
+        }
     }
 
     fun merge(previous: JSONArray, updates: JSONArray, removed: Set<String>): JSONArray {
