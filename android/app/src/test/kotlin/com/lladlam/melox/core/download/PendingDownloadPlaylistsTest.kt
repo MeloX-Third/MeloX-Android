@@ -60,6 +60,14 @@ class PendingDownloadPlaylistsTest {
         assertTrue(refs.remove(2L).isEmpty())
     }
 
+    @Test fun clearRemovesBothActiveAndPausedMembership() {
+        refs.add(1L, first)
+        refs.add(2L, second)
+        refs.onTransferEnded(1L, paused = true)
+        refs.clear()
+        assertTrue(refs.remove(1L).isEmpty())
+        assertTrue(refs.remove(2L).isEmpty())
+    }
 
     @Test fun resumeCarriesCapturedPlaylistMembershipIntoTheNextAttempt() = kotlinx.coroutines.runBlocking {
         val paused = MeloXActiveDownload(
@@ -74,3 +82,4 @@ class PendingDownloadPlaylistsTest {
         }
         assertEquals(listOf(first, second), restarted)
     }
+}

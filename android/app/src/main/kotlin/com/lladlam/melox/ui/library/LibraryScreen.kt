@@ -2995,9 +2995,6 @@ private fun MeloXPlaylistDetailScreen(
     val isProviderPlaylist = providerPlaylist != null
     val sortKey = CollectionSortKey.detail(initialPlaylist, albumId, providerAlbum?.id, providedSortKey)
     val collectionKey = sortKey.value
-    val legacyCollectionKeys = remember(collectionKey, providerPlaylist?.id) {
-        CollectionSortKey.legacyPlaylistAliases(initialPlaylist)
-    }
     val isAlbum = sortKey.isAlbum
     val collectionSource = providerPlaylist?.id?.sourceId?.builtIn ?: providerAlbum?.id?.sourceId?.builtIn ?: providedSource
         ?: providedSongs?.firstOrNull()?.providerTrack?.id?.sourceId?.builtIn
@@ -3064,28 +3061,13 @@ private fun MeloXPlaylistDetailScreen(
     var artworkReadyRevision by remember(collectionKey) { mutableIntStateOf(0) }
     // The menu writes through immediately. On recreation read this collection's own
     // preference instead of restoring a different page's positional saveable state.
-    var sortMode by remember(collectionKey, legacyCollectionKeys) {
-        mutableStateOf(
-            runCatching {
-                val stored = MeloXSettingsPreferences.string(context, collectionKey, "")
-                val legacy = legacyCollectionKeys.asSequence()
-                    .map { key -> MeloXSettingsPreferences.string(context, key, "") }
-                    .firstOrNull { it.isNotBlank() }
-                MeloXPlaylistSortMode.valueOf(
-                    stored.ifBlank { legacy ?: MeloXPlaylistSortMode.Original.name },
-                )
-            }.getOrDefault(MeloXPlaylistSortMode.Original),
-        )
+    val sortPreferences = remember(appContext) { MeloXSettingsPreferences.rawPreferences(appContext) }
+    val savedSort = remember(sortKey, initialPlaylist.id, providerPlaylist?.id, sortPreferences) {
+        sortKey.readPreference(initialPlaylist, sortPreferences)
     }
-    // Migrate only the exact provider-derived legacy alias. Negative presentation IDs
-    // are not globally reversible, so arbitrary old keys are deliberately ignored.
-    LaunchedEffect(collectionKey, legacyCollectionKeys) {
-        if (MeloXSettingsPreferences.string(context, collectionKey, "").isBlank()) {
-            legacyCollectionKeys.asSequence()
-                .map { key -> MeloXSettingsPreferences.string(context, key, "") }
-                .firstOrNull { it.isNotBlank() }
-                ?.let { MeloXSettingsPreferences.setString(context, collectionKey, it) }
-        }
+    var sortMode by remember(collectionKey, savedSort) { mutableStateOf(savedSort.mode) }
+    if (savedSort.migrateTo != null) {
+        LaunchedEffect(savedSort, sortPreferences) { savedSort.migrateIfAbsent(sortPreferences) }
     }
 
     val confirmingDeletion = pendingDetailDelete != null

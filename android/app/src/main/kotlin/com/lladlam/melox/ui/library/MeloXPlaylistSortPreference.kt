@@ -1,5 +1,6 @@
 package com.lladlam.melox.ui.library
 
+import android.content.SharedPreferences
 import com.lladlam.melox.core.library.NeteasePlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
@@ -11,8 +12,40 @@ import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
 internal fun meloXPlaylistSortPreferenceKey(sourceId: SourceId?, playlistId: Long): String =
     "library_playlist_sort:${sourceId?.value ?: "netease"}:$playlistId"
 
+private fun MusicResourceId.positiveNumericId(): Long? =
+    value.toLongOrNull()?.takeIf { it > 0 && it.toString() == value }
+
+internal data class PlaylistSortPreference(val mode: MeloXPlaylistSortMode, val migrateTo: String? = null) {
+    fun migrateIfAbsent(prefs: SharedPreferences) {
+        val key = migrateTo ?: return
+        // A menu selection may have landed between composition and the effect. Keep the old key for rollback.
+        if (!prefs.contains(key)) prefs.edit().putString(key, mode.name).apply()
+    }
+}
+
 /** One identity for both retained detail state and the persisted sort choice. */
 internal data class CollectionSortKey(val value: String, val isAlbum: Boolean = false) {
+    fun readPreference(playlist: NeteasePlaylistSummary, prefs: SharedPreferences): PlaylistSortPreference {
+        val legacy = if (prefs.contains(value)) null else legacyPlaylistAlias(playlist)
+        val stored = runCatching { prefs.getString(legacy ?: value, null) }.getOrNull()
+        val mode = MeloXPlaylistSortMode.entries.firstOrNull { it.name == stored }
+            ?: return PlaylistSortPreference(MeloXPlaylistSortMode.Original)
+        return PlaylistSortPreference(mode, if (legacy != null) value else null)
+    }
+
+    private fun legacyPlaylistAlias(playlist: NeteasePlaylistSummary): String? {
+        val provider = playlist.providerPlaylist ?: return null
+        val id = provider.id
+        if (id.sourceId.builtIn != MusicSource.Local) return null
+        val number = id.positiveNumericId() ?: return null
+        // The same summary can also back an album or a supplied list. Check the resolved detail key.
+        if (value != meloXPlaylistSortPreferenceKey(id.sourceId, number)) return null
+        val bridgeId = MeloXLegacyUiBridge.playlist(provider).id
+        // Never infer identity from a negative Long, or reuse the range of old album/artist hashCode IDs.
+        if (playlist.id != bridgeId || bridgeId >= Int.MIN_VALUE.toLong()) return null
+        return meloXPlaylistSortPreferenceKey(id.sourceId, bridgeId)
+    }
+
     companion object {
         // SourceId excludes '/', even for plugin:... sources. The opaque resource ID is
         // the entire remaining suffix, so '/' and ':' inside it need no escaping.
@@ -42,29 +75,13 @@ internal data class CollectionSortKey(val value: String, val isAlbum: Boolean = 
             }
             // Preserve existing numeric playlist preferences only when the mapping is lossless.
             val owner = id.sourceId.builtIn
-            val number = id.value.toLongOrNull()
-            return if ((owner == MusicSource.Netease || owner == MusicSource.Local) &&
-                number != null && number > 0 && number.toString() == id.value
-            ) {
+            val number = id.positiveNumericId()
+            return if ((owner == MusicSource.Netease || owner == MusicSource.Local) && number != null) {
                 CollectionSortKey(meloXPlaylistSortPreferenceKey(id.sourceId, number))
             } else {
                 CollectionSortKey(resource("playlist", id))
             }
         }
-
-        /**
-         * The pre-provider-neutral UI persisted provider playlists under the negative
-         * presentation ID produced by [MeloXLegacyUiBridge]. It is safe to read that
-         * alias only when the current row carries the exact provider identity; never
-         * scan or import arbitrary negative IDs, because they are not reversible.
-         */
-        fun legacyPlaylistAliases(playlist: NeteasePlaylistSummary): List<String> {
-            val provider = playlist.providerPlaylist ?: return emptyList()
-            val legacyId = MeloXLegacyUiBridge.playlist(provider).id
-            if (legacyId >= 0L) return emptyList()
-            return listOf(meloXPlaylistSortPreferenceKey(provider.id.sourceId, legacyId))
-        }
-
 
         fun album(id: MusicResourceId) = CollectionSortKey(resource("album", id), isAlbum = true)
 

@@ -80,15 +80,110 @@ class MeloXPlaylistSortPreferenceTest {
         assertNotEquals(native, providerKey(MusicResourceId(MusicSource.Netease, "+42")))
     }
 
-    @Test fun providerPlaylistExposesOnlyItsExactNegativeLegacyAliasForMigration() {
-        val provider = MusicPlaylistSummary(MusicResourceId(MusicSource.Local, "42"), row.name)
-        val summary = MeloXLegacyUiBridge.playlist(provider)
-        val oldKey = meloXPlaylistSortPreferenceKey(provider.id.sourceId, summary.id)
-        val currentKey = CollectionSortKey.playlist(summary).value
+    // 1012f743 wrote the bridge Long, not the decimal resource ID. Don't derive this fixture from the bridge.
+    private val oldLocal42 = "library_playlist_sort:local:-4997917301442138014"
+    private val local42 = MusicResourceId(MusicSource.Local, "42")
 
-        assertNotEquals(oldKey, currentKey)
-        assertEquals(listOf(oldKey), CollectionSortKey.legacyPlaylistAliases(summary))
-        assertEquals(emptyList<String>(), CollectionSortKey.legacyPlaylistAliases(row))
+    private fun bridged(id: MusicResourceId) = MeloXLegacyUiBridge.playlist(MusicPlaylistSummary(id, row.name))
+
+    @Test fun upgradeCopiesTheRecordedLocal42ChoiceOnceAndKeepsTheOldKey() {
+        val prefs = InMemorySharedPreferences()
+        prefs.edit().putString(oldLocal42, "Title").apply()
+        val summary = bridged(local42)
+        val key = CollectionSortKey.detail(summary)
+        assertEquals(-4997917301442138014L, summary.id)
+        assertEquals("library_playlist_sort:local:42", key.value)
+
+        val saved = key.readPreference(summary, prefs)
+        assertEquals(MeloXPlaylistSortMode.Title, saved.mode)
+        assertNull(prefs.getString(key.value, null))
+        saved.migrateIfAbsent(prefs)
+        assertEquals("Title", prefs.getString(key.value, null))
+        assertEquals("Title", prefs.getString(oldLocal42, null))
+        val reopened = row.copy(isMeloXLocal = true)
+        val restored = CollectionSortKey.detail(reopened).readPreference(reopened, prefs)
+        assertEquals(MeloXPlaylistSortMode.Title, restored.mode)
+        assertNull(restored.migrateTo)
+    }
+
+    @Test fun existingOrNewerChoiceWinsAndInvalidLegacyValuesAreNotCopied() {
+        val summary = bridged(local42)
+        val key = CollectionSortKey.detail(summary)
+        val prefs = InMemorySharedPreferences()
+        prefs.edit().putString(oldLocal42, "Unknown").apply()
+        val invalid = key.readPreference(summary, prefs)
+        assertEquals(MeloXPlaylistSortMode.Original, invalid.mode)
+        invalid.migrateIfAbsent(prefs)
+        assertNull(prefs.getString(key.value, null))
+
+        prefs.edit().putString(oldLocal42, "Title").apply()
+        val pending = key.readPreference(summary, prefs)
+        prefs.edit().putString(key.value, "Artist").apply()
+        pending.migrateIfAbsent(prefs)
+        assertEquals(MeloXPlaylistSortMode.Artist, key.readPreference(summary, prefs).mode)
+        prefs.edit().putString(key.value, "Original").apply()
+        val explicit = key.readPreference(summary, prefs)
+        assertEquals(MeloXPlaylistSortMode.Original, explicit.mode)
+        assertNull(explicit.migrateTo)
+        assertEquals("Title", prefs.getString(oldLocal42, null))
+    }
+
+    @Test fun onlyExactLocalNumericBridgeRowsCanImportEvenWhenOtherAliasesExist() {
+        val prefs = InMemorySharedPreferences()
+        prefs.edit().putString(oldLocal42, "Title").apply()
+        val ids = listOf(MusicResourceId(qq, "42"), MusicResourceId(plugin, "42"), MusicResourceId(MusicSource.Netease, "42")) +
+            listOf("042", "+42", "0", "-42", "9223372036854775808", MeloXUnifiedFavorites.PlaylistId).map {
+                MusicResourceId(MusicSource.Local, it)
+            }
+        for (id in ids) {
+            val summary = bridged(id)
+            prefs.edit().putString(meloXPlaylistSortPreferenceKey(id.sourceId, summary.id), "Artist").apply()
+            val key = CollectionSortKey.detail(summary)
+            val saved = key.readPreference(summary, prefs)
+            assertEquals(key.value, MeloXPlaylistSortMode.Original, saved.mode)
+            assertNull(saved.migrateTo)
+            assertNull(prefs.getString(key.value, null))
+        }
+        val exact = bridged(local42)
+        for (summary in listOf(exact.copy(providerPlaylist = null, isMeloXLocal = true), exact.copy(id = -7L))) {
+            val saved = CollectionSortKey.detail(summary).readPreference(summary, prefs)
+            assertEquals(MeloXPlaylistSortMode.Original, saved.mode)
+            assertNull(saved.migrateTo)
+        }
+    }
+
+    @Test fun fullLongIdDoesNotInheritTheChoiceOfItsLowBits() {
+        val prefs = InMemorySharedPreferences()
+        prefs.edit().putString(oldLocal42, "Title").apply()
+        val summary = bridged(MusicResourceId(MusicSource.Local, "4294967338")) // 2^32 + 42
+        val key = CollectionSortKey.detail(summary)
+        assertEquals("library_playlist_sort:local:4294967338", key.value)
+        assertEquals(MeloXPlaylistSortMode.Original, key.readPreference(summary, prefs).mode)
+        prefs.edit().putString("library_playlist_sort:local:${summary.id}", "Album").apply()
+        key.readPreference(summary, prefs).migrateIfAbsent(prefs)
+        assertEquals("Album", prefs.getString(key.value, null))
+        assertNull(prefs.getString("library_playlist_sort:local:42", null))
+    }
+
+    @Test fun sameTitleSonifyAlbumAndOtherDetailTypesNeverImportThePlaylistBridgeChoice() {
+        val prefs = InMemorySharedPreferences()
+        prefs.edit().putString(oldLocal42, "Title").apply()
+        val summary = bridged(local42)
+        val album = MusicAlbumSummary(local42, summary.name).asSonifyTarget()
+        val keys = listOf(
+            CollectionSortKey.detail(summary, providedSortKey = album.sortKey),
+            CollectionSortKey.detail(summary, providedSortKey = CollectionSortKey.artist(local42)),
+            CollectionSortKey.detail(summary, providedSortKey = CollectionSortKey.ranking(local42)),
+            CollectionSortKey.detail(summary, providedSortKey = CollectionSortKey.playlist(row)),
+        )
+        for (key in keys) {
+            val saved = key.readPreference(summary, prefs)
+            assertEquals(key.value, MeloXPlaylistSortMode.Original, saved.mode)
+            assertNull(saved.migrateTo)
+        }
+        prefs.edit().putString(album.sortKey.value, "Artist").apply()
+        assertEquals(MeloXPlaylistSortMode.Title, CollectionSortKey.detail(summary).readPreference(summary, prefs).mode)
+        assertEquals(MeloXPlaylistSortMode.Artist, album.sortKey.readPreference(summary, prefs).mode)
     }
 
     @Test fun neteaseAlbumAndPlaylistWithSameIdKeepSeparateChoicesAcrossDetailRoutes() {
