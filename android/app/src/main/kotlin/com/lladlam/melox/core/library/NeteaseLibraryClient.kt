@@ -88,6 +88,18 @@ private const val SONG_DETAIL_PARALLELISM = 3
  */
 private const val LIKED_IDS_MAX_PAGES = 200
 
+private fun nativePlaylistCacheSource(playlistId: Long): String = "netease:playlist:$playlistId"
+
+private fun orderedNativeSongs(
+    ids: List<Long>,
+    fresh: Map<Long, SearchSong>,
+    cached: List<SearchSong>,
+): List<SearchSong> {
+    if (cached.isEmpty() || ids.all(fresh::containsKey)) return ids.mapNotNull(fresh::get)
+    val fallback = cached.filter { it.providerTrack == null }.associateBy(SearchSong::id)
+    return ids.mapNotNull { fresh[it] ?: fallback[it] }
+}
+
 /** Authenticated library routes mirrored from MeloX NeteaseAPI.swift. */
 class NeteaseLibraryClient(
     private val cookieProvider: () -> String,
@@ -102,6 +114,7 @@ class NeteaseLibraryClient(
     suspend fun snapshot(
         userId: Long,
         cachedRecentSongs: List<SearchSong> = emptyList(),
+        cachedLibrary: NeteaseLibrarySnapshot? = null,
     ): NeteaseLibrarySnapshot = withContext(Dispatchers.IO) {
         ensureLoggedIn()
         val snapshotCookie = cookieProvider()
@@ -146,7 +159,8 @@ class NeteaseLibraryClient(
         if (likedIds.isNotEmpty() && likedById.isEmpty()) {
             throw IOException("liked song details unavailable")
         }
-        val liked = likedIds.mapNotNull(likedById::get)
+        val cachedLikes = cachedLibrary?.takeIf { likedPlaylistId != null && it.likedPlaylistId == likedPlaylistId }
+        val liked = orderedNativeSongs(likedIds, likedById, cachedLikes?.likedSongs.orEmpty())
         // History is optional. Keep the previous list only on failure, never on a valid empty response.
         val recent = try {
             migration.recent(100) ?: recentSongsBlocking(100)
@@ -164,8 +178,11 @@ class NeteaseLibraryClient(
         NeteaseLibrarySnapshot(playlists = playlists, likedSongs = liked, recentSongs = recent, likedPlaylistId = likedPlaylistId)
     }
 
-    suspend fun playlistDetail(playlistId: Long): NeteasePlaylistDetail =
-        withContext(Dispatchers.IO) { playlistDetailSuspending(playlistId) }
+    suspend fun playlistDetail(
+        playlistId: Long,
+        cached: NeteasePlaylistDetail? = null,
+    ): NeteasePlaylistDetail =
+        withContext(Dispatchers.IO) { playlistDetailSuspending(playlistId, cached) }
 
     /** Summary plus the tracks already embedded in playlist/detail; no extra requests. */
     fun playlistDetailFastBlocking(playlistId: Long): NeteasePlaylistDetail =
@@ -540,11 +557,14 @@ class NeteaseLibraryClient(
      * 只把「补齐剩余歌曲」的那 N 批 song/detail 重叠起来等 ⇒ 1000 首歌单从 10 次串行降到
      * 4 批 / 最多 3 并发 ≈ 2 波往返。请求总数、每批内容、认证门控**逐字不变**。
      */
-    private suspend fun playlistDetailSuspending(playlistId: Long): NeteasePlaylistDetail {
+    private suspend fun playlistDetailSuspending(
+        playlistId: Long,
+        cached: NeteasePlaylistDetail? = null,
+    ): NeteasePlaylistDetail {
         val base = fetchPlaylistBase(playlistId)
         val missing = base.desiredIds.filterNot(base.byId::containsKey)
         val extra = if (missing.isEmpty()) emptyList() else songDetailsPaged(missing)
-        return assemblePlaylistDetail(base, extra)
+        return assemblePlaylistDetail(base, extra, cached)
     }
 
     private data class PlaylistDetailBase(
@@ -568,6 +588,7 @@ class NeteaseLibraryClient(
         val summary = parsePlaylist(playlist)
             ?: throw IOException("无法解析歌单")
 
+        if (summary.id != playlistId) throw IOException("歌单详情与请求不匹配")
         val trackIds = playlist.optJSONArray("trackIds") ?: JSONArray()
         val desiredIds = buildList {
             for (index in 0 until trackIds.length()) {
@@ -581,21 +602,36 @@ class NeteaseLibraryClient(
         for (index in 0 until initialTracks.length()) {
             parseSong(initialTracks.optJSONObject(index))?.let { byId[it.id] = it }
         }
+        // Absent trackIds allows an embedded-only response. An explicit empty list is authoritative.
+        if (playlist.has("trackIds") && desiredIds.isEmpty()) byId.clear()
         return PlaylistDetailBase(summary, desiredIds, byId)
     }
 
     private fun assemblePlaylistDetail(
         base: PlaylistDetailBase,
         extra: List<SearchSong>,
+        cached: NeteasePlaylistDetail? = null,
     ): NeteasePlaylistDetail {
         val byId = LinkedHashMap(base.byId)
         extra.forEach { byId[it.id] = it }
         val songs = if (base.desiredIds.isNotEmpty()) {
-            base.desiredIds.mapNotNull(byId::get)
+            val matching = cached?.takeIf {
+                it.summary.id == base.summary.id &&
+                    // A cache entry from an album/provider route must never become
+                    // metadata for a native playlist that happens to reuse the ID.
+                    (it.collectionSource == null || it.collectionSource == nativePlaylistCacheSource(base.summary.id)) &&
+                    !it.summary.isMeloXLocal && it.summary.providerPlaylist == null
+            }
+            orderedNativeSongs(base.desiredIds, byId, matching?.songs.orEmpty())
         } else {
             byId.values.toList()
         }
-        return NeteasePlaylistDetail(base.summary, songs)
+        return NeteasePlaylistDetail(
+            summary = base.summary,
+            songs = songs,
+            collectionSource = nativePlaylistCacheSource(base.summary.id),
+            trackIds = base.desiredIds,
+        )
     }
 
     /** 同步入口（播放服务 / 剪贴板解析等）：复用挂起版，让这些调用方也吃到并发补页。 */

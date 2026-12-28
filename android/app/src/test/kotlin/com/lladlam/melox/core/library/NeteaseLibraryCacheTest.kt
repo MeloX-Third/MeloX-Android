@@ -153,7 +153,24 @@ class NeteaseLibraryCacheTest {
     }
 
     @Test
-    fun exploreSharesFirstResponseAndRefreshesAfterSixHours() = runBlocking {
+    fun playlistDetailCacheRoundTripsSourceAndMembershipSnapshot() = runBlocking {
+        val dir = tempDir()
+        try {
+            val cache = NeteaseLibraryCache(dir)
+            val detail = NeteasePlaylistDetail(
+                summary = NeteasePlaylistSummary(42L, "playlist", null, 3, creatorName = "me"),
+                songs = listOf(song(3), song(1)),
+                collectionSource = "netease:playlist:42",
+                trackIds = listOf(3L, 1L, 9L),
+            )
+            cache.savePlaylistDetail(42L, detail)
+            val restored = cache.loadPlaylistDetail(42L)
+            assertEquals(detail, restored)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
         val dir = tempDir()
         val cache = NeteaseLibraryCache(dir)
         var requests = 0

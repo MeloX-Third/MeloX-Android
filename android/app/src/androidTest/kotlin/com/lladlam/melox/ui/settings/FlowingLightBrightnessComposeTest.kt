@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -72,6 +73,19 @@ class FlowingLightBrightnessComposeTest {
             generation.intValue++
         }
         compose.onNodeWithText("120%").assertIsDisplayed()
+    }
+
+    @Test fun resetUpdatesLabelAndThumbWithoutReopeningTheSlider() {
+        openSlider()
+        change(1.2f, "120%", 1.2f)
+        compose.runOnIdle { MeloXSettingsPreferences.clearPlayerPreferences(prefs) }
+
+        compose.onNodeWithText("80%").assertIsDisplayed()
+        val slider = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+        val progress = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(.8f, progress.current, .0001f)
+        assertFalse(prefs.contains(prefKey))
+        change(.4f, "40%", .4f)
     }
 
     @Test fun existingValueIsDisplayedAndProgressIsClampedAtBothEnds() {

@@ -36,6 +36,103 @@ class NeteaseLibraryReadTest {
         return NeteaseLibraryClient({ "MUSIC_U=test" }, http)
     }
 
+    private fun cachedPlaylist(vararg ids: Long, playlistId: Long = 42L) = NeteasePlaylistDetail(
+        summary = NeteasePlaylistSummary(playlistId, "Old", null, ids.size, creatorName = ""),
+        songs = ids.map { SearchSong(it, "Old $it", "Artist", "Album", artworkUrl = null) },
+    )
+
+    private fun playlistClient(playlist: String, extra: String = "[]") = client { path ->
+        when (path) {
+            "/eapi/v6/playlist/detail" -> """{"code":200,"playlist":$playlist}"""
+            "/weapi/v3/song/detail", "/eapi/v3/song/detail" -> """{"code":200,"songs":$extra}"""
+            else -> error("Unexpected request: $path")
+        }
+    }
+
+    @Test
+    fun deletedTrackDoesNotFillTheGapOfAnUnresolvedNewTrack() = runBlocking {
+        val library = playlistClient(
+            """{"id":42,"trackCount":4,"trackIds":[{"id":1},{"id":3},{"id":4},{"id":5}],
+                "tracks":[{"id":1},{"id":3},{"id":4}]}""",
+        )
+        val detail = library.playlistDetail(42, cached = cachedPlaylist(1, 2, 3, 4))
+        assertEquals(listOf(1L, 3L, 4L), detail.songs.map { it.id })
+        assertEquals(4, detail.summary.trackCount)
+    }
+
+    @Test
+    fun partialMetadataFollowsCurrentOrderAndKeepsFreshValuesAndRepeatedIds() = runBlocking {
+        val library = playlistClient(
+            """{"id":42,"trackCount":5,"trackIds":[{"id":4},{"id":2},{"id":3},{"id":2},{"id":1}],
+                "tracks":[{"id":1,"name":"Fresh 1"},{"id":4,"name":"Fresh 4"}]}""",
+            extra = """[{"id":3,"name":"Fresh 3"}]""",
+        )
+        val detail = library.playlistDetail(42, cached = cachedPlaylist(1, 2, 3))
+        assertEquals(listOf(4L, 2L, 3L, 2L, 1L), detail.songs.map { it.id })
+        assertEquals(listOf("Fresh 4", "Old 2", "Fresh 3", "Old 2", "Fresh 1"), detail.songs.map { it.name })
+    }
+
+    @Test
+    fun anotherPlaylistCannotProvideMissingMetadata() = runBlocking {
+        val library = playlistClient(
+            """{"id":42,"trackCount":2,"trackIds":[{"id":1},{"id":2}],"tracks":[{"id":1}]}""",
+        )
+        val detail = library.playlistDetail(42, cached = cachedPlaylist(1, 2, playlistId = 99L))
+        assertEquals(listOf(1L), detail.songs.map { it.id })
+    }
+
+    @Test
+    fun cacheFromAnotherCollectionTypeCannotFillNativePlaylistMetadata() = runBlocking {
+        val library = playlistClient(
+            """{"id":42,"trackCount":2,"trackIds":[{"id":1},{"id":2}],"tracks":[{"id":1,"name":"Fresh 1"}]}""",
+        )
+        val foreign = cachedPlaylist(1, 2).copy(collectionSource = "netease:album:42")
+        val detail = library.playlistDetail(42, cached = foreign)
+        assertEquals(listOf(1L), detail.songs.map { it.id })
+        assertEquals("netease:playlist:42", detail.collectionSource)
+        assertEquals(listOf(1L, 2L), detail.trackIds)
+    }
+
+    @Test
+    fun currentTrackIdsAreTheOnlyCacheBackfillAllowList() = runBlocking {
+        val library = playlistClient(
+            """{"id":42,"trackCount":3,"trackIds":[{"id":3},{"id":1}],"tracks":[{"id":1}]}""",
+        )
+        val detail = library.playlistDetail(42, cached = cachedPlaylist(1, 2, 3))
+        assertEquals(listOf(3L, 1L), detail.songs.map { it.id })
+        assertEquals(listOf(3L, 1L), detail.trackIds)
+    }
+
+    @Test
+    fun explicitEmptyMembershipRejectsStaleEmbeddedAndCachedSongs() = runBlocking {
+        val library = playlistClient("""{"id":42,"trackIds":[],"tracks":[{"id":1}]}""")
+        assertEquals(emptyList<SearchSong>(), library.playlistDetail(42, cachedPlaylist(1, 2)).songs)
+    }
+
+    @Test
+    fun matchingPresentationIdDoesNotAuthorizeLocalOrForeignMetadata() = runBlocking {
+        val library = playlistClient("""{"id":42,"trackIds":[{"id":1},{"id":2}],"tracks":[{"id":1}]}""")
+        val cached = cachedPlaylist(1, 2)
+        val local = cached.copy(summary = cached.summary.copy(isMeloXLocal = true))
+        assertEquals(listOf(1L), library.playlistDetail(42, local).songs.map { it.id })
+        val mismatch = playlistClient("""{"id":99,"trackIds":[{"id":2}]}""")
+        assertEquals(true, runCatching { mismatch.playlistDetail(42, cached) }.exceptionOrNull() is IOException)
+    }
+
+    @Test
+    fun likedSnapshotDoesNotAppendOldFavoritesByCount() = runBlocking {
+        val old = NeteaseLibrarySnapshot(emptyList(), cachedPlaylist(7, 8).songs, emptyList(), 12L)
+        val snapshot = client { path ->
+            when (path) {
+                "/weapi/v3/song/detail" -> songs
+                "/weapi/play-record/song/list" -> recent
+                else -> error(path)
+            }
+        }.snapshot(42, cachedLibrary = old)
+        assertEquals(listOf(7L), snapshot.likedSongs.map { it.id })
+        assertEquals("Favorite", snapshot.likedSongs.single().name)
+    }
+
     @Test
     fun missingWebRoutesFallBackToMobileReads() = runBlocking {
         val library = client { path ->

@@ -251,6 +251,8 @@ import com.lladlam.melox.ui.glass.glasmio.MeloXChromeIconButton
 import com.lladlam.melox.ui.glass.HeartPulseVectorIcon
 import com.lladlam.melox.ui.glass.MeloXActionIcon
 import com.lladlam.melox.ui.glass.MeloXInlineIconButton
+import com.lladlam.melox.ui.glass.MeloXAlertButton
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXSwipeAction
 import com.lladlam.melox.ui.glass.MeloXSwipeActionRow
 import com.lladlam.melox.ui.glass.MeloXSymbol
@@ -313,6 +315,52 @@ private enum class MeloXLibraryPage(@androidx.annotation.StringRes val titleRes:
             this == Artists || this == History
 }
 
+
+private fun forgetRemovedPlaylist(context: android.content.Context, playlistId: Long) {
+    MeloXDownloadStore.forgetPendingPlaylist(playlistId)
+    com.lladlam.melox.playback.MeloXPlaybackQueueStore.forgetPlaylist(context, playlistId)
+}
+
+internal suspend fun NativePlaylistRemoval.executeRemoval(
+    appContext: android.content.Context,
+    expectedCookie: String,
+    confirmed: Boolean,
+    current: () -> Boolean,
+) = withContext(Dispatchers.IO) {
+    dispatch(current, confirmed) { action ->
+        val operations = NeteaseMusicOperationsClient(context = appContext, cookieProvider = {
+            check(current() && NeteaseSessionStore.readCookie(appContext) == expectedCookie) {
+                "账号或歌单已变化，请刷新后重试"
+            }
+            expectedCookie
+        })
+        if (action.unsubscribe) operations.setPlaylistSubscribed(action.playlistId, false)
+        else operations.deletePlaylist(action.playlistId)
+        forgetRemovedPlaylist(appContext, action.playlistId)
+    }
+}
+
+@Composable
+private fun PlaylistDeleteConfirmation(
+    target: NeteasePlaylistSummary?,
+    onDismiss: () -> Unit,
+    onConfirm: (NeteasePlaylistSummary) -> Unit,
+    unsubscribe: Boolean = false,
+) {
+    if (target == null) return
+    val delete = stringResource(if (unsubscribe) R.string.playlist_unsubscribe else R.string.player_delete_playlist)
+    MeloXAlertDialog(
+        visible = true,
+        onDismiss = onDismiss,
+        title = delete,
+        buttons = listOf(
+            MeloXAlertButton(stringResource(R.string.action_cancel), onClick = onDismiss, cancel = true),
+            MeloXAlertButton(delete, onClick = { onConfirm(target) }, destructive = true),
+        ),
+    ) {
+        Text(if (unsubscribe) target.name else stringResource(R.string.library_playlist_delete_confirm, target.name))
+    }
+}
 
 @Composable
 private fun MeloXLibrarySearchField(
@@ -462,12 +510,17 @@ private fun LibraryScreenContent(
         } else {
             MeloXLibraryPage.Playlists
         }
-        val name = forcedPageName ?: if (MeloXSettingsRuntime.rememberLibraryPage) {
-            MeloXSettingsPreferences.string(appContext, libraryPagePreferenceKey, fallback.name)
-        } else fallback.name
-        runCatching { MeloXLibraryPage.valueOf(name) }
-            .getOrDefault(fallback)
-            .takeIf { forcedPageName != null || it.isEnabled(source, provider) }
+        if (forcedPageName != null) {
+            return@remember runCatching { MeloXLibraryPage.valueOf(forcedPageName) }.getOrDefault(fallback)
+        }
+        fun enabledPage(name: String): MeloXLibraryPage? =
+            MeloXLibraryPage.entries.firstOrNull { it.name == name && it.isEnabled(source, provider) }
+
+        val lastPage = if (MeloXSettingsRuntime.rememberLibraryPage) {
+            enabledPage(MeloXSettingsPreferences.string(appContext, libraryPagePreferenceKey, ""))
+        } else null
+        // An unset preference must keep the source-specific landing page (e.g. guest favorites).
+        lastPage ?: enabledPage(MeloXSettingsPreferences.string(appContext, "library_default_page", ""))
             ?: fallback
     }
     val onDetailSelected = rememberMeloXDetailSelection()
@@ -518,22 +571,11 @@ private fun LibraryScreenContent(
                 loading = false
                 return
             }
-            runCatching { client.snapshot(userId, cachedRecentSongs = snapshot?.recentSongs.orEmpty()) }
-                .onSuccess { fresh ->
-                    // ⚠⚠ 自动刷新**不许凭空缩小收藏列表**（2026-10-19 用户报障
-                    //   「在 MeloX 喜欢的歌曲，过一段时间就被移除」）。
-                    //   上一版（2026-10-06）有两处洞，实测都没兜住：
-                    //   ① `snapshot = fresh` 写在守卫**之前** ⇒ 即使守卫生效保住了磁盘缓存，
-                    //      这一次的屏幕状态也已经被置成「少歌/空」版本 ⇒ 用户当场看到歌消失，
-                    //      下次冷启动重新读到缓存才"回来一部分"，表现为「时不时被移除」；
-                    //   ② 守卫条件要求 `likedPlaylistId == null` 才算不可信，但会话半失效时
-                    //      `/api/user/playlist` 仍会正常返回「我喜欢的音乐」（它是公开数据），
-                    //      于是守卫根本不触发，空/残缺的 ids 直接覆盖缓存。
-                    //   ⇒ 现在先对账、再同时落到 UI 与磁盘，并用服务端自报的
-                    //     `trackCount` 当裁决器（见 [reconcileLikedSongs]）。
-                    val trusted = reconcileLikedSongs(fresh, cache.loadSnapshot(userId))
-                    snapshot = trusted.withUnifiedFavorites(appContext)
-                    cache.saveSnapshot(userId, trusted)
+            runCatching {
+                client.snapshot(userId, cachedRecentSongs = snapshot?.recentSongs.orEmpty(), cachedLibrary = cache.loadSnapshot(userId))
+            }.onSuccess { fresh ->
+                    snapshot = fresh.withUnifiedFavorites(appContext)
+                    cache.saveSnapshot(userId, fresh)
                     runCatching { withContext(Dispatchers.IO) { collectionDetails.savedAlbums() } }
                         .onSuccess { albums ->
                             savedAlbums = albums.map { album ->
@@ -712,6 +754,46 @@ private fun LibraryScreenContent(
         MeloXLibraryLoginUnavailable(onLogin, source)
         return
     }
+    var pendingLibraryDelete by remember(removalLifetime) { mutableStateOf<NeteasePlaylistSummary?>(null) }
+    var removingPlaylist by remember(removalLifetime) { mutableStateOf(false) }
+    fun removeNativePlaylist(target: NeteasePlaylistSummary, confirmed: Boolean) {
+        if (removingPlaylist) return
+        val action = nativeRemoval(target) ?: return
+        if (!confirmed) {
+            pendingLibraryDelete = target
+            return
+        }
+        fun current() = removalLifetime.get() && session.profile?.userId == action.accountId &&
+            session.cookie == renderedCookie && snapshot?.playlists?.any { it === target } == true && nativeRemoval(target) != null
+        removingPlaylist = true
+        scope.launch {
+            try {
+                action.executeRemoval(appContext, renderedCookie, confirmed, ::current)
+                if (current()) refreshLibrary()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (removalLifetime.get()) {
+                    val fallback = if (action.unsubscribe) R.string.library_playlist_save_failed else R.string.library_playlist_delete_failed
+                    val message = failure.message?.takeIf { it.isNotBlank() } ?: context.getString(fallback)
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                removingPlaylist = false
+            }
+        }
+    }
+    PlaylistDeleteConfirmation(
+        target = pendingLibraryDelete,
+        unsubscribe = pendingLibraryDelete?.let { nativeRemoval(it)?.unsubscribe } == true,
+        onDismiss = { pendingLibraryDelete = null },
+        onConfirm = { target ->
+            if (pendingLibraryDelete === target) {
+                pendingLibraryDelete = null
+                removeNativePlaylist(target, confirmed = true)
+            }
+        },
+    )
     val splitPlaylistDetail = LocalMeloXListDetail.current && !LocalMeloXInDetailPane.current
     // Keep the outgoing destination alive until the page container disposes it.
     val selection = Triple(selectedPlaylist, selectedAlbum, selectedArtist)
@@ -1014,33 +1096,8 @@ private fun LibraryScreenContent(
                                                 showLocalRecommendations = false
                                                 selectedPlaylist = it
                                             },
-                                            canRemovePlaylist = { nativeRemoval(it) != null },
-                                            onRemovePlaylist = remove@ { target ->
-                                                val action = nativeRemoval(target) ?: return@remove
-                                                fun current() = removalLifetime.get() && session.profile?.userId == action.accountId &&
-                                                    session.cookie == renderedCookie && snapshot?.playlists?.any { it === target } == true && nativeRemoval(target) != null
-                                                scope.launch {
-                                                    try {
-                                                        withContext(Dispatchers.IO) {
-                                                            action.dispatch(::current) { bound ->
-                                                                val operations = NeteaseMusicOperationsClient(context = appContext, cookieProvider = {
-                                                                    check(current() && NeteaseSessionStore.readCookie(appContext) == renderedCookie) {
-                                                                        "账号或歌单已变化，请刷新后重试"
-                                                                    }
-                                                                    renderedCookie
-                                                                })
-                                                                if (bound.unsubscribe) operations.setPlaylistSubscribed(bound.playlistId, false)
-                                                                else operations.deletePlaylist(bound.playlistId)
-                                                            }
-                                                        }
-                                                        if (current()) refreshLibrary()
-                                                    } catch (cancelled: CancellationException) {
-                                                        throw cancelled
-                                                    } catch (failure: Exception) {
-                                                        if (current()) errorMessage = failure.message ?: "删除歌单失败"
-                                                    }
-                                                }
-                                            },
+                                            removalForPlaylist = { nativeRemoval(it) },
+                                            onRemovePlaylist = { removeNativePlaylist(it, confirmed = false) },
                                             listState = playlistListState,
                                             sharedTransitionScope = sharedScope,
                                             animatedVisibilityScope = playlistTransitionVisibilityScope,
@@ -1256,10 +1313,10 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
         installed[source]?.manifest?.name ?: source.displayName
     var page by rememberSaveable { mutableStateOf(MeloXDownloadsPage.Root) }
     var selectedPlaylistId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var selecting by remember { mutableStateOf(false) }
-    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var browseMode by rememberSaveable { mutableStateOf(MeloXLocalBrowseMode.Songs) }
     var browseGroup by rememberSaveable { mutableStateOf<String?>(null) }
+    var selecting by remember(browseMode, browseGroup) { mutableStateOf(false) }
+    var requestedIds by remember(browseMode, browseGroup) { mutableStateOf<Set<Long>?>(null) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
 
     val active = downloads.activeDownloads.values.toList()
@@ -1287,6 +1344,11 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
         if (browseMode == MeloXLocalBrowseMode.Songs) completed
         else browseGroup?.let { browseGroups[it].orEmpty() }.orEmpty()
     }
+
+    val visibleSongs = remember(visibleCompleted) { visibleCompleted.map { it.song } }
+    val visibleIds = remember(visibleSongs) { visibleSongs.mapTo(linkedSetOf()) { it.id } }
+    val selection = remember(visibleIds, requestedIds) { DownloadSelection(visibleIds, requestedIds) }
+    val selectedIds = selection.selected
 
     fun exportSelected() {
         if (selectedIds.isEmpty()) return
@@ -1377,15 +1439,14 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
               verticalAlignment = Alignment.CenterVertically,
           ) {
               Text(stringResource(R.string.library_downloaded), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-              Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+              if (visibleSongs.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                   if (selecting) {
                       Text(
-                          if (selectedIds.size == completed.size) stringResource(R.string.library_deselect_all) else stringResource(R.string.library_select_all),
+                          if (selection.allSelected) stringResource(R.string.library_deselect_all) else stringResource(R.string.library_select_all),
                           color = MaterialTheme.colorScheme.primary,
                           fontWeight = FontWeight.SemiBold,
                           modifier = Modifier.clickable {
-                              selectedIds = if (selectedIds.size == completed.size) emptySet()
-                                  else completed.map { it.song.id }.toSet()
+                              requestedIds = selection.toggleAll()
                           },
                       )
                       Text(
@@ -1394,7 +1455,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
                           fontWeight = FontWeight.SemiBold,
                           modifier = Modifier.clickable {
                               selecting = false
-                              selectedIds = emptySet()
+                              requestedIds = null
                           },
                       )
                   } else {
@@ -1409,7 +1470,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
                           color = MaterialTheme.colorScheme.primary,
                           fontWeight = FontWeight.SemiBold,
                           modifier = Modifier.clickable {
-                              PlaybackCommands.playAll(context, downloads.downloadedSongs)
+                              PlaybackCommands.playAll(context, visibleSongs)
                           },
                       )
                   }
@@ -1432,7 +1493,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
                           .clickable {
                               browseMode = mode
                               browseGroup = null
-                              selectedIds = emptySet()
+                              requestedIds = null
                           }
                           .padding(horizontal = 12.dp, vertical = 7.dp),
                   )
@@ -1470,9 +1531,9 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
                   .height(62.dp)
                   .clickable {
                       if (selecting) {
-                          selectedIds = if (checked) selectedIds - item.song.id else selectedIds + item.song.id
+                          requestedIds = selection.toggle(item.song.id)
                       } else {
-                          PlaybackCommands.playQueue(context, downloads.downloadedSongs, item.song.id)
+                          PlaybackCommands.playQueue(context, visibleSongs, item.song.id)
                       }
                   },
               verticalAlignment = Alignment.CenterVertically,
@@ -1500,7 +1561,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
               }
           }
       }
-      if (selecting) {
+      if (selecting && visibleSongs.isNotEmpty()) {
           item {
               val canDelete = selectedIds.isNotEmpty()
               Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1517,7 +1578,7 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
                           .background(MaterialTheme.colorScheme.error.copy(alpha = if (canDelete) .14f else .05f))
                           .clickable(enabled = canDelete) {
                               downloads.removeMany(selectedIds)
-                              selectedIds = emptySet()
+                              requestedIds = null
                               selecting = false
                           },
                       contentAlignment = Alignment.Center,
@@ -2386,7 +2447,7 @@ private fun MeloXLibraryPlaylistsPage(
     //   ⇒ 用户在收藏列表里根本无从删起。现在给每行加左滑删除，与歌曲行的滑动删除
     //   同一套交互（MeloXSwipeActionRow + Trash），由调用方真正调 API 并刷新列表。
     onRemovePlaylist: (NeteasePlaylistSummary) -> Unit,
-    canRemovePlaylist: (NeteasePlaylistSummary) -> Boolean,
+    removalForPlaylist: (NeteasePlaylistSummary) -> NativePlaylistRemoval?,
     listState: LazyListState,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -2449,13 +2510,13 @@ private fun MeloXLibraryPlaylistsPage(
             //   收藏列表原本没有任何删除入口，这是「收藏的歌单无法删除」的根因。
             //   系统歌单「我喜欢的音乐」不给入口 —— 网易云不允许删除/取关它，
             //   给了也是点了没反应（2026-10-07）。
-            val removable = canRemovePlaylist(playlist)
+            val removal = removalForPlaylist(playlist)
             MeloXSwipeActionRow(
                 startActions = emptyList(),
-                endActions = if (removable) {
+                endActions = if (removal != null) {
                     listOf(
                         MeloXSwipeAction(
-                            label = "删除歌单",
+                            label = stringResource(if (removal.unsubscribe) R.string.playlist_unsubscribe else R.string.player_delete_playlist),
                             symbol = MeloXSymbol.Trash,
                             color = Color(0xFFFF3B30),
                             onInvoke = { onRemovePlaylist(playlist) },
@@ -2663,6 +2724,7 @@ internal fun MeloXUnifiedPlaylistDetailScreen(
     onExpandArtworkReady: (() -> Unit)? = null,
     // 降级路径（返回时封面已滚出可见区）开关，透传给详情页，见其同名参数说明。
     onExpandFallbackChanged: ((Boolean) -> Unit)? = null,
+    onLibraryChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current.applicationContext
     val client = remember(context) {    NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
@@ -2675,6 +2737,7 @@ internal fun MeloXUnifiedPlaylistDetailScreen(
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = animatedVisibilityScope,
             onModalVisibilityChanged = onModalVisibilityChanged,
+            onLibraryChanged = onLibraryChanged,
             artworkSharedKey = artworkSharedKey,
             cardExpandCorner = cardExpandCorner,
             cardExpandProgress = cardExpandProgress,
@@ -2692,6 +2755,7 @@ internal fun MeloXUnifiedPlaylistDetailScreen(
                     sharedTransitionScope = this@SharedTransitionLayout,
                     animatedVisibilityScope = this,
                     onModalVisibilityChanged = onModalVisibilityChanged,
+                    onLibraryChanged = onLibraryChanged,
                     artworkSharedKey = artworkSharedKey,
                     cardExpandCorner = cardExpandCorner,
                     cardExpandProgress = cardExpandProgress,
@@ -2929,24 +2993,22 @@ private fun MeloXPlaylistDetailScreen(
         }
     }
     val isProviderPlaylist = providerPlaylist != null
-    val isAlbum = albumId != null || providerAlbum != null || providedSortKey?.isAlbum == true
+    val sortKey = CollectionSortKey.detail(initialPlaylist, albumId, providerAlbum?.id, providedSortKey)
+    val collectionKey = sortKey.value
+    val legacyCollectionKeys = remember(collectionKey, providerPlaylist?.id) {
+        CollectionSortKey.legacyPlaylistAliases(initialPlaylist)
+    }
+    val isAlbum = sortKey.isAlbum
     val collectionSource = providerPlaylist?.id?.sourceId?.builtIn ?: providerAlbum?.id?.sourceId?.builtIn ?: providedSource
         ?: providedSongs?.firstOrNull()?.providerTrack?.id?.sourceId?.builtIn
     val collectionSourceId = providerPlaylist?.id?.sourceId ?: providerAlbum?.id?.sourceId ?:
         providedSource?.let(com.lladlam.melox.core.music.model.SourceId::fromBuiltIn)
         ?: providedSongs?.firstOrNull()?.providerTrack?.id?.sourceId
-    val isProviderCollection = isProviderPlaylist || providerAlbum != null || collectionSource != null || providedSortKey?.isAlbum == true
+    val isProviderCollection = isProviderPlaylist || providerAlbum != null || collectionSourceId != null || providedSortKey?.isAlbum == true
     val canDownloadCollection = remember(collectionSourceId, initialPlaylist.isMeloXLocal) {
         initialPlaylist.isMeloXLocal || collectionSourceId == null ||
             MeloXProviderDownloadStore.canDownload(MeloXMusicProviders.create(appContext), collectionSourceId)
     }
-    // Never infer identity from a track: supplied lists can start empty or mix sources.
-    val collectionKey = when {
-        providedSortKey != null -> providedSortKey
-        providerAlbum != null -> CollectionSortKey.album(providerAlbum.id)
-        albumId != null -> CollectionSortKey.album(MusicResourceId(MusicSource.Netease, albumId.toString()))
-        else -> CollectionSortKey.playlist(initialPlaylist)
-    }.value
     var detail by rememberRetainedPageState(collectionKey) { mutableStateOf<NeteasePlaylistDetail?>(null) }
     var detailLoaded by rememberRetainedPageState(collectionKey) { mutableStateOf(false) }
     val providerSync = providerSyncCandidate.takeUnless {
@@ -2991,6 +3053,10 @@ private fun MeloXPlaylistDetailScreen(
     var isOwnedPlaylist by remember(collectionKey) { mutableStateOf<Boolean?>(null) }
     var currentUserId by remember(collectionKey) { mutableStateOf<Long?>(null) }
     var savingPlaylist by remember(collectionKey) { mutableStateOf(false) }
+    var savedStateCookie by remember(collectionKey) { mutableStateOf<String?>(null) }
+    var pendingDetailDelete by remember(collectionKey, currentUserId, savedStateCookie) {
+        mutableStateOf<NeteasePlaylistSummary?>(null)
+    }
     var palette by remember(initialPlaylist.coverUrl) { mutableStateOf(MeloXDetailPalette.LightFallback) }
     // Coil can decode the hero after the detail data is already on screen. A
     // separate revision makes that event an immediate palette retry instead of
@@ -2998,22 +3064,33 @@ private fun MeloXPlaylistDetailScreen(
     var artworkReadyRevision by remember(collectionKey) { mutableIntStateOf(0) }
     // The menu writes through immediately. On recreation read this collection's own
     // preference instead of restoring a different page's positional saveable state.
-    var sortMode by remember(collectionKey) {
+    var sortMode by remember(collectionKey, legacyCollectionKeys) {
         mutableStateOf(
             runCatching {
+                val stored = MeloXSettingsPreferences.string(context, collectionKey, "")
+                val legacy = legacyCollectionKeys.asSequence()
+                    .map { key -> MeloXSettingsPreferences.string(context, key, "") }
+                    .firstOrNull { it.isNotBlank() }
                 MeloXPlaylistSortMode.valueOf(
-                    MeloXSettingsPreferences.string(
-                        context,
-                        collectionKey,
-                        MeloXPlaylistSortMode.Original.name,
-                    ),
+                    stored.ifBlank { legacy ?: MeloXPlaylistSortMode.Original.name },
                 )
             }.getOrDefault(MeloXPlaylistSortMode.Original),
         )
     }
+    // Migrate only the exact provider-derived legacy alias. Negative presentation IDs
+    // are not globally reversible, so arbitrary old keys are deliberately ignored.
+    LaunchedEffect(collectionKey, legacyCollectionKeys) {
+        if (MeloXSettingsPreferences.string(context, collectionKey, "").isBlank()) {
+            legacyCollectionKeys.asSequence()
+                .map { key -> MeloXSettingsPreferences.string(context, key, "") }
+                .firstOrNull { it.isNotBlank() }
+                ?.let { MeloXSettingsPreferences.setString(context, collectionKey, it) }
+        }
+    }
 
-    DisposableEffect(showPlaylistActions, showBatchDownload, selectedTrackAction, showProviderRename, providerSyncTrack) {
-        val visible = showProviderRename || providerSyncTrack != null ||
+    val confirmingDeletion = pendingDetailDelete != null
+    DisposableEffect(showPlaylistActions, showBatchDownload, selectedTrackAction, showProviderRename, providerSyncTrack, confirmingDeletion) {
+        val visible = confirmingDeletion || showProviderRename || providerSyncTrack != null ||
             showPlaylistActions || showBatchDownload || selectedTrackAction != null
         onModalVisibilityChanged(visible)
         onDispose {
@@ -3066,6 +3143,7 @@ private fun MeloXPlaylistDetailScreen(
             val owned = playlists.any { it.id == initialPlaylist.id && it.creatorUserId == profile.userId }
             saved to owned
         }.onSuccess { (saved, owned) ->
+            savedStateCookie = cookie
             isSaved = saved
             isOwnedPlaylist = owned
         }
@@ -3172,12 +3250,12 @@ private fun MeloXPlaylistDetailScreen(
                 detail = fast
                 loading = false
             }
-            runCatching { client.playlistDetail(initialPlaylist.id) }
+            runCatching {
+                client.playlistDetail(initialPlaylist.id, cached = cache.loadPlaylistDetail(initialPlaylist.id))
+            }
                 .onSuccess { fresh ->
-                    // 同一道护栏：补齐失败的 id 不许把歌从列表里抹掉（见 [reconcilePlaylistDetail]）。
-                    val trusted = reconcilePlaylistDetail(fresh, cache.loadPlaylistDetail(initialPlaylist.id))
-                    detail = trusted
-                    cache.savePlaylistDetail(initialPlaylist.id, trusted)
+                    detail = fresh
+                    cache.savePlaylistDetail(initialPlaylist.id, fresh)
                 }
                 .onFailure { errorMessage = it.message ?: "歌单加载失败" }
         }
@@ -3243,11 +3321,16 @@ private fun MeloXPlaylistDetailScreen(
         }
     }
 
-    LaunchedEffect(collectionKey, isProviderPlaylist) {
+    LaunchedEffect(collectionKey, isProviderPlaylist, likedPlaylistId) {
         refreshSavedState()
     }
 
     val displayed = detail?.summary ?: initialPlaylist
+    fun showRemoveSongFailure(reason: String?) {
+        val message = reason?.takeIf { it.isNotBlank() } ?: context.getString(R.string.library_remove_failed)
+        errorMessage = message
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
     suspend fun removeProviderPlaylistSong(sync: PlaylistSyncCapability, playlist: MusicPlaylistSummary, song: SearchSong) {
         if (sync is PlaylistRemoveMemberCapability && (song.playlistMemberId != null || !sync.allowsUniqueTrackRemovalWithoutMembers)) {
             sync.removePlaylistMember(playlist, requireNotNull(song.playlistMemberId))
@@ -3256,7 +3339,7 @@ private fun MeloXPlaylistDetailScreen(
         }
     }
     // 只有网易云本源歌单才可能走服务端「云端随机」；专辑/第三方源保留本地随机。
-    val cloudPlaylistId = if (isAlbum || providerPlaylist != null) {
+    val cloudPlaylistId = if (isAlbum || isProviderCollection || initialPlaylist.isMeloXLocal || providedSongs != null) {
         null
     } else {
         displayed.id.takeIf { it > 0L }
@@ -3267,6 +3350,95 @@ private fun MeloXPlaylistDetailScreen(
         displayed.creatorUserId != null && displayed.creatorUserId == currentUserId
     }
 
+    val ownNativePlaylist = !isAlbum && !isProviderCollection &&
+        (isOwnedPlaylist == true || ownedPlaylistId != null)
+    val protectedPlaylist = !isAlbum && !isProviderCollection &&
+        (displayed.id == likedPlaylistId || displayed.specialType == 5 || initialPlaylist.specialType == 5)
+    fun toggleNativeSaved() {
+        if (savingPlaylist || isProviderCollection || protectedPlaylist || isSaved == null) return
+        if (!isAlbum && isSaved == true) {
+            // Do not flip the checkmark or send a mutation until the user confirms.
+            pendingDetailDelete = displayed
+        } else {
+            val desired = isSaved != true
+            savingPlaylist = true
+            isSaved = desired
+            scope.launch {
+                try {
+                    withTimeout(15_000) {
+                        if (isAlbum) albumClient.setAlbumSubscribed(displayed.id, desired)
+                        else operationsClient.setPlaylistSubscribed(displayed.id, desired)
+                    }
+                    if (!desired) onLibraryChanged()
+                } catch (error: Exception) {
+                    if (error is CancellationException && error !is TimeoutCancellationException) throw error
+                    // 失败：回滚乐观更新 + 可见提示。errorMessage 只在歌单为空时
+                    // 展示，有歌曲内容时用户看不到，必须 Toast 兜底。
+                    isSaved = !desired
+                    val message = if (error is TimeoutCancellationException) {
+                        if (isAlbum) "专辑收藏操作超时，请重试" else "歌单收藏操作超时，请重试"
+                    } else {
+                        error.message ?: if (isAlbum) "专辑收藏操作失败" else "歌单收藏操作失败"
+                    }
+                    errorMessage = message
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                } finally {
+                    savingPlaylist = false
+                }
+            }
+        }
+    }
+
+    PlaylistDeleteConfirmation(
+        target = pendingDetailDelete,
+        unsubscribe = !ownNativePlaylist,
+        onDismiss = { pendingDetailDelete = null },
+        onConfirm = confirm@ { target ->
+            if (pendingDetailDelete !== target || savingPlaylist) return@confirm
+            pendingDetailDelete = null
+            val expectedCookie = savedStateCookie
+            val action = NativePlaylistRemoval.select(
+                nativeSource = !isAlbum && !isProviderCollection && !protectedPlaylist,
+                rowId = target.id,
+                providerBacked = target.providerPlaylist != null,
+                appOwned = target.isMeloXLocal,
+                likedPlaylistId = likedPlaylistId,
+                specialType = target.specialType,
+                accountId = currentUserId,
+                creatorId = target.creatorUserId,
+                subscriptionOnly = !ownNativePlaylist,
+            )
+            if (target !== displayed || target.id != initialPlaylist.id || isSaved != true ||
+                expectedCookie == null || action == null || action.unsubscribe == ownNativePlaylist) {
+                Toast.makeText(context, R.string.library_playlist_delete_failed, Toast.LENGTH_SHORT).show()
+                return@confirm
+            }
+            savingPlaylist = true
+            scope.launch {
+                try {
+                    withTimeout(15_000) {
+                        action.executeRemoval(appContext, expectedCookie, confirmed = true) {
+                            currentUserId == action.accountId && savedStateCookie == expectedCookie &&
+                                (detail?.summary ?: initialPlaylist) === target && isSaved == true
+                        }
+                    }
+                    isSaved = false
+                    onLibraryChanged()
+                    if (!action.unsubscribe) onBack()
+                } catch (timeout: TimeoutCancellationException) {
+                    Toast.makeText(context, R.string.library_playlist_delete_failed, Toast.LENGTH_SHORT).show()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    val message = failure.message?.takeIf { it.isNotBlank() } ?: context.getString(R.string.library_playlist_delete_failed)
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                } finally {
+                    savingPlaylist = false
+                }
+            }
+        },
+    )
+
     LaunchedEffect(displayed.coverUrl, artworkReadyRevision) {
         palette = MeloXDetailPaletteProvider.paletteFor(context, displayed.coverUrl)
     }
@@ -3276,14 +3448,7 @@ private fun MeloXPlaylistDetailScreen(
     //   否则深色封面的歌单页会出现「黑状态栏 + 白圆钮」。
     com.lladlam.melox.ui.theme.MeloXPageStatusBarIcons(palette.prefersDarkAppearance)
     val secondary = foreground.copy(alpha = 0.48f)
-    val orderedSongs = remember(songs, sortMode) {
-        when (sortMode) {
-            MeloXPlaylistSortMode.Original -> songs
-            MeloXPlaylistSortMode.Title -> songs.sortedBy { it.name.lowercase() }
-            MeloXPlaylistSortMode.Artist -> songs.sortedWith(compareBy({ it.artists.lowercase() }, { it.name.lowercase() }))
-            MeloXPlaylistSortMode.Album -> songs.sortedWith(compareBy({ it.album.lowercase() }, { it.name.lowercase() }))
-        }
-    }
+    val orderedSongs = remember(songs, sortMode) { sortMode.displayOrder(songs) }
     val filteredSongs = remember(orderedSongs, searchQuery) {
         val query = searchQuery.trim().lowercase()
         if (query.isEmpty()) orderedSongs else orderedSongs.filter { song ->
@@ -3941,13 +4106,13 @@ private fun MeloXPlaylistDetailScreen(
                         showSaveAction = if (isProviderCollection) {
                             providerSubscribeCapability != null && providerSaved != null
                         } else {
-                            isSaved != null
+                            isSaved != null && !protectedPlaylist
                         },
                         onToggleSaved = {
                             if (!savingPlaylist) {
                                 // ★ provider 歌单收藏（2026-12-18）：走 PlaylistSubscribeCapability。
                                 //   乐观更新 + 失败回滚 + Toast，与网易云路径同口径。
-                                if (isProviderCollection && providerPlaylist != null && providerSubscribeCapability != null) {
+                                if (isProviderCollection && providerPlaylist != null && providerSubscribeCapability != null && providerSaved != null) {
                                     val desired = providerSaved != true
                                     savingPlaylist = true
                                     providerSaved = desired
@@ -3969,59 +4134,9 @@ private fun MeloXPlaylistDetailScreen(
                                             savingPlaylist = false
                                         }
                                     }
-                                } else if (!isProviderPlaylist) {
-                                val desired = isSaved != true
-                                savingPlaylist = true
-                                // ★ 乐观更新：点击立即切换按钮状态（✓ ↔ ＋），不再「点了没反应」。
-                                //   失败时回滚并 Toast 报错（2026-10-09）。
-                                isSaved = desired
-                                scope.launch {
-                                    try {
-                                        // ★ 自创歌单的「取消收藏」= 删除歌单（2026-10-07）：
-                                        //   `/api/playlist/subscribe t=2` 是「取消订阅**别人的**歌单」，
-                                        //   对自己创建的歌单是无效操作 ⇒ 必须走 `/api/playlist/delete`。
-                                        //   isOwnedPlaylist 由 userPlaylists 查询确定，creatorUserId 仅兜底
-                                        //   （从列表/首页进入详情时 creatorUserId 常为 null，会误判成退订）。
-                                        val isOwnPlaylist = !desired &&
-                                            (isOwnedPlaylist == true ||
-                                                (currentUserId != null && displayed.creatorUserId == currentUserId))
-                                        // 超时保护：eapi 在网络黑洞时可能长时间不返回，此前 savingPlaylist
-                                        // 无 finally 保护，一旦挂起就永久 true ⇒ 之后所有点击都被
-                                        // !savingPlaylist 挡掉，表现为「点不动，没有任何反应」。
-                                        withTimeout(15_000) {
-                                            if (isAlbum) {
-                                                albumClient.setAlbumSubscribed(displayed.id, desired)
-                                            } else if (isOwnPlaylist) {
-                                                operationsClient.deletePlaylist(displayed.id)
-                                            } else {
-                                                operationsClient.setPlaylistSubscribed(displayed.id, desired)
-                                            }
-                                        }
-                                        if (isOwnPlaylist) {
-                                            // 歌单已不存在，回资料库并刷新列表。
-                                            onLibraryChanged()
-                                            onBack()
-                                        } else {
-                                            // isSaved 已乐观更新，无需重复赋值。
-                                            // 取消收藏后该歌单应从收藏列表消失 ⇒ 顺带刷新资料库。
-                                            if (!desired) onLibraryChanged()
-                                        }
-                                    } catch (error: Exception) {
-                                        // 失败：回滚乐观更新 + 可见提示。errorMessage 只在歌单为空时
-                                        // 展示，有歌曲内容时用户看不到，必须 Toast 兜底。
-                                        isSaved = !desired
-                                        val message = if (error is TimeoutCancellationException) {
-                                            if (isAlbum) "专辑收藏操作超时，请重试" else "歌单收藏操作超时，请重试"
-                                        } else {
-                                            error.message ?: if (isAlbum) "专辑收藏操作失败" else "歌单收藏操作失败"
-                                        }
-                                        errorMessage = message
-                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                    } finally {
-                                        savingPlaylist = false
-                                    }
+                                } else {
+                                    toggleNativeSaved()
                                 }
-                            }
                             }
                         },
                         sharedTransitionScope = sharedTransitionScope,
@@ -4175,8 +4290,8 @@ private fun MeloXPlaylistDetailScreen(
                                                             previous.copy(summary = previous.summary.copy(providerPlaylist = playlist.copy(isEditable = false)),
                                                                 songs = previous.songs.map { it.copy(playlistMemberId = null) })
                                                         }
-                                                        errorMessage = com.lladlam.melox.core.plugin.PluginErrors.describe(failure)
-                                                    } else errorMessage = failure.message ?: context.getString(R.string.library_remove_failed)
+                                                        showRemoveSongFailure(com.lladlam.melox.core.plugin.PluginErrors.describe(failure))
+                                                    } else showRemoveSongFailure(failure.message)
                                                 } finally { providerSyncBusy = false }
                                             }
                                         }
@@ -4188,7 +4303,10 @@ private fun MeloXPlaylistDetailScreen(
                                         scope.launch {
                                             runCatching { operationsClient.removeSongFromPlaylist(song.id, ownedPlaylistId) }
                                                 .onSuccess { refreshPlaylist() }
-                                                .onFailure { errorMessage = it.message ?: context.getString(R.string.library_remove_failed) }
+                                                .onFailure {
+                                                    if (it is CancellationException) throw it
+                                                    showRemoveSongFailure(it.message)
+                                                }
                                         }
                                     }
                                 } else {
@@ -4390,26 +4508,42 @@ private fun MeloXPlaylistDetailScreen(
                     mutatePlaylist { sync.reorderPlaylistTrack(backingPlaylist, current, destination) }
                 }
             }
+            var pendingProviderDelete by remember(backingPlaylist.id) { mutableStateOf<NeteasePlaylistSummary?>(null) }
+            PlaylistDeleteConfirmation(
+                target = pendingProviderDelete,
+                onDismiss = { pendingProviderDelete = null },
+                onConfirm = confirm@ { target ->
+                    if (pendingProviderDelete !== target || providerSyncBusy) return@confirm
+                    pendingProviderDelete = null
+                    if (track != null || !sync.canDeletePlaylists || target.providerPlaylist?.id != backingPlaylist.id) {
+                        providerSyncError = context.getString(R.string.library_playlist_delete_failed)
+                        return@confirm
+                    }
+                    providerSyncBusy = true
+                    providerSyncError = null
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { sync.deletePlaylist(backingPlaylist) }
+                            showProviderRename = false
+                            onLibraryChanged()
+                            onBack()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            providerSyncError = failure.message?.takeIf { it.isNotBlank() }
+                                ?: context.getString(R.string.library_playlist_delete_failed)
+                        } finally {
+                            providerSyncBusy = false
+                        }
+                    }
+                },
+            )
             MeloXProviderPlaylistSyncSheet(
                 title = displayed.name,
                 trackName = track?.name,
                 canRename = track == null,
                 canDelete = track == null && sync.canDeletePlaylists,
-                onDelete = {
-                    if (!providerSyncBusy) {
-                        providerSyncBusy = true
-                        providerSyncError = null
-                        scope.launch {
-                            runCatching { withContext(Dispatchers.IO) { sync.deletePlaylist(backingPlaylist) } }
-                                .onSuccess {
-                                    showProviderRename = false
-                                    onBack()
-                                }
-                                .onFailure { providerSyncError = it.message }
-                            providerSyncBusy = false
-                        }
-                    }
-                },
+                onDelete = { if (!providerSyncBusy) pendingProviderDelete = displayed },
                 canRemove = track?.providerTrack != null &&
                     (sync !is PlaylistRemoveMemberCapability || sync.allowsUniqueTrackRemovalWithoutMembers || track.playlistMemberId != null),
                 canMoveUp = canMoveTo(index - 1),
@@ -4436,6 +4570,9 @@ private fun MeloXPlaylistDetailScreen(
             //   弹层）换成库的级联菜单 —— 从 ⋯ 按钮液体形变长出来，「排序」是二级级联项。
             MeloXPlaylistCascadingMenu(
                 playlist = displayed,
+                subscribed = isSaved.takeUnless { protectedPlaylist || initialPlaylist.isMeloXLocal },
+                busy = savingPlaylist,
+                onToggleSaved = ::toggleNativeSaved,
                 visible = showPlaylistActions,
                 anchorBounds = moreAnchorBounds,
                 menuAnchorState = moreMenuAnchor,
@@ -4482,13 +4619,11 @@ private fun MeloXPlaylistDetailScreen(
                 },
                 playlistManagement = !isAlbum,
             )
+            val downloadPlaylist = cloudPlaylistId?.let { MeloXDownloadPlaylistRef(it, displayed.name, displayed.coverUrl) }
             MeloXBatchDownloadSheet(
                 songs = songs,
-                sourcePlaylist = MeloXDownloadPlaylistRef(
-                    id = displayed.id,
-                    name = displayed.name,
-                    artworkUrl = displayed.coverUrl,
-                ),
+                sourcePlaylist = downloadPlaylist,
+                selectionKey = collectionKey,
                 visible = showBatchDownload,
                 onDismiss = { showBatchDownload = false },
             )
@@ -4499,11 +4634,7 @@ private fun MeloXPlaylistDetailScreen(
                     queue = songs,
                     visible = true,
                     onDismiss = { selectedTrackAction = null },
-                    sourcePlaylist = MeloXDownloadPlaylistRef(
-                        id = displayed.id,
-                        name = displayed.name,
-                        artworkUrl = displayed.coverUrl,
-                    ),
+                    sourcePlaylist = downloadPlaylist,
                     sourceOwnedPlaylistId = ownedPlaylistId,
                     onEditPlaylistTrack = if (providerSync != null) ({ providerSyncTrack = actionSong }) else null,
                     onSourcePlaylistChanged = {
@@ -4539,66 +4670,7 @@ private fun NeteaseLibrarySnapshot.withSongLiked(song: SearchSong, liked: Boolea
         },
     )
 
-/**
- * 把「刚拉到的快照」与本机上次缓存对账，**禁止自动刷新无故缩小收藏列表**。
- *
- * 背景（2026-10-19 用户报障「在 MeloX 喜欢的歌曲，过一段时间就被移除」）：
- * 收藏列表只有两个数据源 —— `/api/song/like/get`（id 列表）与
- * `/api/v3/song/detail`（元数据）。两者都是网络读取，任何一次「少返回」都会被
- * 当成「用户取消了收藏」而**永久写进缓存**，于是歌就真的没了（下次刷新拿的是被
- * 污染的缓存基准，越滚越小）。
- *
- * 判据只看一件事：**服务端自己报的曲目数**。
- * 「我喜欢的音乐」歌单的 `trackCount` 由 `/api/user/playlist` 一并返回，和 ids 两次
- * 请求互不依赖。若它 ≥ 本次拿到的歌曲数，说明列表本应有这么多，是**本次快照残缺**，
- * 就保留缓存里缺失的那些；只有当服务端也认为「确实变少了」（`trackCount` ≤ 本次条数），
- * 才接受缩小 —— 这样「在别处取消收藏」照样能生效，不会留下幽灵。
- *
- * @param fresh 本次网络快照。
- * @param cached 本机上次成功落盘的快照（拿不到时为 null）。
- */
-private fun reconcileLikedSongs(
-    fresh: NeteaseLibrarySnapshot,
-    cached: NeteaseLibrarySnapshot?,
-): NeteaseLibrarySnapshot {
-    val cachedSongs = cached?.likedSongs.orEmpty()
-    // 没有基准，或本次没变少 ⇒ 直接信本次结果（正常路径零改动）。
-    if (cachedSongs.isEmpty() || fresh.likedSongs.size >= cachedSongs.size) return fresh
-    // 「我喜欢的音乐」是 specialType == 5 的系统歌单，比靠 playlists 列表顺序取
-    // firstOrNull() 稳：顺序一旦变化就取错歌单，trackCount 判据随之全错，可能把
-    // 缓存里的歌误判为「已移除」。先按 specialType 定位，找不到再退回 likedPlaylistId。
-    val likedPlaylist = fresh.playlists.firstOrNull { it.specialType == 5 }
-        ?: fresh.playlists.firstOrNull { it.id == fresh.likedPlaylistId }
-    val serverCount = likedPlaylist?.trackCount
-    // serverCount == null：连「我喜欢的音乐」都没解析到 ⇒ 本次快照不可信，宁可保留
-    // 缓存里的歌（与之前一致：null 时不截断）。serverCount <= 本次条数：服务端自认
-    // 完整 ⇒ 信本次，不回灌。
-    if (serverCount != null && serverCount <= fresh.likedSongs.size) return fresh
-    val present = fresh.likedSongs.mapTo(HashSet(fresh.likedSongs.size)) { it.id }
-    val missing = cachedSongs.filterNot { it.id in present }
-    if (missing.isEmpty()) return fresh
-    return fresh.copy(likedSongs = fresh.likedSongs + missing)
-}
 
-/**
- * 歌单详情版的同一道护栏：`/api/v6/playlist/detail` 拿到 `trackIds` 后还要按批补
- * `song/detail`，任何一个 id 解析失败都会被 `mapNotNull` 静默丢掉。用在「我喜欢的音乐」
- * 这类用户天天看的大列表上，丢了就等于「歌被移除」⇒ 用缓存的详情把缺口补回来。
- *
- * 判据同样只有 `trackCount`：服务端认为还有更多（`trackCount > 本次条数`）才补。
- */
-private fun reconcilePlaylistDetail(
-    fresh: NeteasePlaylistDetail,
-    cached: NeteasePlaylistDetail?,
-): NeteasePlaylistDetail {
-    val cachedSongs = cached?.songs.orEmpty()
-    if (cachedSongs.isEmpty() || fresh.songs.size >= cachedSongs.size) return fresh
-    if (fresh.summary.trackCount <= fresh.songs.size) return fresh
-    val present = fresh.songs.mapTo(HashSet(fresh.songs.size)) { it.id }
-    val missing = cachedSongs.filterNot { it.id in present }
-    if (missing.isEmpty()) return fresh
-    return fresh.copy(songs = fresh.songs + missing)
-}
 
 /**
  * 双击 / 三连击计数（适配上游 0.8.0）。

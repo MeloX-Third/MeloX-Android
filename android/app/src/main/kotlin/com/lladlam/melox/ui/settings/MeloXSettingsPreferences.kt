@@ -1432,26 +1432,71 @@ object MeloXSettingsPreferences {
         MeloXSettingsRuntime.initialize(context, force = true)
     }
 
+    // Both reset entry points share this list. The store also holds app-wide settings,
+    // timers, storage limits and user assets, so never clear it or match arbitrary prefixes.
+    internal fun clearPlayerPreferences(store: android.content.SharedPreferences) {
+        val keys = listOf(
+            // Keep player_custom_background_path: initialize() prunes unreferenced images.
+            "player_flowing_backdrop", "player_background_mode", "player_flowing_speed",
+            "player_flowing_saturation", "player_flowing_brightness", "player_flowing_mix_boost",
+            "player_artwork_motion", "player_background_isolation", "player_frosted_glass",
+            "player_glass_diffusion", "player_keep_screen_on", "player_screen_awake_mode",
+            "player_portrait_fullscreen_cover", "player_landscape_fullscreen_cover",
+            "player_show_quality_tip", "player_flowing_animate", "immersive_playback",
+            // Clear the migration marker with the duration so the next read uses the current default.
+            KEY_PLAYER_TRANSITION_DURATION_MS, KEY_PLAYER_TRANSITION_DURATION_MIGRATED_V3,
+            "system_lyrics_enabled", "system_lyrics_title_mode", "playback_previous_restarts",
+            "playback_heart_mode_on_launch", "playback_volume_mode", "playback_show_volume_slider",
+            "playback_allow_other_apps", "playback_remember_page", "playback_save_queue",
+            "playback_cloud_shuffle", "playback_skip_unavailable", "playback_auto_mix",
+            // Lyrics presentation and timing (including legacy style and cascade migration).
+            "lyrics_translation", "lyrics_auto_select", "lyrics_romanization", "lyrics_word_by_word",
+            "lyrics_pseudo_timing", "lyrics_qq_bracket_backing", "lyrics_tap_seek",
+            "lyrics_long_press_share", "lyrics_interlude_countdown", "lyrics_auto_follow",
+            "lyrics_reduce_motion", "lyrics_advance_ms", "lyrics_advance_word_by_word",
+            "lyrics_refresh_rate", "lyrics_background_frame_rate", "lyrics_rendering_quality",
+            "lyrics_romanization_display_mode", "lyrics_translation_display_mode",
+            "lyrics_follow_delay_ms", "lyrics_font_scale", "lyrics_pingfang_compact",
+            "lyrics_focus_position", "lyrics_font_weight", "lyrics_lift_mode",
+            "lyrics_long_tone_detection", "lyrics_glow_long_tones_only",
+            "lyrics_long_tone_threshold_ms", "lyrics_spacing_scale", "lyrics_blur_strength",
+            "lyrics_distance_blur_scale", "lyrics_hidden_blur_scale", "lyrics_dim_amount",
+            "lyrics_focus_scale", "lyrics_inactive_opacity", "lyrics_glow_strength",
+            "lyrics_sung_cover_tint", "lyrics_smooth_position", "lyrics_hdr_strength",
+            "lyrics_glow_enabled", "lyrics_long_tone_strength", "lyrics_word_bounce_enabled",
+            "lyrics_highlight_gradient_width", "lyrics_highlight_gradient_reduction",
+            "lyrics_romanization_font_scale", "lyrics_romanization_opacity",
+            "lyrics_translation_font_scale", "lyrics_translation_opacity",
+            "lyrics_interface_auto_hide_ms", "lyrics_scroll_hide_threshold_dp",
+            "lyrics_cascade_delay_ms", "lyrics_cascade_delay_increase_ms",
+            "lyrics_cascade_following_delay_ms", "lyrics_cascade_catch_up_ratio",
+            "lyrics_cascade_chase_gradient", "lyrics_cascade_duration_ms", "lyrics_snap_threshold_ms",
+            "lyrics_cascade_bounce_enabled", "lyrics_cascade_bounce", "lyrics_cascade_bounce_gradient",
+            "lyrics_scale_bounce_enabled", "lyrics_cascade_meilox_curve_v2", "lyrics_scale_bounce",
+            "lyrics_scale_bounce_duration_ms", "lyrics_focus_color_lead_ms", "lyrics_text_pv_style",
+            "lyrics_text_pv_motion_intensity", "lyrics_text_pv_animation_speed",
+            "lyrics_skyline_enabled", "lyrics_skyline_song_info", "lyrics_skyline_keep_awake",
+            "lyrics_skyline_ambient_lines", "lyrics_skyline_current_font_size",
+            "lyrics_skyline_current_max_scale", "lyrics_skyline_next_font_size",
+            "lyrics_skyline_current_spacing", "lyrics_skyline_current_width",
+            "lyrics_skyline_next_opacity", "lyrics_skyline_ambient_font_size",
+            "lyrics_skyline_ambient_max_characters", "lyrics_skyline_ambient_max_visible",
+            "lyrics_skyline_ambient_opacity", "lyrics_skyline_ambient_blur",
+            "lyrics_skyline_ambient_max_tilt", "lyrics_skyline_ambient_drift",
+            "lyrics_notifications_enabled", "lyrics_notification_next_line",
+            "lyrics_notification_progress", "lyrics_notification_artwork",
+            "lyrics_notification_background_only", "lyrics_notification_dismiss_paused",
+            "lyrics_notification_title_template", "lyrics_notification_subtitle_template",
+            "lyrics_notification_fallback", "lyrics_style", "lyrics_hdr_effect",
+            "lyrics_recognition_fallback",
+        )
+        val editor = store.edit()
+        keys.forEach { editor.remove(it) }
+        editor.apply()
+    }
+
     fun resetRecommendedPlayerSettings(context: Context) {
-        prefs(context).edit()
-            .remove("player_background_mode")
-            .remove("player_flowing_backdrop")
-            .remove("player_artwork_motion")
-            .remove("player_background_isolation")
-            .remove("player_frosted_glass")
-            .remove(KEY_PLAYER_TRANSITION_DURATION_MS)
-            // ⚠ 2026-10-06：连**迁移标记**一起清掉，否则「恢复默认」后标记仍在
-            //   ⇒ 迁移逻辑不再跑。清掉后下次读取走首读分支 ⇒ 回到**正式默认**。
-            //   ⚠ 当前生效的是 **v3** 标记（档位表重划 270/360/460/600/780，
-            //     默认 460）；v2 标记已废弃，一并清掉以免残留。
-            .remove(KEY_PLAYER_TRANSITION_DURATION_MIGRATED_V3)
-            .remove("page_appearance")
-            .remove("lyrics_style")
-            .remove("lyrics_rendering_quality")
-            .remove("lyrics_text_pv_style")
-            .remove("lyrics_text_pv_motion_intensity")
-            .remove("lyrics_text_pv_animation_speed")
-            .apply()
+        clearPlayerPreferences(prefs(context))
         MeloXPlaybackModePreferences.reset(context)
         MeloXSettingsRuntime.initialize(context.applicationContext, force = true)
     }

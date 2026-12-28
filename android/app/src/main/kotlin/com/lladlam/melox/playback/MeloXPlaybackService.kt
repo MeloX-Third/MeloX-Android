@@ -1025,8 +1025,13 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     override fun onCreate() {
-        super.onCreate()
-        clockOwner = java.lang.ref.WeakReference(this)
+        playbackOwner.start(this) {
+            super.onCreate()
+            initializePlayback()
+        }
+    }
+
+    private fun initializePlayback() {
         MeloXPlaybackModePreferences.initialize(this)
         val httpFactory = com.lladlam.melox.core.network.MeloXCountedDataSourceFactory(
             OkHttpDataSource.Factory(com.lladlam.melox.core.network.MeloXHttpClient.thirdPartyAndMedia)
@@ -1209,7 +1214,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             )
 
         val active = buildPlayer(managesAudioFocus = shouldManageAudioFocus())
-            player = active
+        player = active
         val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
             action = MainActivity.ACTION_OPEN_NOW_PLAYING
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -1276,6 +1281,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     internal fun isPlaybackActive(): Boolean = player?.isPlaying == true
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (playbackOwner.current !== this) return START_NOT_STICKY
         when (intent?.action) {
             ACTION_PREVIOUS -> player?.let { player ->
                 // Issue #137: 防止高频切歌引发 ExoPlayer 状态混乱
@@ -3649,64 +3655,86 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         }.getOrElse { error ->
             false
         }
-        return mediaSession.takeIf { allowed }
+        return mediaSession.takeIf { allowed && playbackOwner.current === this }
     }
 
     override fun onDestroy() {
-        if (clockOwner?.get() === this) clockOwner = null
-        MeloXSettingsPreferences.unregisterChangeListener(this, notificationPreferenceListener)
+        try {
+            playbackOwner.stop(this)
+        } finally {
+            super.onDestroy()
+        }
+    }
+
+    // Also used for a superseded instance or a partially completed onCreate. A failed
+    // preference write or vendor callback must not keep Media3's session ID reserved.
+    private fun releasePlayback() {
+        fun cleanup(name: String, action: () -> Unit) {
+            runCatching(action).onFailure { Log.w(TAG, "Failed to release $name", it) }
+        }
+
+        cleanup("preferences") { MeloXSettingsPreferences.unregisterChangeListener(this, notificationPreferenceListener) }
         MeloXCastAudioTap.setStateChangeListener(null)
         if (screenStateReceiverRegistered) {
-            runCatching { unregisterReceiver(screenStateReceiver) }
+            cleanup("screen receiver") { unregisterReceiver(screenStateReceiver) }
             screenStateReceiverRegistered = false
         }
-        com.lladlam.melox.usb.MeloXUsbAudioSession.release()
+        cleanup("USB audio") { com.lladlam.melox.usb.MeloXUsbAudioSession.release() }
         // Remote sinks outlive a cancelled service scope; release them before
         // the local player disappears so their polling cannot target a dead session.
-        runCatching { com.lladlam.melox.miplay.MiPlaySession.disconnect() }
+        cleanup("MiPlay") { com.lladlam.melox.miplay.MiPlaySession.disconnect() }
         serviceScope.launch { runCatching { com.lladlam.melox.dlna.DlnaSession.disconnect(resumeLocal = false) } }
-        MeloXLanRuntime.detach(this)
-        handler.removeCallbacks(lanStateRunnable)
-        cancelStallWatchdog()
-        lanCastReceiver?.stop()
+        cleanup("LAN host") { MeloXLanRuntime.detach(this) }
+        cleanup("LAN receiver") { lanCastReceiver?.stop() }
         lanCastReceiver = null
         com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.audioResolver = null
         com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.isCurrentTrack = { false }
-        persistQueueIfEnabled(immediate = true)
-        historySongId?.let { playbackHistoryReporter.recordDuration(it, elapsedMs = listenedTimeTracker.elapsedMs(SystemClock.elapsedRealtime())) }
-        historySongId = null
-        playbackHistoryReporter.close()
-        handler.removeCallbacks(modeMonitor)
-        handler.removeCallbacks(queuePersistRunnable)
-        handler.removeCallbacks(sleepTimerRunnable)
-        recommendationJob?.cancel()
-        playlistAnalysisJob?.cancel()
-        backgroundAnalysisJob?.cancel()
-        smartQueueJob?.cancel()
-        prefetchJob?.cancel()
-        systemLyricsJob?.cancel()
-        if (isVivoDevice) {
-            VivoAtomicIslandBridge.clear(this)
-            VivoOriginOsLyricsBridge.clear(mediaSession)
+        cleanup("queue snapshot") { persistQueueIfEnabled(immediate = true) }
+        if (::playbackHistoryReporter.isInitialized) {
+            cleanup("history duration") {
+                historySongId?.let { playbackHistoryReporter.recordDuration(it, elapsedMs = listenedTimeTracker.elapsedMs(SystemClock.elapsedRealtime())) }
+            }
+            historySongId = null
+            cleanup("history reporter") { playbackHistoryReporter.close() }
         }
-        if (isXiaomiDevice) runCatching { MiuiStatusBarLyricBridge.clear(this) }
-        getSystemService(NotificationManager::class.java).cancel(LYRICS_NOTIFICATION_ID)
+        cleanup("system lyrics") {
+            if (isVivoDevice) {
+                VivoAtomicIslandBridge.clear(this)
+                VivoOriginOsLyricsBridge.clear(mediaSession)
+            }
+            if (isXiaomiDevice) MiuiStatusBarLyricBridge.clear(this)
+            getSystemService(NotificationManager::class.java).cancel(LYRICS_NOTIFICATION_ID)
+        }
         serviceScope.cancel()
-        cancelPreparedMix(releaseStandby = true)
-        equalizerController.release()
-        autoMixAnalyzer.clear()
-        mediaPrefetcher.clearAnalysisFiles()
-        MeloXAudioReactiveRuntime.clear()
-        mediaSession?.release()
-        mediaSession = null
-        colorOsLyricsPublisher?.release()
+        cleanup("AutoMix") { cancelPreparedMix() }
+        cleanup("ColorOS lyrics") { colorOsLyricsPublisher?.release() }
         colorOsLyricsPublisher = null
-        superLyricPublisher?.stop()
+        cleanup("SuperLyric") { superLyricPublisher?.stop() }
         superLyricPublisher = null
-        player?.removeListener(playerListener)
-        player?.release()
+        if (::equalizerController.isInitialized) cleanup("equalizer") { equalizerController.release() }
+        if (::autoMixAnalyzer.isInitialized) cleanup("analysis") { autoMixAnalyzer.clear() }
+        if (::mediaPrefetcher.isInitialized) cleanup("prefetch") { mediaPrefetcher.clearAnalysisFiles() }
+        cleanup("reactive audio") { MeloXAudioReactiveRuntime.clear() }
+
+        val session = mediaSession
+        mediaSession = null
+        if (session != null) {
+            cleanup("service registration") { if (isSessionAdded(session)) removeSession(session) }
+            cleanup("media session") { session.release() }
+        }
+        val active = player
+        val standby = incomingPlayer
         player = null
-        super.onDestroy()
+        incomingPlayer = null
+        fun releaseDeck(deck: ExoPlayer) {
+            cleanup("player listener") { deck.removeListener(playerListener) }
+            cleanup("player") { deck.release() }
+        }
+        if (standby != null && standby !== active) releaseDeck(standby)
+        if (active != null) releaseDeck(active)
+        deckTargets.clear()
+        mixEqualizers.clear()
+        handler.removeCallbacksAndMessages(null)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -4048,14 +4076,14 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     companion object {
-        private var clockOwner: java.lang.ref.WeakReference<MeloXPlaybackService>? = null
+        private val playbackOwner = PlaybackServiceOwner(MeloXPlaybackService::releasePlayback)
         internal data class DeckClock(val position: Long, val duration: Long, val running: Boolean)
 
         // Main-thread snapshot only. Never return a player or use an outgoing deck
         // while the session is switching to a different queue entry.
         internal fun deckClock(id: String?, index: Int): DeckClock? {
             if (id.isNullOrBlank() || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return null
-            val deck = clockOwner?.get()?.player ?: return null
+            val deck = playbackOwner.current?.player ?: return null
             if (deck.applicationLooper != android.os.Looper.myLooper() || deck.currentMediaItemIndex != index ||
                 deck.currentMediaItem?.mediaId != id || deck.playbackState != Player.STATE_READY) return null
             return DeckClock(deck.currentPosition.coerceAtLeast(0L), deck.duration, deck.isPlaying)

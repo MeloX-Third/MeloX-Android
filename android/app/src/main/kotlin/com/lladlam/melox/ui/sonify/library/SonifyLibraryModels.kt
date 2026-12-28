@@ -13,9 +13,14 @@ import com.lladlam.melox.core.library.NeteasePlaylistSummary
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.music.model.MusicAlbumSummary
 import com.lladlam.melox.core.music.model.MusicArtistSummary
+import com.lladlam.melox.core.music.model.MusicResourceId
+import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.network.MeloXAlbumSummary
+import com.lladlam.melox.ui.library.CollectionSortKey
 
 internal data class SonifyAlbumTarget(
+    val sortKey: CollectionSortKey,
     val title: String,
     val artistText: String,
     val artworkUrl: String?,
@@ -67,11 +72,31 @@ internal data class SonifyArtistTarget(
 )
 
 internal data class SonifyLocalAlbum(
+    val sortKey: CollectionSortKey,
     val name: String,
     val artistText: String,
     val artworkUrl: String?,
     val songs: List<SearchSong>,
 )
+
+// Group and navigate with the same identity. The legacy albumId loses non-numeric
+// provider IDs and leading zeroes, so prefer the original album reference.
+internal fun buildSonifyLocalAlbums(songs: List<SearchSong>): List<SonifyLocalAlbum> =
+    songs.groupBy { song ->
+        val source = song.providerTrack?.id?.sourceId ?: SourceId.fromBuiltIn(MusicSource.Local)
+        val id = song.providerTrack?.album?.id ?: song.albumId?.let { MusicResourceId(source, it.toString()) }
+        if (id != null) CollectionSortKey.album(id)
+        else CollectionSortKey.localAlbum(song.album, song.artists, source)
+    }.map { (sortKey, grouped) ->
+        val first = grouped.first()
+        SonifyLocalAlbum(
+            sortKey = sortKey,
+            name = first.album.ifBlank { "未知专辑" },
+            artistText = first.artists.ifBlank { "未知歌手" },
+            artworkUrl = grouped.firstNotNullOfOrNull { it.artworkUrl },
+            songs = grouped,
+        )
+    }.sortedBy { it.name.lowercase() }
 
 internal data class SonifyLocalArtist(
     val name: String,
@@ -129,7 +154,16 @@ internal fun SonifyLibraryRoute.expandKey(): String? = when (this) {
     else -> null
 }
 
+internal fun SonifyLocalAlbum.asSonifyTarget(): SonifyAlbumTarget = SonifyAlbumTarget(
+    sortKey = sortKey,
+    title = name,
+    artistText = artistText,
+    artworkUrl = artworkUrl,
+    localSongs = songs,
+)
+
 internal fun MeloXAlbumSummary.asSonifyTarget(): SonifyAlbumTarget = SonifyAlbumTarget(
+    sortKey = CollectionSortKey.album(MusicResourceId(MusicSource.Netease, id.toString())),
     title = name,
     artistText = artistText,
     artworkUrl = artworkUrl,
@@ -137,6 +171,7 @@ internal fun MeloXAlbumSummary.asSonifyTarget(): SonifyAlbumTarget = SonifyAlbum
 )
 
 internal fun MusicAlbumSummary.asSonifyTarget(): SonifyAlbumTarget = SonifyAlbumTarget(
+    sortKey = CollectionSortKey.album(id),
     title = title,
     artistText = artists.joinToString(" / ") { it.name }.ifBlank { "未知歌手" },
     artworkUrl = artworkUrl,

@@ -627,6 +627,8 @@ private fun PodcastCardVisibility(
     )
 }
 
+private const val PodcastProgramPageSize = 50
+
 @Composable
 private fun PodcastDetail(
     initialPodcast: MeloXPodcast,
@@ -650,34 +652,43 @@ private fun PodcastDetail(
     var podcast by rememberRetainedPageState(initialPodcast.id) { mutableStateOf(initialPodcast) }
     // 兜底 key 用 initialPodcast.id：详情数据被接口刷新替换后 podcast 会变，id 不变。
     val artworkKey = artworkSharedKey ?: podcastArtworkKey(PodcastPrimarySectionKey, initialPodcast.id)
-    var programs by rememberRetainedPageState(initialPodcast.id) { mutableStateOf<List<MeloXPodcastProgram>>(emptyList()) }
-    var loading by remember(initialPodcast.id) { mutableStateOf(programs.isEmpty()) }
+    var reloadKey by rememberSaveable(initialPodcast.id) { mutableIntStateOf(0) }
+    var programPage by rememberRetainedPageState(initialPodcast.id, reloadKey) {
+        mutableStateOf<PodcastProgramPageState?>(null)
+    }
+    val programs = programPage?.programs.orEmpty()
+    var loading by remember(initialPodcast.id, reloadKey) { mutableStateOf(programPage == null) }
+    var pageFailed by remember(initialPodcast.id, reloadKey) { mutableStateOf(false) }
     var subscribing by remember(initialPodcast.id) { mutableStateOf(false) }
     var error by remember(initialPodcast.id) { mutableStateOf<String?>(null) }
-    var reloadKey by rememberSaveable(initialPodcast.id) { mutableIntStateOf(0) }
     var needsLogin by remember(initialPodcast.id) { mutableStateOf(false) }
     val login = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) reloadKey++
     }
-    var programsLoaded by rememberRetainedPageState(initialPodcast.id, reloadKey) { mutableStateOf(false) }
 
     LaunchedEffect(initialPodcast.id, reloadKey) {
-        if (programsLoaded) return@LaunchedEffect
+        if (programPage != null) return@LaunchedEffect
         loading = true
         error = null
         needsLogin = false
         runCatching {
             coroutineScope {
                 val detail = async { client.podcastDetail(initialPodcast.id) }
-                val episodes = async { client.podcastPrograms(initialPodcast.id, offset = 0, limit = 100, ascending = false) }
-                detail.await() to episodes.await().values
+                val episodes = async {
+                    client.podcastPrograms(
+                        initialPodcast.id,
+                        offset = 0,
+                        limit = PodcastProgramPageSize,
+                        ascending = false,
+                    )
+                }
+                detail.await() to episodes.await()
             }
-        }.onSuccess { (loadedPodcast, loadedPrograms) ->
+        }.onSuccess { (loadedPodcast, firstPage) ->
             loadedPodcast?.let { podcast = it }
-            programs = loadedPrograms
-            programsLoaded = true
+            programPage = appendPodcastProgramPage(emptyList(), firstPage, requestedOffset = 0)
         }.onFailure {
             if (it is kotlinx.coroutines.CancellationException) throw it
             needsLogin = it.message?.contains("请登录") == true
@@ -775,9 +786,45 @@ private fun PodcastDetail(
         programs.forEach { program ->
             item(key = "program-${program.id}") {
                 PodcastProgramRow(program) {
-                    val songs = programs.mapNotNull(MeloXPodcastProgram::playbackSong)
-                    program.playbackSong?.let { selected ->
-                        PlaybackCommands.playQueue(context, songs, selected.id)
+                    programPage?.queueFor(program.id)?.let { queue ->
+                        PlaybackCommands.playQueue(
+                            context, queue.songs, queue.songs[queue.selectedIndex].id,
+                            selectedOccurrence = queue.selectedIndex,
+                        )
+                    }
+                }
+            }
+        }
+        // Only compose the next request as the list reaches its end. Leaving the
+        // footer cancels its effect; retry re-enters it at the unchanged offset.
+        val currentPage = programPage
+        if (currentPage != null && currentPage.hasMore) {
+            item(key = "programs-next-page") {
+                if (pageFailed) {
+                    MeloXGlassCard(Modifier.fillMaxWidth()) {
+                        Text(programsFailedMessage, color = MaterialTheme.colorScheme.error)
+                        MeloXGlassButton(
+                            onClick = { pageFailed = false },
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MeloXGlassButtonStyle.BorderedProminent,
+                        ) { Text(stringResource(R.string.account_retry)) }
+                    }
+                } else {
+                    PodcastLoadingInline()
+                    LaunchedEffect(initialPodcast.id, reloadKey, currentPage.nextOffset) {
+                        try {
+                            val next = client.podcastPrograms(
+                                initialPodcast.id,
+                                offset = currentPage.nextOffset,
+                                limit = PodcastProgramPageSize,
+                                ascending = false,
+                            )
+                            programPage = appendPodcastProgramPage(currentPage.programs, next, currentPage.nextOffset)
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            pageFailed = true
+                        }
                     }
                 }
             }

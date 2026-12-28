@@ -465,16 +465,24 @@ private fun NeteaseHomeDataScreen(
         }
         rememberLastCollection(context, selectedCollection)
     }
-    var songList by rememberSaveable(stateSaver = HomeSongListSaver) { mutableStateOf<HomeSongList?>(null) }
+    var songList by rememberSaveable(session.cookie, stateSaver = HomeSongListSaver) { mutableStateOf<HomeSongList?>(null) }
     // 「每日推荐 / 热歌榜 / 私人雷达」歌单页的内容持有物。与 selectedCollection 同理：
     // 可见性看 songList（返回时置空，让底下首页复位），内容另存 overlaySongList、返回时不清。
     // 两边共用一个 state 的话，返回瞬间 content lambda 取到的是 null，AnimatedVisibility
     // 的退场过渡在演一个空壳 ⇒ 观感就是「没有返回动画」。
-    var overlaySongList by remember { mutableStateOf<HomeSongList?>(null) }
+    var overlaySongList by remember(session.cookie) { mutableStateOf<HomeSongList?>(null) }
     LaunchedEffect(songList) {
         if (songList != null && overlaySongList == null) overlaySongList = songList
     }
-    var activeAction by remember { mutableStateOf<String?>(null) }
+    // Recreate a pending list request, never a playback action, after activity recreation.
+    var activeRequest by remember(session.cookie) {
+        mutableStateOf(songList?.takeIf { it.loading || (it.songs.isEmpty() && it.error == null) }
+            ?.let { HomeQuickRequest(it.title) }?.takeIf { it.opensList })
+    }
+    fun closeSongList() {
+        activeRequest = null
+        songList = null
+    }
     // Reopening a loaded quick action (daily/ranked/radar) must not depend on a
     // second upstream request: the first request may be rate-limited by NetEase.
     var quickActionCache by rememberRetainedPageState(session.cookie) { mutableStateOf<Map<String, List<SearchSong>>>(emptyMap()) }
@@ -482,43 +490,72 @@ private fun NeteaseHomeDataScreen(
     var localCandidates by rememberRetainedPageState { mutableStateOf(emptyList<MusicTrack>()) }
     val homeCacheKey = "${session.cookie.hashCode()}_${MeloXSettingsRuntime.musicArea}_${MeloXSettingsRuntime.podcastsEnabled}"
 
-    // A request running during recreation was cancelled; the restored skeleton
-    // must not stay "loaded but empty" forever.
-    var restoredSongListRetry by remember { mutableStateOf(false) }
-    LaunchedEffect(songList) {
-        val list = songList ?: return@LaunchedEffect
-        if (restoredSongListRetry || list.loading || list.error != null || list.songs.isNotEmpty()) return@LaunchedEffect
-        restoredSongListRetry = true
-        val action = list.title
-        if (action !in HomeSongListActions) return@LaunchedEffect
-        songList = list.copy(loading = true)
-        scope.launch {
-            val songs = runCatching {
-                when (action) {
-                    "每日推荐" -> client.dailyRecommendedSongs()
-                    "热歌榜" -> client.hotSongs()
-                    "私人雷达" -> {
-                        val uid = session.profile?.userId ?: throw IllegalStateException("请先登录网易云音乐")
-                        val radar = client.snapshot(uid).playlists.firstOrNull { it.name.contains("雷达") }
-                            ?: throw IllegalStateException("当前账号没有可用的私人雷达")
-                        client.playlistDetail(radar.id).songs
-                    }
-                    else -> emptyList()
+    // One lifecycle for the first tap and a restored list. Dismissing or replacing the request
+    // cancels the effect; the identity check also covers responses racing the next recomposition.
+    LaunchedEffect(activeRequest) {
+        val request = activeRequest ?: return@LaunchedEffect
+        val action = request.action
+        val cacheKey = request.cacheKey
+        val result = runCatching {
+            cacheKey?.let { quickActionCache[it] } ?: when (action) {
+                "每日推荐" -> client.dailyRecommendedSongs()
+                "热歌榜" -> client.hotSongs()
+                "私人漫游" -> client.personalFm(explore = true)
+                "私人雷达" -> {
+                    val uid = session.profile?.userId ?: throw IllegalStateException("请先登录网易云音乐")
+                    val radar = client.snapshot(uid).playlists.firstOrNull { it.name.contains("雷达") }
+                        ?: throw IllegalStateException("当前账号没有可用的私人雷达")
+                    client.playlistDetail(radar.id).songs
                 }
-            }.getOrElse { emptyList() }
-            val current = songList ?: return@launch
-            val updated = if (songs.isEmpty()) {
-                current.copy(loading = false)
-            } else {
-                current.copy(loading = false, songs = songs, subtitle = "网易云音乐 · ${songs.size} 首歌曲")
+                "相似歌曲" -> {
+                    val seed = request.seedSongId ?: throw IllegalStateException("请先播放一首歌曲")
+                    withContext(Dispatchers.IO) { client.similarSongsBlocking(seed) }
+                }
+                "心动模式" -> {
+                    val uid = session.profile?.userId ?: throw IllegalStateException("请先登录网易云音乐")
+                    val snapshot = client.snapshot(uid)
+                    val seed = snapshot.likedSongs.randomOrNull() ?: throw IllegalStateException("收藏歌曲为空")
+                    val playlistId = snapshot.likedPlaylistId ?: throw IllegalStateException("没有找到“我喜欢的音乐”歌单")
+                    client.intelligenceModeSongs(seed.id, playlistId)
+                }
+                else -> emptyList()
             }
+        }
+        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        val currentSeed = if (action == "相似歌曲") PlaybackCommands.currentSongId() else null
+        val accepted = request.accepts(activeRequest, currentSeed)
+        if (activeRequest === request) activeRequest = null
+        if (!accepted) return@LaunchedEffect
+        val songs = result.getOrNull().orEmpty()
+        val message = when {
+            result.isFailure -> result.exceptionOrNull()?.message ?: "$action 加载失败"
+            songs.isEmpty() -> "没有可播放的推荐歌曲"
+            else -> null
+        }
+        if (request.opensList) {
+            val pending = songList ?: return@LaunchedEffect
+            if (cacheKey != null && songs.isNotEmpty()) quickActionCache = quickActionCache + (cacheKey to songs)
+            val updated = pending.copy(
+                loading = false,
+                songs = songs,
+                subtitle = if (songs.isEmpty()) "网易云音乐" else "网易云音乐 · ${songs.size} 首歌曲",
+                artworkUrl = songs.firstOrNull()?.artworkUrl,
+                error = message,
+            )
             songList = updated
             overlaySongList = updated
-            if (songs.isNotEmpty()) quickActionCache = quickActionCache + (action to songs)
+        } else if (message != null) {
+            error = message
+        } else {
+            PlaybackCommands.playQueue(context, songs, songs.first().id, heartMode = action == "心动模式")
         }
     }
 
     fun refresh(forceServer: Boolean = false) {
+        if (forceServer) {
+            quickActionCache = emptyMap()
+            if (activeRequest?.opensList == false) activeRequest = null
+        }
         if (refreshing) return
         scope.launch {
             refreshing = true
@@ -581,7 +618,7 @@ private fun NeteaseHomeDataScreen(
             if (value.personalPlaylists.isNotEmpty()) add(HomeBlock.Collections(stringResource(R.string.home_my_playlists), stringResource(R.string.home_kept_for_you), value.personalPlaylists.map { DiscoveryCollection.Netease(it) }))
             if (value.regionalSongs.isNotEmpty()) add(HomeBlock.Tracks("${MeloXSettingsRuntime.musicArea}最近热门", stringResource(R.string.home_area_picks), value.regionalSongs.map { DiscoveryTrack.Netease(it) }))
             if (value.roamingSongs.isNotEmpty()) add(HomeBlock.Tracks("私人漫游", stringResource(R.string.home_explore_more), value.roamingSongs.map { DiscoveryTrack.Netease(it) }))
-            if (value.similarSongs.isNotEmpty()) add(HomeBlock.Tracks("相似歌曲", stringResource(R.string.home_from_now_playing), value.similarSongs.map { DiscoveryTrack.Netease(it) }))
+            if (value.similarSongs.isNotEmpty()) add(HomeBlock.Tracks("相似歌曲", stringResource(R.string.home_for_you), value.similarSongs.map { DiscoveryTrack.Netease(it) }))
             if (
                 value.podcasts.isNotEmpty() &&
                 MeloXSettingsRuntime.podcastsEnabled &&
@@ -787,7 +824,7 @@ private fun NeteaseHomeDataScreen(
             error = error,
             onRefresh = { refresh(true) },
             onOpenSettings = onOpenSettings,
-            activeAction = activeAction,
+            activeAction = activeRequest?.action,
             onQuickAction = quickAction@ { action ->
                 when (action) {
                     "听歌识曲" -> {
@@ -811,12 +848,10 @@ private fun NeteaseHomeDataScreen(
                         return@quickAction
                     }
                 }
-                activeAction = action
-                // ⚠ 2026-10-17「秒进」：列表类 action（每日推荐 / 热歌榜 / 私人雷达）
-                //   **先把页面骨架推上去**，网络请求在页面里跑。原先是等 `client.*`
-                //   返回才推页 ⇒ 点下去没反应、要等一次网络往返才进得去（用户报障：
-                //   「点击要刷新过一会儿才进去」）。与歌单卡片「点下去即响应」同口径。
-                if (action in HomeSongListActions) {
+                val seed = if (action == "相似歌曲") PlaybackCommands.currentSongId() else null
+                val request = HomeQuickRequest(action, seed)
+                if (request.opensList) {
+                    // Push immediately; the effect fills this exact page only while it is still open.
                     val pending = HomeSongList(
                         title = action,
                         subtitle = "网易云音乐",
@@ -828,97 +863,10 @@ private fun NeteaseHomeDataScreen(
                     songList = pending
                     overlaySongList = pending
                 }
-                scope.launch {
-                    quickActionCache[action]?.takeIf(List<SearchSong>::isNotEmpty)?.let { songs ->
-                        if (action in HomeSongListActions) {
-                            val list = HomeSongList(
-                                title = action,
-                                subtitle = "网易云音乐 · ${songs.size} 首歌曲",
-                                artworkUrl = songs.firstOrNull()?.artworkUrl,
-                                songs = songs,
-                            )
-                            onDetailSelected()
-                            songList = list
-                            overlaySongList = list
-                        } else {
-                            songs.firstOrNull()?.let {
-                                PlaybackCommands.playQueue(context, songs, it.id, heartMode = action == "心动模式")
-                            }
-                        }
-                        activeAction = null
-                        return@launch
-                    }
-                    runCatching {
-                        when (action) {
-                            "每日推荐" -> client.dailyRecommendedSongs()
-                            "热歌榜" -> client.hotSongs()
-                            "私人漫游" -> client.personalFm(explore = true)
-                            "私人雷达" -> {
-                                val uid = session.profile?.userId ?: throw IllegalStateException("请先登录网易云音乐")
-                                val snapshot = client.snapshot(uid)
-                                val radar = snapshot.playlists.firstOrNull { it.name.contains("雷达") }
-                                    ?: throw IllegalStateException("当前账号没有可用的私人雷达")
-                                client.playlistDetail(radar.id).songs
-                            }
-                            "相似歌曲" -> PlaybackCommands.currentSongId()?.let { client.similarSongsBlocking(it) }
-                                ?: throw IllegalStateException("请先播放一首歌曲")
-                            "心动模式" -> {
-                                val userId = session.profile?.userId ?: throw IllegalStateException("请先登录网易云音乐")
-                                val snapshot = client.snapshot(userId)
-                                val seed = snapshot.likedSongs.randomOrNull() ?: throw IllegalStateException("收藏歌曲为空")
-                                val playlistId = snapshot.likedPlaylistId ?: throw IllegalStateException("没有找到“我喜欢的音乐”歌单")
-                                client.intelligenceModeSongs(seed.id, playlistId)
-                            }
-                            else -> emptyList()
-                        }
-                    }.onSuccess { songs ->
-                        if (songs.isNotEmpty()) quickActionCache = quickActionCache + (action to songs)
-                        if (action in HomeSongListActions) {
-                            // 已推入页面但结果是空的：把转圈换成提示，别停在那里。
-                            val list = if (songs.isNotEmpty()) {
-                                HomeSongList(
-                                    title = action,
-                                    subtitle = "网易云音乐 · ${songs.size} 首歌曲",
-                                    artworkUrl = songs.firstOrNull()?.artworkUrl,
-                                    songs = songs,
-                                )
-                            } else {
-                                HomeSongList(
-                                    title = action,
-                                    subtitle = "网易云音乐",
-                                    artworkUrl = null,
-                                    songs = emptyList(),
-                                    error = "没有可播放的推荐歌曲",
-                                )
-                            }
-                            songList = list
-                            overlaySongList = list
-                        } else {
-                            songs.firstOrNull()?.let {
-                                PlaybackCommands.playQueue(context, songs, it.id, heartMode = action == "心动模式")
-                            } ?: run { error = "没有可播放的推荐歌曲" }
-                        }
-                    }.onFailure { err ->
-                        val message = err.message ?: "$action 加载失败"
-                        if (action in HomeSongListActions) {
-                            // 页面已经推上去了 ⇒ 错误显示在页内，不再退回首页弹提示。
-                            val failed = HomeSongList(
-                                title = action,
-                                subtitle = "网易云音乐",
-                                artworkUrl = null,
-                                songs = emptyList(),
-                                error = message,
-                            )
-                            songList = failed
-                            overlaySongList = failed
-                        } else {
-                            error = message
-                        }
-                    }
-                    activeAction = null
-                }
+                activeRequest = request
             },
             onCollection = {
+                activeRequest = null
                 onDetailSelected()
                 // 每张卡都要重新等自己的 hero 封面就位（见 detailArtworkReady 的说明）。
                 detailArtworkReady = false
@@ -983,11 +931,11 @@ private fun NeteaseHomeDataScreen(
         }
         HomeOverlayPage(
             shown = songList != null,
-            onBack = { songList = null },
+            onBack = { closeSongList() },
         ) {
             // 取 overlaySongList（返回时不清）：退场过渡期间详情仍被组合，那一滑才有东西可画。
             overlaySongList?.let { list ->
-                HomeSongListDetail(list = list, onBack = { songList = null })
+                HomeSongListDetail(list = list, onBack = { closeSongList() })
             }
         }
 
@@ -1055,8 +1003,6 @@ private fun NeteaseHomeDataScreen(
         }
     }
 }
-
-private val HomeSongListActions = setOf("每日推荐", "热歌榜", "私人雷达")
 
 /**
  * 卡片展开时**背景页下沉**的幅度（2026-11-09，用户要求「像 Apple Music / orange 那样」）。

@@ -1815,7 +1815,8 @@ private fun MeloXAppleMusicLyricsPanel(
                             edgeBlurDp = edgeBlur,
                             renderingQuality = renderingQuality,
                             showTranslation = MeloXSettingsRuntime.showLyricTranslation &&
-                                !line.translation.isNullOrBlank(),
+                                !line.translation.isNullOrBlank() &&
+                                (MeloXSettingsRuntime.lyricTranslationDisplayMode == MeloXLyricAnnotationDisplayMode.AllLines || isActiveLine),
                             showRomanization = MeloXSettingsRuntime.showLyricRomanization &&
                                 !line.romanization.isNullOrBlank() &&
                                 (MeloXSettingsRuntime.lyricRomanizationDisplayMode == MeloXLyricAnnotationDisplayMode.AllLines || isActiveLine),
@@ -2192,7 +2193,18 @@ private fun MeloXTimedAccompaniment(
                     UpstreamLyrics.FONT_SIZE_SP * fontScale * .68f * MeloXSettingsRuntime.lyricTranslationFontScale,
                     13f * rememberPlayerLyricFont().scale,
                 )
-                MeloXLyricTranslationText(translation, textAlign, size, vocalBlur, spacing = 0.dp)
+                // The backing vocal can start before the lead or continue after it.
+                val showVocalTranslation by remember(vocal, playbackTimeProvider) {
+                    derivedStateOf {
+                        MeloXSettingsRuntime.lyricTranslationDisplayMode == MeloXLyricAnnotationDisplayMode.AllLines ||
+                            LyricTimelineProcessor.accompanimentIsActive(vocal, playbackTimeProvider())
+                    }
+                }
+                if (showVocalTranslation) {
+                    MeloXLyricTranslationText(translation, textAlign, size, vocalBlur, spacing = 0.dp)
+                } else {
+                    Spacer(Modifier.height(with(LocalDensity.current) { (size * 1.2f).sp.toDp() }))
+                }
             }
         }
     }

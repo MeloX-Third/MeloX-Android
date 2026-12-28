@@ -125,9 +125,9 @@ internal fun MeloXPlaylistActionsOverlay(
                 onEdit?.let { edit ->
                     PlaylistActionRow(stringResource(R.string.playlist_actions), MeloXSymbol.Ellipsis, true) { onDismiss(); edit() }
                 }
-                if (!providerCollection && playlistManagement) PlaylistActionRow(stringResource(if (subscribed == true) R.string.playlist_unsubscribe else R.string.playlist_subscribe), if (subscribed == true) MeloXSymbol.Check else MeloXSymbol.Plus, true) {
+                if (!providerCollection && playlistManagement && subscribed != null) PlaylistActionRow(stringResource(if (subscribed == true) R.string.playlist_unsubscribe else R.string.playlist_subscribe), if (subscribed == true) MeloXSymbol.Check else MeloXSymbol.Plus, true) {
                     if (busy) return@PlaylistActionRow
-                    val desired = subscribed != true
+                    val desired = !(subscribed ?: return@PlaylistActionRow)
                     busy = true
                     scope.launch {
                         try {
@@ -263,7 +263,7 @@ internal fun MeloXProviderPlaylistSyncSheet(
                     }
                 }
                 if (canMoveUp) {
-                    PlaylistActionRow(stringResource(R.string.player_move_up), MeloXSymbol.ArrowDown, false) {
+                    PlaylistActionRow(stringResource(R.string.player_move_up), MeloXSymbol.ArrowUp, false) {
                         if (!busy) onMoveUp()
                     }
                 }

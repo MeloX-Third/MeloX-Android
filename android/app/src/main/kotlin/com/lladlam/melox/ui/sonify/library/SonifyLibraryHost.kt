@@ -75,6 +75,8 @@ import com.lladlam.melox.ui.library.CollectionSortKey
 import com.lladlam.melox.ui.library.MeloXUnifiedAlbumDetailScreen
 import com.lladlam.melox.ui.library.MeloXUnifiedPlaylistDetailScreen
 import com.lladlam.melox.ui.library.MeloXUnifiedSongListDetailScreen
+import com.lladlam.melox.ui.library.NativePlaylistRemoval
+import com.lladlam.melox.ui.library.executeRemoval
 import com.lladlam.melox.ui.player.MeloXSongActionsOverlay
 import com.lladlam.melox.ui.sonify.SonifyLibraryEntry
 import com.lladlam.melox.ui.sonify.SonifyLibraryPage
@@ -132,6 +134,15 @@ internal fun SonifyLibraryHost(
     val albumCapability = provider as? AlbumCapability
     val artistCapability = provider as? ArtistCapability
     val playlistSync = provider as? PlaylistSyncCapability
+    val renderedCookie = session.cookie
+    val renderedAccount = session.profile?.userId
+    fun nativeDelete(target: SonifyPlaylistTarget): NativePlaylistRemoval? {
+        val row = target.summary
+        return NativePlaylistRemoval.select(
+            source == MusicSource.Netease && !target.isLikedSongs, row.id, row.providerPlaylist != null,
+            row.isMeloXLocal, snapshot?.likedPlaylistId, row.specialType, renderedAccount, row.creatorUserId,
+        )?.takeUnless { it.unsubscribe }
+    }
 
     val stack = remember { mutableStateListOf<SonifyLibraryRoute>(SonifyLibraryRoute.Hub) }
     var navForward by remember { mutableStateOf(true) }
@@ -573,7 +584,8 @@ internal fun SonifyLibraryHost(
                     val songs = loadedProviderSongs.orEmpty()
                     MeloXUnifiedSongListDetailScreen(
                         playlist = NeteasePlaylistSummary(
-                            id = -target.title.hashCode().toLong().let { if (it == 0L) -1L else it },
+                            // UI-only placeholder; sorting and retained state use the full key below.
+                            id = -1L - target.sortKey.value.hashCode().toUInt().toLong(),
                             name = target.title,
                             coverUrl = target.artworkUrl,
                             trackCount = songs.size,
@@ -582,9 +594,7 @@ internal fun SonifyLibraryHost(
                         songs = songs,
                         onBack = { pop() },
                         source = target.providerAlbum?.id?.sourceId?.builtIn,
-                        // The provided tracks may still be loading. Never infer album identity from the first song.
-                        providedSortKey = target.providerAlbum?.let { CollectionSortKey.album(it.id) }
-                            ?: CollectionSortKey.localAlbum(target.title, target.artistText),
+                        providedSortKey = target.sortKey,
                         cardExpandCorner = SonifyCardExpandCorner,
                         cardExpandProgress = { expandProgress.value },
                         cardExpandStartBounds = expandStartBounds.takeIf { it.width > 0f },
@@ -722,32 +732,17 @@ internal fun SonifyLibraryHost(
                 else -> null
             },
             canDelete = { target ->
-                target.summary.id > 0 &&
-                    !target.summary.isMeloXLocal &&
-                    !target.isLikedSongs &&
-                    target.summary.specialType != 5 &&
-                    target.summary.id != snapshot?.likedPlaylistId &&
-                    (
-                        (
-                            source == MusicSource.Netease &&
-                                (
-                                    target.summary.creatorUserId == null ||
-                                        target.summary.creatorUserId == session.profile?.userId
-                                    )
-                            ) ||
-                            (playlistSync?.canDeletePlaylists == true &&
-                                target.summary.providerPlaylist != null)
-                        )
+                if (source == MusicSource.Netease) nativeDelete(target) != null
+                else !target.summary.isMeloXLocal && !target.isLikedSongs && target.summary.specialType != 5 &&
+                    playlistSync?.canDeletePlaylists == true && target.summary.providerPlaylist?.id?.sourceId?.builtIn == source
             },
             onDelete = { target ->
                 runCatching {
                     if (source == MusicSource.Netease) {
-                        val userId = session.profile?.userId
-                        val creator = target.summary.creatorUserId
-                        if (userId == null || creator == null || creator == userId) {
-                            operationsClient.deletePlaylist(target.summary.id)
-                        } else {
-                            operationsClient.setPlaylistSubscribed(target.summary.id, false)
+                        val action = checkNotNull(nativeDelete(target))
+                        action.executeRemoval(appContext, renderedCookie, confirmed = true) {
+                            session.profile?.userId == action.accountId && session.cookie == renderedCookie &&
+                                playlistTargets.any { it === target }
                         }
                     } else {
                         val summary = target.summary.providerPlaylist
@@ -782,6 +777,7 @@ internal fun SonifyLibraryHost(
                 MeloXUnifiedPlaylistDetailScreen(
                     playlist = route.target.summary,
                     onBack = { pop() },
+                    onLibraryChanged = onRefresh,
                     cardExpandCorner = SonifyCardExpandCorner,
                     cardExpandProgress = { expandProgress.value },
                     cardExpandStartBounds = expandStartBounds.takeIf { it.width > 0f },
@@ -875,19 +871,6 @@ internal fun SonifyLibraryHost(
         )
     }
 }
-
-private fun buildSonifyLocalAlbums(songs: List<SearchSong>): List<SonifyLocalAlbum> =
-    songs.groupBy { song ->
-        song.albumId?.let { "id:$it" } ?: "name:${song.album.ifBlank { "未知专辑" }}"
-    }.map { (_, grouped) ->
-        val first = grouped.first()
-        SonifyLocalAlbum(
-            name = first.album.ifBlank { "未知专辑" },
-            artistText = first.artists.ifBlank { "未知歌手" },
-            artworkUrl = grouped.firstNotNullOfOrNull { it.artworkUrl },
-            songs = grouped,
-        )
-    }.sortedBy { it.name.lowercase() }
 
 private fun buildSonifyLocalArtists(songs: List<SearchSong>): List<SonifyLocalArtist> =
     songs.groupBy { song ->
