@@ -2735,14 +2735,7 @@ private fun PlayerAppearanceSettings(context: android.content.Context, source: M
                 0f..2f,
                 19,
             ) { "${(it * 100).toInt()}%" }
-            PreferenceFloatSlider(
-                context,
-                stringResource(R.string.settings_flowing_brightness),
-                "player_flowing_brightness",
-                .8f,
-                .4f..1.6f,
-                11,
-            ) { "${(it * 100).toInt()}%" }
+            FlowingLightBrightnessPreference(context)
             // 自动混音时把饱和度与速度平滑推到 2.00x，混音结束再缓回。
             SettingsToggleRow(
                 context,
@@ -3308,6 +3301,28 @@ private fun SettingsFloatSlider(
         visibilityThreshold = 0.001f,
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp),
     )
+}
+
+@Composable
+internal fun FlowingLightBrightnessPreference(context: android.content.Context) {
+    val key = "player_flowing_brightness"
+    val prefs = remember(context) { MeloXSettingsPreferences.rawPreferences(context) }
+    fun brightness() = prefs.getFloat(key, .8f).coerceIn(.4f, 1.6f)
+    var value by remember(prefs) { mutableStateOf(brightness()) }
+    // Both reset entry points remove the override while this slider can still be mounted.
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, changed ->
+            if (changed == key || changed == null) value = brightness()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    SettingsFloatSlider(
+        title = stringResource(R.string.settings_flowing_brightness),
+        value = value,
+        range = .4f..1.6f,
+        steps = 11,
+    ) { MeloXSettingsPreferences.setFloat(context, key, it) }
 }
 
 @Composable
