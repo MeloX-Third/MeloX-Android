@@ -27,8 +27,15 @@ internal data class CloudPlayRequest(val token: Long, val query: String, val clo
 /** The API offset counts returned rows, not the number of distinct cloud IDs in the UI. */
 internal data class CloudSongs(
     val page: MeloXCloudPage,
-    val nextOffset: Int = page.values.size,
+    val nextOffset: Int = page.rowCount,
 ) {
+    companion object {
+        fun first(page: MeloXCloudPage): CloudSongs {
+            if (page.hasMore && page.rowCount == 0 || !page.hasMore && page.rowCount < page.totalCount) throw IOException()
+            return CloudSongs(page.copy(values = page.values.distinctBy(MeloXCloudSong::id)))
+        }
+    }
+
     fun matching(query: String): List<MeloXCloudSong> = if (query.isEmpty()) page.values else page.values.filter {
         it.song.name.contains(query, ignoreCase = true) ||
             it.song.artists.contains(query, ignoreCase = true) ||
@@ -61,13 +68,15 @@ internal suspend fun CloudSongs.loadMore(
         if (pages++ >= CloudMaximumPages) throw IOException()
         val next = fetch(loaded.nextOffset)
         currentCoroutineContext().ensureActive()
+        val end = loaded.nextOffset + next.rowCount
+        if (next.rowCount <= 0 || !next.hasMore && end < next.totalCount) throw IOException()
         val merged = (loaded.page.values + next.values).distinctBy(MeloXCloudSong::id)
-        if (merged.size <= loaded.page.values.size) throw IOException()
-        if (!next.hasMore && merged.size < next.totalCount) throw IOException()
-        loaded = CloudSongs(next.copy(values = merged), loaded.nextOffset + next.values.size)
+        val grew = merged.size > loaded.page.values.size
+        loaded = CloudSongs(next.copy(values = merged), end)
         publish(loaded)
-        if (!all) break
+        // A scroll listener keyed on list size won't restart for a wholly invalid page.
+        if (!all && grew) break
     }
-    if (all && loaded.page.values.size < loaded.page.totalCount) throw IOException()
+    if (all && loaded.nextOffset < loaded.page.totalCount) throw IOException()
     return loaded
 }

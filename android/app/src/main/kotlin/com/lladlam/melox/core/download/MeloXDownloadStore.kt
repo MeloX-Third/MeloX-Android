@@ -83,8 +83,6 @@ data class MeloXActiveDownload(
     val expectedByteCount: Long? = null,
     val bytesPerSecond: Long = 0L,
     val manual: Boolean = true,
-    /** Kept with the attempt so pause/resume cannot silently lose playlist ownership. */
-    val sourcePlaylists: List<MeloXDownloadPlaylistRef> = emptyList(),
 ) {
     val fractionCompleted: Float?
         get() = computeDownloadFraction(receivedByteCount, expectedByteCount)
@@ -257,9 +255,7 @@ class MeloXDownloadStore private constructor(private val context: Context) {
         quality: MusicQuality,
         sourcePlaylist: MeloXDownloadPlaylistRef? = null,
         manual: Boolean = true,
-        sourcePlaylists: List<MeloXDownloadPlaylistRef> = emptyList(),
     ) {
-        sourcePlaylists.forEach { pendingPlaylistRefs.add(song.id, it) }
         sourcePlaylist?.let { pendingPlaylistRefs.add(song.id, it) }
         val existing = recordFor(song.id)
         if (existing != null) {
@@ -275,7 +271,6 @@ class MeloXDownloadStore private constructor(private val context: Context) {
             song = song,
             quality = quality,
             manual = manual,
-            sourcePlaylists = pendingPlaylistRefs.snapshot(song.id),
         )
         val folder = if (manual) DownloadFolderStorage.selected(app) else null
         lateinit var job: Job
@@ -304,10 +299,7 @@ class MeloXDownloadStore private constructor(private val context: Context) {
     fun pause(songId: Long) {
         val job = jobs[songId] ?: return
         val active = activeDownloads[songId] ?: return
-        pausedDownloads[songId] = active.copy(
-            bytesPerSecond = 0L,
-            sourcePlaylists = pendingPlaylistRefs.snapshot(songId),
-        )
+        pausedDownloads[songId] = active.copy(bytesPerSecond = 0L)
         activeDownloads.remove(songId)
         // Playlist membership belongs to the request, not to this transfer attempt.
         // Keep the job slot until its own finally cleanup finishes. Otherwise an
@@ -320,18 +312,8 @@ class MeloXDownloadStore private constructor(private val context: Context) {
         val previous = jobs[songId]
         scope.launch {
             resumeAfterCleanup(previous, paused, pausedDownloads) {
-                // Re-add every captured membership before starting the new transfer.
-                // The old implementation relied on a live side map only; a later
-                // cancellation/cleanup could therefore commit the resumed song with
-                // no playlist refs.
-                start(
-                    song = it.song,
-                    quality = it.quality,
-                    manual = it.manual,
-                    sourcePlaylists = it.sourcePlaylists.ifEmpty {
-                        pendingPlaylistRefs.snapshot(songId)
-                    },
-                )
+                // PendingDownloadPlaylists survives pause and may have changed during cleanup.
+                start(song = it.song, quality = it.quality, manual = it.manual)
             }
         }
     }
@@ -519,12 +501,10 @@ class MeloXDownloadStore private constructor(private val context: Context) {
             }.getOrDefault(song)
             activeDownloads[song.id] = activeDownloads[song.id]?.copy(
                 song = resolvedSong,
-                sourcePlaylists = pendingPlaylistRefs.snapshot(song.id),
             ) ?: MeloXActiveDownload(
                 song = resolvedSong,
                 quality = quality,
                 manual = manual,
-                sourcePlaylists = pendingPlaylistRefs.snapshot(song.id),
             )
 
             val resolvedSource = withContext(Dispatchers.IO) {
@@ -559,7 +539,6 @@ class MeloXDownloadStore private constructor(private val context: Context) {
                             expectedByteCount = expected,
                             bytesPerSecond = 0L,
                             manual = manual,
-                            sourcePlaylists = pendingPlaylistRefs.snapshot(song.id),
                         )
                     }
                     temp.outputStream().buffered().use { output ->
@@ -590,7 +569,6 @@ class MeloXDownloadStore private constructor(private val context: Context) {
                                             expectedByteCount = expected,
                                             bytesPerSecond = speed,
                                             manual = manual,
-                                            sourcePlaylists = pendingPlaylistRefs.snapshot(song.id),
                                         )
                                     }
                                 }
@@ -606,7 +584,6 @@ class MeloXDownloadStore private constructor(private val context: Context) {
                                         expectedByteCount = expected ?: received,
                                         bytesPerSecond = speed,
                                         manual = manual,
-                                        sourcePlaylists = pendingPlaylistRefs.snapshot(song.id),
                                     )
                                 }
                             }

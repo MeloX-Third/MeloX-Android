@@ -32,13 +32,14 @@ class DownloadSelectionTest {
         assertTrue(empty.selected.isEmpty())
     }
 
-
     @Test fun enteringSelectionDefaultsToTheCurrentVisibleGroup() {
         val visible = linkedSetOf(32L, 17L)
         val selection = DownloadSelection(visible, null)
         assertEquals(visible, selection.selected)
         assertTrue(selection.allSelected)
     }
+
+    @Test fun onlyTheInitialDefaultIncludesNewlyLoadedItems() {
         val first = setOf("local:1", "local:2")
         val more = first + "local:3"
         val initial = DownloadSelection(first, null)
@@ -55,6 +56,14 @@ class DownloadSelectionTest {
         assertEquals(listOf(7L, 3L), DownloadSelection(visible, requested).selected.toList())
         val reordered = linkedSetOf(3L, 8L, 7L)
         assertEquals(listOf(3L, 7L), DownloadSelection(reordered, requested).selected.toList())
+    }
+
+    @Test fun revisitingTheSameGroupKeepsOnlyCheckedDeleteAndExportTargets() {
+        val songs = linkedSetOf(10L, 20L, 30L)
+        val requested = DownloadSelection(songs, null).toggle(20L)
+        val revisited = DownloadSelection(songs, requested)
+        assertEquals(listOf(10L, 30L), revisited.selected.toList())
+        assertTrue(DownloadSelection(songs, emptySet()).selected.isEmpty())
     }
 
     @Test fun explicitSelectAllIsASnapshotNotAnOpenEndedSubscription() {

@@ -107,6 +107,8 @@ data class MeloXCloudPage(
     val usedBytes: Long,
     val maxBytes: Long,
     val hasMore: Boolean,
+    /** Includes malformed rows skipped by the parser and duplicate cloud IDs. */
+    val rowCount: Int = values.size,
 )
 
 /** Search routes mirrored from upstream MeloX SearchView/NeteaseAPI. */
@@ -367,6 +369,10 @@ class NeteaseUniversalSearchClient(
             "/api/v1/cloud/get",
             JSONObject().put("limit", limit.coerceIn(1, 200)).put("offset", offset.coerceAtLeast(0)),
         )
+        parseCloudPage(response, offset.coerceAtLeast(0))
+    }
+
+    internal fun parseCloudPage(response: JSONObject, offset: Int): MeloXCloudPage {
         val data = response.optJSONArray("data") ?: JSONArray()
         val values = buildList {
             for (index in 0 until data.length()) {
@@ -384,13 +390,15 @@ class NeteaseUniversalSearchClient(
                 )
             }
         }
-        val total = response.optInt("count", offset + values.size)
-        MeloXCloudPage(
+        val end = offset + data.length()
+        val total = response.optInt("count", end)
+        return MeloXCloudPage(
             values = values,
             totalCount = total,
             usedBytes = response.optLong("size", 0L),
             maxBytes = response.optLong("maxSize", 0L),
-            hasMore = response.optBoolean("hasMore", offset + values.size < total),
+            hasMore = response.optBoolean("hasMore", end < total),
+            rowCount = data.length(),
         )
     }
 

@@ -1491,9 +1491,9 @@ private fun MeloXLibraryDownloadsPage(downloads: MeloXDownloadStore, insetRoot: 
                           .clip(RoundedCornerShape(14.dp))
                           .background(MaterialTheme.colorScheme.onBackground.copy(alpha = if (browseMode == mode) .10f else .04f))
                           .clickable {
+                              // The remember keys reset selection only when the visible group changes.
                               browseMode = mode
                               browseGroup = null
-                              requestedIds = null
                           }
                           .padding(horizontal = 12.dp, vertical = 7.dp),
                   )

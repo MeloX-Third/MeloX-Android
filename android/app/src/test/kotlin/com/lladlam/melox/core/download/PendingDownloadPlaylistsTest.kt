@@ -2,7 +2,10 @@ package com.lladlam.melox.core.download
 
 import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.model.SearchSong
-
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,17 +72,24 @@ class PendingDownloadPlaylistsTest {
         assertTrue(refs.remove(2L).isEmpty())
     }
 
-    @Test fun resumeCarriesCapturedPlaylistMembershipIntoTheNextAttempt() = kotlinx.coroutines.runBlocking {
+    @Test fun resumeUsesOnlyMembershipsStillPresentAfterCleanup() = runBlocking {
         val paused = MeloXActiveDownload(
             song = SearchSong(1L, "song", "artist", "album", artworkUrl = null),
             quality = MusicQuality.Standard,
-            sourcePlaylists = listOf(first, second),
         )
         val pending = mutableMapOf(1L to paused)
-        var restarted: List<MeloXDownloadPlaylistRef>? = null
-        resumeAfterCleanup(previous = null, paused = paused, pending = pending) {
-            restarted = it.sourcePlaylists
+        for (original in listOf(listOf(first, second), listOf(first))) {
+            original.forEach { refs.add(1L, it) }
+            val cleanup = Job()
+            var committed: List<MeloXDownloadPlaylistRef>? = null
+            val request = launch(start = CoroutineStart.UNDISPATCHED) {
+                resumeAfterCleanup(cleanup, paused, pending) { committed = refs.remove(it.song.id) }
+            }
+            refs.forgetPlaylist(first.id)
+            refs.onTransferEnded(1L, paused = true)
+            cleanup.complete()
+            request.join()
+            assertEquals(original - first, committed)
         }
-        assertEquals(listOf(first, second), restarted)
     }
 }

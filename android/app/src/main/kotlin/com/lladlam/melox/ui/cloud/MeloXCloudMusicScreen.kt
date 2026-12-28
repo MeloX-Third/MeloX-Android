@@ -117,7 +117,7 @@ fun MeloXCloudMusicScreen(
         loadMoreError = null
         try {
             val first = client.cloudSongs(limit = CloudPageSize, offset = 0)
-            cloud = CloudSongs(first.copy(values = first.values.distinctBy(MeloXCloudSong::id)), first.values.size)
+            cloud = CloudSongs.first(first)
             if (query.isNotBlank()) searchReloadToken++
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -204,18 +204,10 @@ fun MeloXCloudMusicScreen(
         try {
             if (request.query != normalizedQuery) return@LaunchedEffect
             val complete = loadPages(all = true) ?: return@LaunchedEffect
-            if (pendingPlay != request || query.trim() != request.query ||
-                !PlaybackCommands.queueRequests.current(request.token)
-            ) return@LaunchedEffect
-            val matches = complete.matching(request.query)
-            val index = matches.indexOfFirst { it.id == request.cloudId }
-            if (index < 0) return@LaunchedEffect
-            PlaybackCommands.playQueue(
-                context,
-                matches.map(MeloXCloudSong::song),
-                matches[index].song.id,
-                selectedOccurrence = index,
-            )
+            if (pendingPlay != request) return@LaunchedEffect
+            request.playIfCurrent(complete, query, PlaybackCommands.queueRequests::current) { songs, index ->
+                PlaybackCommands.playQueue(context, songs, songs[index].id, selectedOccurrence = index)
+            }
         } finally {
             if (pendingPlay == request) pendingPlay = null
         }
