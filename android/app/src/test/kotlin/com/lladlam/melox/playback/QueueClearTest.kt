@@ -6,6 +6,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QueueClearTest {
+    @Test fun unavailableSongAndFailedConnectionLeavePendingPlayAlive() {
+        val requests = QueueRequests()
+        val play = requests.begin()
+        val pending = requests.Insertions()
+        assertTrue(requests.current(play))
+        pending.insert { false }
+        assertTrue(requests.current(play))
+        assertTrue(runCatching { pending.insert { error("Disconnected") } }.isFailure)
+        assertTrue(requests.current(play))
+    }
+
+    @Test fun acceptedInsertsKeepTapOrderButNeverReplaceANewerQueue() {
+        val requests = QueueRequests()
+        val play = requests.begin()
+        val pending = requests.Insertions()
+        val queue = mutableListOf<String>()
+        pending.insert { queue.add("first") }
+        pending.insert { queue.add("second") }
+        assertFalse(requests.current(play))
+        val newer = requests.begin()
+        pending.insert { queue.add("late") }
+        assertEquals(listOf("first", "second"), queue)
+        assertTrue(requests.current(newer))
+    }
+
     @Test fun clearingAfterCloudReplyButBeforeControllerConnectionRejectsBothCallbacks() {
         val requests = QueueRequests()
         val cloud = requests.begin()

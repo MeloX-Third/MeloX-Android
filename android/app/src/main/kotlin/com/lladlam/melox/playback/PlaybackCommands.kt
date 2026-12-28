@@ -38,6 +38,16 @@ internal class QueueRequests {
     fun begin(): Long = generation.incrementAndGet()
     fun current(request: Long): Boolean = generation.get() == request
 
+    /** Reserving a connection must not supersede a pending play. Commit only accepted inserts. */
+    inner class Insertions {
+        private var expected = generation.get()
+        val isCurrent get() = current(expected)
+
+        fun insert(action: () -> Boolean) {
+            if (isCurrent && action() && generation.compareAndSet(expected, expected + 1)) expected++
+        }
+    }
+
     // An empty initial player, a standby deck and a normal track change are not a clear.
     fun onQueueTransition(playlistChanged: Boolean, missingItem: Boolean, activeSession: Boolean, itemCount: Int): Boolean {
         if (!playlistChanged || !missingItem || !activeSession || itemCount != 0) return false
@@ -315,39 +325,48 @@ object PlaybackCommands {
 
     fun playNext(context: Context, song: SearchSong) = enqueue(context.applicationContext, song, next = true)
 
-    private var pendingInsertions = mutableListOf<Pair<SearchSong, Boolean>>()
+    private class PendingInsertions {
+        val request = queueRequests.Insertions()
+        val songs = mutableListOf<Pair<SearchSong, Boolean>>()
+    }
+    private var pendingInsertions: PendingInsertions? = null
 
     internal fun discardPendingQueueWork() {
         cloudShuffleGeneration++
         // Detach the old connection callback; it must not drain a fresh batch after a clear.
-        pendingInsertions = mutableListOf()
+        pendingInsertions = null
     }
 
     private fun enqueue(app: Context, song: SearchSong, next: Boolean) {
-        queueRequests.begin()
+        pendingInsertions?.takeIf { it.request.isCurrent }?.let {
+            it.songs.add(song to next)
+            return
+        }
+        val batch = PendingInsertions()
         activeController?.takeIf { it.isConnected }?.let {
-            insertSong(app, it, song, next)
+            batch.request.insert { insertSong(app, it, song, next) }
             return
         }
         // The service restores the timeline before it accepts controllers. No local controller
         // does not mean an empty queue. Share the connection between rapid taps, in tap order.
-        pendingInsertions.add(song to next)
-        if (pendingInsertions.size > 1) return
-        val batch = pendingInsertions
+        batch.songs.add(song to next)
         val token = SessionToken(app, ComponentName(app, MeloXPlaybackService::class.java))
         val future = MediaController.Builder(app, token).buildAsync()
+        pendingInsertions = batch
         future.addListener({
-            if (batch !== pendingInsertions) {
+            val attached = batch === pendingInsertions
+            if (attached) pendingInsertions = null
+            if (!attached || !batch.request.isCurrent) {
                 MediaController.releaseFuture(future)
                 return@addListener
             }
-            val requests = batch.toList()
-            batch.clear()
             try {
                 val connected = future.get()
                 val controller = activeController?.takeIf { it.isConnected } ?: connected.also(::adoptController)
                 if (controller !== connected) connected.release()
-                requests.forEach { (track, playNext) -> insertSong(app, controller, track, playNext) }
+                batch.songs.forEach { (track, playNext) ->
+                    batch.request.insert { insertSong(app, controller, track, playNext) }
+                }
             } catch (error: Exception) {
                 Log.e(TAG, "Unable to insert into playback queue", error)
                 MeloXPlaybackNotice.show(app, MeloXPlaybackNotice.describe(error, offline = !MeloXNetworkAvailability.isOnline(app)))
@@ -355,11 +374,12 @@ object PlaybackCommands {
         }, mainExecutor)
     }
 
-    private fun insertSong(app: Context, controller: MediaController, song: SearchSong, next: Boolean) {
+    private fun insertSong(app: Context, controller: MediaController, song: SearchSong, next: Boolean): Boolean {
+        if (!controller.isConnected || !controller.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return false
         val downloads = MeloXDownloadStore.get(app)
         if (song.providerTrack == null && !MeloXNetworkAvailability.isOnline(app) && !downloads.contains(song.id)) {
             MeloXPlaybackNotice.show(app, MeloXPlaybackNotice.OFFLINE_NO_DOWNLOADS)
-            return
+            return false
         }
         prioritizeManualQueue(controller)
         val count = controller.mediaItemCount
@@ -375,6 +395,7 @@ object PlaybackCommands {
             controller.prepare()
             controller.play()
         }
+        return true
     }
 
     fun changeQuality(context: Context, quality: MusicQuality) {

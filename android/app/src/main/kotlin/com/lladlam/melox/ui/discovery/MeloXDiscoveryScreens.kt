@@ -477,7 +477,7 @@ private fun NeteaseHomeDataScreen(
     // Recreate a pending list request, never a playback action, after activity recreation.
     var activeRequest by remember(session.cookie) {
         mutableStateOf(songList?.takeIf { it.loading || (it.songs.isEmpty() && it.error == null) }
-            ?.let { HomeQuickRequest(it.title) }?.takeIf { it.opensList })
+            ?.let { HomeQuickRequest(it.title, PlaybackCommands.queueRequests) }?.takeIf { it.opensList })
     }
     fun closeSongList() {
         activeRequest = null
@@ -849,7 +849,7 @@ private fun NeteaseHomeDataScreen(
                     }
                 }
                 val seed = if (action == "相似歌曲") PlaybackCommands.currentSongId() else null
-                val request = HomeQuickRequest(action, seed)
+                val request = HomeQuickRequest(action, PlaybackCommands.queueRequests, seed)
                 if (request.opensList) {
                     // Push immediately; the effect fills this exact page only while it is still open.
                     val pending = HomeSongList(

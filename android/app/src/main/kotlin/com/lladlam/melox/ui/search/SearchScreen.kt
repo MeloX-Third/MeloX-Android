@@ -429,7 +429,9 @@ private fun SearchDetailDestination.hasHeroOverlay(): Boolean = when (this) {
 private sealed interface SearchSubPage {
     data object Podcast : SearchSubPage
 
-    data class Category(val title: String) : SearchSubPage
+    class Category(val title: String) : SearchSubPage {
+        val request = SearchCategoryRequest()
+    }
 
     data class Detail(val destination: SearchDetailDestination) : SearchSubPage
 }
@@ -637,7 +639,6 @@ fun SearchScreen(
     var media by rememberRetainedPageState(source) { mutableStateOf<List<MeloXSearchMediaItem>>(emptyList()) }
     var recommendations by rememberRetainedPageState(source) { mutableStateOf<List<NeteasePlaylistSummary>>(emptyList()) }
     var categoryTitle by rememberSaveable(source) { mutableStateOf<String?>(null) }
-    var categoryPlaylists by rememberRetainedPageState(source) { mutableStateOf<List<NeteasePlaylistSummary>>(emptyList()) }
     var selectedDetail by rememberRetainedPageState(source) { mutableStateOf<SearchDetailDestination?>(null) }
     // 详情覆盖层的内容与可见性必须拆成两个 state：返回时只关 selectedDetail，
     // overlayDetail 一直保留到退出过渡跑完。否则返回瞬间 let 取到空、详情子树被
@@ -649,11 +650,16 @@ fun SearchScreen(
     //   退出途中再点卡直接改向即可 —— 排队会把点击压到 ~350ms 后才响应（＝「退出后不能立刻点击」）。
     // 整页子页面（分类页 / 播客页 / 没有 hero 的详情页）的**内容**：同样的道理，
     // 打开时写入、返回时不清，可见性由 subPageOpen 实时推导。
-    var subPageContent by rememberRetainedPageState(source) { mutableStateOf<SearchSubPage?>(null) }
+    var subPageContent by rememberRetainedPageState(source) {
+        mutableStateOf<SearchSubPage?>(categoryTitle?.let { SearchSubPage.Category(it) })
+    }
     val detailBackProgress = remember { Animatable(0f) }
     var podcastDiscovery by rememberSaveable(source) { mutableStateOf(false) }
-    var categoryLoading by remember(source) { mutableStateOf(false) }
-    var categoryError by remember(source) { mutableStateOf<String?>(null) }
+    val categoryPage = (subPageContent as? SearchSubPage.Category)?.takeIf { it.title == categoryTitle }
+    LaunchedEffect(categoryPage) {
+        val page = categoryPage ?: return@LaunchedEffect
+        page.request.load { library.explorePlaylists(page.title, 50) }
+    }
     var selectedActionSong by rememberRetainedPageState(source) { mutableStateOf<SearchSong?>(null) }
     val launchRequest = MeloXSearchLaunchBus.request
     val requestKey = SubmittedSearchKey(
@@ -970,12 +976,7 @@ fun SearchScreen(
             selectedActionSong != null -> selectedActionSong = null
             selectedDetail != null -> selectedDetail = null
             podcastDiscovery -> podcastDiscovery = false
-            categoryTitle != null -> {
-                categoryTitle = null
-                // ⚠ 这里**不清** categoryPlaylists：分类页要留着列表才播得完退场动画，
-                // 下次打开会先 loading=true 再覆盖，不会闪到旧数据。
-                categoryError = null
-            }
+            categoryTitle != null -> categoryTitle = null // Keep the page for the exit animation.
         }
     }
     fun clearSearchInput() {
@@ -1337,13 +1338,6 @@ fun SearchScreen(
                         } else {
                             subPageContent = SearchSubPage.Category(category)
                             categoryTitle = category
-                            categoryLoading = true; categoryError = null
-                            scope.launch {
-                                searchCatch("类别加载失败") { library.explorePlaylists(category, 50) }
-                                    .onSuccess { categoryPlaylists = it }
-                                    .onFailure { categoryError = it.message ?: "类别加载失败" }
-                                categoryLoading = false
-                            }
                         }
                     },
                 )
@@ -1683,10 +1677,10 @@ fun SearchScreen(
                 ) else MeloXSubPagePlaceholder()
                 is SearchSubPage.Category -> SearchCategoryPage(
                     title = page.title,
-                    values = categoryPlaylists,
-                    loading = categoryLoading,
-                    error = categoryError,
-                    onBack = { categoryTitle = null; categoryError = null },
+                    values = page.request.values,
+                    loading = page.request.loading,
+                    error = page.request.error,
+                    onBack = { categoryTitle = null },
                     onPlaylist = { openDetail(SearchDetailDestination.Netease(it.asSearchItem())) },
                     sharedTransitionScope = searchSharedScope,
                     selectedKey = selectedDetail?.key,

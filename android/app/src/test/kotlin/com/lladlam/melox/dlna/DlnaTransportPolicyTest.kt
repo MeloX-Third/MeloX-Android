@@ -4,6 +4,13 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -11,6 +18,42 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DlnaTransportPolicyTest {
+    @Test fun serviceCancellationWhilePollingDoesNotPreventStopOrProxyClose() = runBlocking {
+        val lock = Mutex(locked = true)
+        val polling = Job()
+        val service = Job()
+        val session = this
+        var closed = false
+        lateinit var release: Job
+        val actions = CopyOnWriteArrayList<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val transport = DlnaService("urn:schemas-upnp-org:service:AVTransport:1", "http://127.0.0.1:${server.address.port}/av")
+        server.createContext("/av") { exchange ->
+            exchange.use {
+                actions += it.requestHeaders.getFirst("SOAPACTION").substringAfter('#').trim('"')
+                it.sendResponseHeaders(500, -1)
+            }
+        }
+        server.start()
+        try {
+            CoroutineScope(coroutineContext + service).launch(start = CoroutineStart.UNDISPATCHED) {
+                release = session.releaseDlnaSession(lock, { polling.cancel() }) {
+                    stopDlnaOutput(transport, AutoCloseable { closed = true })
+                }
+            }
+            yield()
+            assertTrue(polling.isCancelled)
+            assertFalse(closed)
+            service.cancel()
+            lock.unlock()
+            release.join()
+            assertEquals(listOf("Stop"), actions.toList())
+            assertTrue(closed)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun previousHonoursPreferenceAtFiveSeconds() {
         assertFalse(shouldRestartDlnaTrack(4_999L, true))
         assertTrue(shouldRestartDlnaTrack(5_000L, true))

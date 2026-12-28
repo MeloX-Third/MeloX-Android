@@ -1,11 +1,15 @@
 package com.lladlam.melox.ui.discovery
 
+import com.lladlam.melox.playback.QueueRequests
+
 /** One instance per tap, even when the same detail is reopened before the old request finishes. */
-internal class HomeQuickRequest(val action: String, val seedSongId: Long? = null) {
+internal class HomeQuickRequest(val action: String, private val queues: QueueRequests, val seedSongId: Long? = null) {
     // Only stable detail lists are reusable. Radio, heart mode and similar tracks generate a new queue.
     val opensList = action == "每日推荐" || action == "热歌榜" || action == "私人雷达"
     val cacheKey: String? get() = action.takeIf { opensList }
+    private val playbackRequest = if (opensList) null else queues.begin()
 
     fun accepts(active: HomeQuickRequest?, currentSongId: Long?): Boolean =
-        active === this && (action != "相似歌曲" || seedSongId == currentSongId)
+        active === this && (playbackRequest == null || queues.current(playbackRequest)) &&
+            (action != "相似歌曲" || seedSongId == currentSongId)
 }

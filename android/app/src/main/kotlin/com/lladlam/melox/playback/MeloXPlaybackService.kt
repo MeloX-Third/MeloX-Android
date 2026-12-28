@@ -3683,7 +3683,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         // Remote sinks outlive a cancelled service scope; release them before
         // the local player disappears so their polling cannot target a dead session.
         cleanup("MiPlay") { com.lladlam.melox.miplay.MiPlaySession.disconnect() }
-        serviceScope.launch { runCatching { com.lladlam.melox.dlna.DlnaSession.disconnect(resumeLocal = false) } }
+        cleanup("DLNA") { com.lladlam.melox.dlna.DlnaSession.release() }
         cleanup("LAN host") { MeloXLanRuntime.detach(this) }
         cleanup("LAN receiver") { lanCastReceiver?.stop() }
         lanCastReceiver = null
