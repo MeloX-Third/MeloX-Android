@@ -208,6 +208,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal fun MutableState<SearchBackAction>.consumeSearchBack(
+    clearOverlay: () -> Unit,
+    clearQuery: () -> Unit,
+) {
+    when (value) {
+        SearchBackAction.ClearOverlay -> clearOverlay()
+        SearchBackAction.ClearQuery -> clearQuery()
+        SearchBackAction.SwitchToHome -> return
+    }
+    value = SearchBackAction.SwitchToHome
+}
+
+internal fun searchBackAction(hasOverlay: Boolean, searchActive: Boolean, query: String): SearchBackAction = when {
+    hasOverlay -> SearchBackAction.ClearOverlay
+    searchActive || query.isNotBlank() -> SearchBackAction.ClearQuery
+    else -> SearchBackAction.SwitchToHome
+}
+
 enum class SearchBackAction { ClearOverlay, ClearQuery, SwitchToHome }
 
 data class MeloXSearchLaunch(val query: String, val kind: MeloXSearchKind, val nonce: Long = System.nanoTime())
@@ -485,6 +503,12 @@ fun SearchScreen(
     }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+
+    fun finishSearchInput() {
+        searchActive = false
+        keyboardController?.hide()
+        focusManager.clearFocus()
+    }
 
     // 搜索框已回到本页顶部（一级 header 随列表滚 / 二级固定条），本页是唯一真源。
 
@@ -864,35 +888,37 @@ fun SearchScreen(
     // clears the query/overlay (via backClearSignal) or switches to the home
     // page. SwitchToHome doubles as the idle signal: acknowledge each request
     // once, without remembering its action across subsequent searches.
-    LaunchedEffect(query, podcastDiscovery, selectedDetail, categoryTitle, overlayDestination) {
-        onSearchBackState(
-            when {
-                overlayDestination != null || podcastDiscovery || selectedDetail != null || categoryTitle != null ->
-                    SearchBackAction.ClearOverlay
-                query.isNotBlank() -> SearchBackAction.ClearQuery
-                else -> SearchBackAction.SwitchToHome
-            },
-        )
-    }
-    LaunchedEffect(backClearSignal.value) {
-        when (backClearSignal.value) {
-            SearchBackAction.ClearOverlay -> {
-                podcastDiscovery = false
-                selectedDetail = null
+    val backAction = searchBackAction(
+        hasOverlay = selectedActionSong != null || overlayDestination != null || subPageOpen,
+        searchActive = searchActive,
+        query = query,
+    )
+    SideEffect { onSearchBackState(backAction) }
+    fun closeSearchOverlay() {
+        // A detail can sit above a category. Pop just the top layer per Back.
+        when {
+            selectedActionSong != null -> selectedActionSong = null
+            selectedDetail != null -> selectedDetail = null
+            podcastDiscovery -> podcastDiscovery = false
+            categoryTitle != null -> {
                 categoryTitle = null
                 // ⚠ 这里**不清** categoryPlaylists：分类页要留着列表才播得完退场动画，
                 // 下次打开会先 loading=true 再覆盖，不会闪到旧数据。
                 error = null
             }
-            SearchBackAction.ClearQuery -> {
-                queryField = TextFieldValue("")
-                query = ""
-                skipSearchDebounce = false
-                searchTrigger += 1
-            }
-            SearchBackAction.SwitchToHome -> return@LaunchedEffect
         }
-        backClearSignal.value = SearchBackAction.SwitchToHome
+    }
+    fun clearSearchInput() {
+        queryField = TextFieldValue("")
+        query = ""
+        finishSearchInput()
+    }
+    LaunchedEffect(backClearSignal, backClearSignal.value) {
+        backClearSignal.consumeSearchBack(clearOverlay = ::closeSearchOverlay) {
+            clearSearchInput()
+            skipSearchDebounce = false
+            searchTrigger += 1
+        }
     }
     PredictiveBackHandler(enabled = overlayDestination != null) {
         try {
@@ -907,14 +933,7 @@ fun SearchScreen(
             detailBackProgress.animateTo(0f, tween(160))
         }
     }
-    BackHandler(enabled = overlayDestination == null && (podcastDiscovery || selectedDetail != null || categoryTitle != null)) {
-        when {
-            podcastDiscovery -> podcastDiscovery = false
-            selectedDetail != null -> selectedDetail = null
-            // 只关可见性；categoryPlaylists 留给退场动画用（下次打开先 loading=true 再覆盖）。
-            else -> categoryTitle = null
-        }
-    }
+    BackHandler(enabled = overlayDestination == null && subPageOpen, onBack = ::closeSearchOverlay)
 
     // 顶层提供共享元素作用域：下面的结果卡片与右侧滑入的详情 hero 都在它里面，
     // 封面才能从卡片位置一镜到底 morph 到详情。
@@ -1010,13 +1029,7 @@ fun SearchScreen(
                                 }
                                 searchActive = active
                             },
-                            onClose = {
-                                queryField = TextFieldValue("")
-                                query = ""
-                                searchActive = false
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                            },
+                            onClose = ::clearSearchInput,
                             placeholder = stringResource(R.string.tab_search),
                             closeContentDescription = stringResource(R.string.search_clear),
                             onSearch = { input ->
@@ -1028,9 +1041,7 @@ fun SearchScreen(
                                     skipSearchDebounce = true
                                     searchTrigger += 1
                                 }
-                                searchActive = false
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
+                                finishSearchInput()
                             },
                             // 提交搜索后关闭键不消失（用户：「搜索后右边的圆 × 一直存在」）。
                             // closeReady 首帧 false → 下一帧 true ⇒ × 滑出 + 输入区缩短动画能播出来。
@@ -1123,13 +1134,7 @@ fun SearchScreen(
                             }
                             searchActive = active
                         },
-                        onClose = {
-                            queryField = TextFieldValue("")
-                            query = ""
-                            searchActive = false
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                        },
+                        onClose = ::clearSearchInput,
                         placeholder = stringResource(R.string.tab_search),
                         closeContentDescription = stringResource(R.string.search_clear),
                         onSearch = { input ->
@@ -1141,9 +1146,7 @@ fun SearchScreen(
                                 skipSearchDebounce = true
                                 searchTrigger += 1
                             }
-                            searchActive = false
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
+                            finishSearchInput()
                         },
                         // 提交搜索后关闭键不消失（用户：「搜索后右边的圆 × 一直存在」）。
                         showCloseButton = titleHidden,
@@ -1583,13 +1586,7 @@ fun SearchScreen(
         // 内容取 subPageContent（返回时不清），退场动画期间才有东西可画。
         MeloXInterruptiblePage(
             visible = subPageOpen,
-            onBack = {
-                when {
-                    podcastDiscovery -> podcastDiscovery = false
-                    selectedDetail != null -> selectedDetail = null
-                    else -> categoryTitle = null
-                }
-            },
+            onBack = ::closeSearchOverlay,
             retreatProgress = { 0f },
             modifier = Modifier.fillMaxSize().zIndex(1f),
         ) {

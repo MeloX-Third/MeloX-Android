@@ -265,9 +265,9 @@ import com.lladlam.melox.ui.provider.ProviderExploreScreen
 import com.lladlam.melox.ui.provider.ProviderHomeScreen
 import com.lladlam.melox.ui.provider.ProviderLibraryScreen
 import com.lladlam.melox.ui.provider.ProviderSettingsHub
-import com.lladlam.melox.ui.provider.ProviderSearchScreen
 import com.lladlam.melox.ui.recognition.MeloXRecognitionOverlay
 import com.lladlam.melox.ui.provider.MeloXProviderServicesActivity
+import com.lladlam.melox.ui.search.SearchBackAction
 import com.lladlam.melox.ui.search.SearchScreen
 import com.lladlam.melox.ui.search.MeloXSearchLaunchBus
 import com.lladlam.melox.ui.settings.MeloXSettingsDetailActivity
@@ -1840,9 +1840,9 @@ fun MeloXApp(
                             heartModeLaunchAttempted = false
                         },
                     ) {
-                    // fork: 搜索页返回态（上游 18fa0d04 删了这套，fork SearchScreen 仍依赖）
-                    val searchTabBackClear = remember { mutableStateOf(com.lladlam.melox.ui.search.SearchBackAction.SwitchToHome) }
-                    var searchTabAction by remember { mutableStateOf(com.lladlam.melox.ui.search.SearchBackAction.SwitchToHome) }
+                    // Pending Back requests belong to one source, including when switching plugins.
+                    val searchTabBackClear = remember(selectedSourceId) { mutableStateOf(SearchBackAction.SwitchToHome) }
+                    var searchTabAction by remember(selectedSourceId) { mutableStateOf(SearchBackAction.SwitchToHome) }
                     // ⚠ 覆盖层优先于切 tab：覆盖层（听歌识曲 / 私信 / 云控同意 / 更新 / 剪贴板）
                     // 可在任意 tab 上打开。原写法先判 `selectedTab != AppTab.Home`，于是浮在非主页
                     // 上的覆盖层第一次返回被「切回主页」吞掉、第二次才关 —— 用户感知即「退两次、
@@ -1878,7 +1878,7 @@ fun MeloXApp(
                         if (selectedTab != backTab) {
                             // fork: 搜索页返回先清输入态，再按一次才切根 tab。
                             if (selectedTab == AppTab.Search &&
-                                searchTabAction != com.lladlam.melox.ui.search.SearchBackAction.SwitchToHome
+                                searchTabAction != SearchBackAction.SwitchToHome
                             ) {
                                 searchTabBackClear.value = searchTabAction
                                 return@BackHandler
@@ -1919,10 +1919,10 @@ fun MeloXApp(
                         label = "melox-page-transition",
                     ) { tab ->
                     rootPageState.SaveableStateProvider(tab.name) { when (tab) {
-                         AppTab.Search -> if (selectedSourceId.builtIn == null) androidx.compose.runtime.key(selectedSourceId) {
+                         AppTab.Search -> androidx.compose.runtime.key(selectedSourceId) {
                              SearchScreen(
                                  source = selectedSource,
-                                 pluginSourceId = selectedSourceId.value,
+                                 pluginSourceId = selectedSourceId.value.takeIf { selectedSourceId.builtIn == null },
                                  backClearSignal = searchTabBackClear,
                                  onSearchBackState = { searchTabAction = it },
                                  onSearchExit = {
@@ -1930,24 +1930,14 @@ fun MeloXApp(
                                      tabBarMinimized = false
                                      selectedTab = backTab
                                  },
+                                 onOpenRecognition = {
+                                     if (selectedSourceId.builtIn == MusicSource.Netease) recognitionVisible = true
+                                 },
                                  onSearchFieldActiveChange = { active ->
                                      if (selectedTab == AppTab.Search) searchFieldActive = active
                                  },
                              )
                          }
-                         else if (selectedSource == MusicSource.Netease) SearchScreen(
-                             backClearSignal = searchTabBackClear,
-                             onSearchBackState = { searchTabAction = it },
-                              onSearchExit = {
-                                  detailPaneState.clearPages()
-                                 tabBarMinimized = false
-                                 selectedTab = backTab
-                             },
-                             onOpenRecognition = { recognitionVisible = true },
-                             onSearchFieldActiveChange = { active ->
-                                 if (selectedTab == AppTab.Search) searchFieldActive = active
-                             },
-                         ) else ProviderSearchScreen(selectedSource)
                          AppTab.Home -> if (selectedSourceId.builtIn == null) com.lladlam.melox.ui.provider.PluginSourcePage(selectedSourceId, com.lladlam.melox.core.music.provider.PluginCatalogSurface.Home,
                             onOpenSettings = { selectedTab = AppTab.Settings },
                             onOpenTool = { route -> if (route == "Recognition") recognitionVisible = true else detailPaneState.openTool(route) },
