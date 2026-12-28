@@ -71,6 +71,7 @@ import com.lladlam.melox.ui.animation.meloXPageEnter
 import com.lladlam.melox.ui.animation.meloXPageExit
 import com.lladlam.melox.ui.glass.LocalMeloXIconScale
 import com.lladlam.melox.ui.glass.MeloXSymbol
+import com.lladlam.melox.ui.library.CollectionSortKey
 import com.lladlam.melox.ui.library.MeloXUnifiedAlbumDetailScreen
 import com.lladlam.melox.ui.library.MeloXUnifiedPlaylistDetailScreen
 import com.lladlam.melox.ui.library.MeloXUnifiedSongListDetailScreen
@@ -581,6 +582,9 @@ internal fun SonifyLibraryHost(
                         songs = songs,
                         onBack = { pop() },
                         source = target.providerAlbum?.id?.sourceId?.builtIn,
+                        // The provided tracks may still be loading. Never infer album identity from the first song.
+                        providedSortKey = target.providerAlbum?.let { CollectionSortKey.album(it.id) }
+                            ?: CollectionSortKey.localAlbum(target.title, target.artistText),
                         cardExpandCorner = SonifyCardExpandCorner,
                         cardExpandProgress = { expandProgress.value },
                         cardExpandStartBounds = expandStartBounds.takeIf { it.width > 0f },
@@ -764,6 +768,10 @@ internal fun SonifyLibraryHost(
                     songs = provided,
                     onBack = { pop() },
                     source = if (route.target.summary.isMeloXLocal) null else MusicSource.Local,
+                    providedSortKey = CollectionSortKey.playlist(
+                        route.target.summary,
+                        if (route.target.isLikedSongs) source else MusicSource.Local,
+                    ),
                     cardExpandCorner = SonifyCardExpandCorner,
                     cardExpandProgress = { expandProgress.value },
                     cardExpandStartBounds = expandStartBounds.takeIf { it.width > 0f },

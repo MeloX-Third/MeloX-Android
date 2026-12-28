@@ -2333,6 +2333,7 @@ internal fun MeloXProviderArtistDetailScreen(
                     sharedTransitionScope = this@SharedTransitionLayout,
                     animatedVisibilityScope = this,
                     source = artist.id.sourceId.builtIn,
+                    providedSortKey = CollectionSortKey.artist(artist.id),
                     onRefresh = { refreshVersion++ },
                 )
             }
@@ -2592,6 +2593,7 @@ internal fun MeloXUnifiedSongListDetailScreen(
     playlist: NeteasePlaylistSummary,
     songs: List<SearchSong>,
     onBack: () -> Unit,
+    providedSortKey: CollectionSortKey,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     artworkSharedKey: String? = null,
@@ -2620,6 +2622,7 @@ internal fun MeloXUnifiedSongListDetailScreen(
         providedSongs = songs,
         providedSource = source,
         onRefreshProvidedSongs = onRefresh,
+        providedSortKey = providedSortKey,
         artworkSharedKey = artworkSharedKey,
         cardExpandCorner = cardExpandCorner,
         cardExpandProgress = cardExpandProgress,
@@ -2822,6 +2825,7 @@ private fun MeloXPlaylistDetailScreen(
     providedSongs: List<SearchSong>? = null,
     providedSource: MusicSource? = null,
     onRefreshProvidedSongs: (() -> Unit)? = null,
+    providedSortKey: CollectionSortKey? = null,
     /**
      * 网易云系统歌单「我喜欢的音乐」的 id（来自资料库快照 `likedPlaylistId`）。
      * 它既不能删除也不能取消订阅，详情页据此隐藏收藏按钮。（2026-10-07）
@@ -2925,80 +2929,82 @@ private fun MeloXPlaylistDetailScreen(
         }
     }
     val isProviderPlaylist = providerPlaylist != null
-    val isAlbum = albumId != null || providerAlbum != null
+    val isAlbum = albumId != null || providerAlbum != null || providedSortKey?.isAlbum == true
     val collectionSource = providerPlaylist?.id?.sourceId?.builtIn ?: providerAlbum?.id?.sourceId?.builtIn ?: providedSource
         ?: providedSongs?.firstOrNull()?.providerTrack?.id?.sourceId?.builtIn
     val collectionSourceId = providerPlaylist?.id?.sourceId ?: providerAlbum?.id?.sourceId ?:
         providedSource?.let(com.lladlam.melox.core.music.model.SourceId::fromBuiltIn)
         ?: providedSongs?.firstOrNull()?.providerTrack?.id?.sourceId
-    val isProviderCollection = isProviderPlaylist || providerAlbum != null || collectionSource != null
+    val isProviderCollection = isProviderPlaylist || providerAlbum != null || collectionSource != null || providedSortKey?.isAlbum == true
     val canDownloadCollection = remember(collectionSourceId, initialPlaylist.isMeloXLocal) {
         initialPlaylist.isMeloXLocal || collectionSourceId == null ||
             MeloXProviderDownloadStore.canDownload(MeloXMusicProviders.create(appContext), collectionSourceId)
     }
-    var detail by rememberRetainedPageState(initialPlaylist.id, collectionSourceId) { mutableStateOf<NeteasePlaylistDetail?>(null) }
-    var detailLoaded by rememberRetainedPageState(initialPlaylist.id, collectionSourceId) { mutableStateOf(false) }
+    // Never infer identity from a track: supplied lists can start empty or mix sources.
+    val collectionKey = when {
+        providedSortKey != null -> providedSortKey
+        providerAlbum != null -> CollectionSortKey.album(providerAlbum.id)
+        albumId != null -> CollectionSortKey.album(MusicResourceId(MusicSource.Netease, albumId.toString()))
+        else -> CollectionSortKey.playlist(initialPlaylist)
+    }.value
+    var detail by rememberRetainedPageState(collectionKey) { mutableStateOf<NeteasePlaylistDetail?>(null) }
+    var detailLoaded by rememberRetainedPageState(collectionKey) { mutableStateOf(false) }
     val providerSync = providerSyncCandidate.takeUnless {
         (detail?.summary?.providerPlaylist ?: providerPlaylist)?.isEditable == false
     }
-    var loading by remember(initialPlaylist.id) { mutableStateOf(detail == null) }
+    var loading by remember(collectionKey) { mutableStateOf(detail == null) }
     val pagedBilibiliPlaylist = providerPlaylist?.id?.sourceId?.builtIn == MusicSource.Bilibili && providedSongs == null
-    var providerPage by rememberRetainedPageState(initialPlaylist.id) { mutableStateOf(1) }
-    var providerHasMore by rememberRetainedPageState(initialPlaylist.id) { mutableStateOf(false) }
-    var providerLoadingMore by remember(initialPlaylist.id) { mutableStateOf(false) }
-    var providerPageError by remember(initialPlaylist.id) { mutableStateOf<String?>(null) }
-    var providerLoadGeneration by remember(initialPlaylist.id) { mutableStateOf(0) }
-    var errorMessage by remember(initialPlaylist.id) { mutableStateOf<String?>(null) }
-    var searchQuery by rememberSaveable(initialPlaylist.id) { mutableStateOf("") }
-    var showPlaylistActions by remember(initialPlaylist.id) { mutableStateOf(false) }
+    var providerPage by rememberRetainedPageState(collectionKey) { mutableStateOf(1) }
+    var providerHasMore by rememberRetainedPageState(collectionKey) { mutableStateOf(false) }
+    var providerLoadingMore by remember(collectionKey) { mutableStateOf(false) }
+    var providerPageError by remember(collectionKey) { mutableStateOf<String?>(null) }
+    var providerLoadGeneration by remember(collectionKey) { mutableStateOf(0) }
+    var errorMessage by remember(collectionKey) { mutableStateOf<String?>(null) }
+    var searchQuery by rememberSaveable(collectionKey) { mutableStateOf("") }
+    var showPlaylistActions by remember(collectionKey) { mutableStateOf(false) }
     // 🔴 2026-12-17（用户：「给歌单页的 3 点菜单也装上 glasmio 的菜单，展开动效参考
     //   cascading menu」）：⋯ 菜单从 Material3 底部弹层换成库的 `GlasmioCascadingMenu`。
     //   菜单要「从按钮长出来」⇒ 需要按钮的**窗口矩形**（展开原点）+ 按钮自己的
     //   `GlasmioMenuAnchorState`（库的 source portal，按钮像素被吸进菜单）。
     //   两者都挂在 `MeloXPlaylistToolbar` 的那枚 ⋯ 上，此处持有、同时交给菜单侧。
     val moreMenuAnchor = rememberGlasmioMenuAnchorState()
-    var moreAnchorBounds by remember(initialPlaylist.id) { mutableStateOf<Rect?>(null) }
+    var moreAnchorBounds by remember(collectionKey) { mutableStateOf<Rect?>(null) }
     // 菜单首开不卡：AGSL shader 编译放到后台，在用户点 ⋯ 之前就建好
     // （与播放页歌名菜单同一口径；⛔ 不要放在点击路径上，会卡那一帧）。
     LaunchedEffect(moreMenuAnchor) {
         withContext(Dispatchers.Default) { moreMenuAnchor.prewarmShaders() }
     }
-    var showBatchDownload by remember(initialPlaylist.id) { mutableStateOf(false) }
-    var selectedTrackAction by rememberRetainedPageState(initialPlaylist.id) { mutableStateOf<SearchSong?>(null) }
-    var showProviderRename by remember(initialPlaylist.id) { mutableStateOf(false) }
-    var providerSyncTrack by remember(initialPlaylist.id) { mutableStateOf<SearchSong?>(null) }
-    var providerSyncBusy by remember(initialPlaylist.id) { mutableStateOf(false) }
-    var providerSyncError by remember(initialPlaylist.id) { mutableStateOf<String?>(null) }
-    var isSaved by remember(initialPlaylist.id) { mutableStateOf<Boolean?>(null) }
+    var showBatchDownload by remember(collectionKey) { mutableStateOf(false) }
+    var selectedTrackAction by rememberRetainedPageState(collectionKey) { mutableStateOf<SearchSong?>(null) }
+    var showProviderRename by remember(collectionKey) { mutableStateOf(false) }
+    var providerSyncTrack by remember(collectionKey) { mutableStateOf<SearchSong?>(null) }
+    var providerSyncBusy by remember(collectionKey) { mutableStateOf(false) }
+    var providerSyncError by remember(collectionKey) { mutableStateOf<String?>(null) }
+    var isSaved by remember(collectionKey) { mutableStateOf<Boolean?>(null) }
     // ★ provider 歌单收藏态（2026-12-18）：由 PlaylistSubscribeCapability 异步查得。
     //   null = 状态未知/无能力 ⇒ 不显示收藏按钮（与网易云 isSaved 同口径）。
-    var providerSaved by remember(initialPlaylist.id) { mutableStateOf<Boolean?>(null) }
+    var providerSaved by remember(collectionKey) { mutableStateOf<Boolean?>(null) }
     // ★ 自创歌单标记（2026-10-09）：由 userPlaylists 查询结果确定，不依赖
     //   displayed.creatorUserId —— 从列表/首页进入详情时该字段常为 null，
     //   导致自创歌单取消收藏被误判成「退订别人的歌单」，走了无效的
     //   setPlaylistSubscribed(false) ⇒ 「收藏生效了，取消删除却不行」。
-    var isOwnedPlaylist by remember(initialPlaylist.id) { mutableStateOf<Boolean?>(null) }
-    var currentUserId by remember(initialPlaylist.id) { mutableStateOf<Long?>(null) }
-    var savingPlaylist by remember(initialPlaylist.id) { mutableStateOf(false) }
+    var isOwnedPlaylist by remember(collectionKey) { mutableStateOf<Boolean?>(null) }
+    var currentUserId by remember(collectionKey) { mutableStateOf<Long?>(null) }
+    var savingPlaylist by remember(collectionKey) { mutableStateOf(false) }
     var palette by remember(initialPlaylist.coverUrl) { mutableStateOf(MeloXDetailPalette.LightFallback) }
     // Coil can decode the hero after the detail data is already on screen. A
     // separate revision makes that event an immediate palette retry instead of
     // waiting for the URL to change or for a page recreation.
-    var artworkReadyRevision by remember(initialPlaylist.id) { mutableIntStateOf(0) }
-    // Apple Music keeps the playlist sort per collection, not in the temporary
-    // composition state. Include the provider namespace so equal numeric IDs from
-    // two services never overwrite one another, and use the same key after a
-    // process restart.
-    val sortPreferenceKey = remember(initialPlaylist.id, collectionSourceId) {
-        meloXPlaylistSortPreferenceKey(collectionSourceId, initialPlaylist.id)
-    }
-    var sortMode by rememberSaveable(sortPreferenceKey) {
+    var artworkReadyRevision by remember(collectionKey) { mutableIntStateOf(0) }
+    // The menu writes through immediately. On recreation read this collection's own
+    // preference instead of restoring a different page's positional saveable state.
+    var sortMode by remember(collectionKey) {
         mutableStateOf(
             runCatching {
                 MeloXPlaylistSortMode.valueOf(
                     MeloXSettingsPreferences.string(
                         context,
-                        sortPreferenceKey,
+                        collectionKey,
                         MeloXPlaylistSortMode.Original.name,
                     ),
                 )
@@ -3205,7 +3211,7 @@ private fun MeloXPlaylistDetailScreen(
     }
 
     val favoritesRevision = if (initialPlaylist.isMeloXLocal) MeloXUnifiedFavorites.revision else null
-    LaunchedEffect(initialPlaylist.id, providerPlaylist?.id, providedSongs, favoritesRevision) {
+    LaunchedEffect(collectionKey, providedSongs, favoritesRevision) {
         if (initialPlaylist.isMeloXLocal) {
             refreshPlaylist()
             return@LaunchedEffect
@@ -3237,7 +3243,7 @@ private fun MeloXPlaylistDetailScreen(
         }
     }
 
-    LaunchedEffect(initialPlaylist.id, isProviderPlaylist) {
+    LaunchedEffect(collectionKey, isProviderPlaylist) {
         refreshSavedState()
     }
 
@@ -3298,7 +3304,7 @@ private fun MeloXPlaylistDetailScreen(
     val currentIndex = remember(filteredSongs, currentTrack, playback?.originalQueueIndex) { findCurrent(filteredSongs) }
     val currentUnfilteredIndex = if (currentIndex < 0) remember(orderedSongs, currentTrack, playback?.originalQueueIndex) { findCurrent(orderedSongs) } else -1
     val gridState = rememberLazyGridState()
-    var locateRequested by remember(initialPlaylist.id) { mutableStateOf(false) }
+    var locateRequested by remember(collectionKey) { mutableStateOf(false) }
     LaunchedEffect(locateRequested, currentIndex) {
         if (locateRequested && currentIndex >= 0) {
             // The grid starts with the full-width playlist hero.
@@ -4457,7 +4463,7 @@ private fun MeloXPlaylistDetailScreen(
                     sortMode = it
                     // Commit immediately: leaving the detail page or process
                     // death must not lose the choice just made in the menu.
-                    MeloXSettingsPreferences.setString(context, sortPreferenceKey, it.name)
+                    MeloXSettingsPreferences.setString(context, collectionKey, it.name)
                 },
                 providerCollection = isProviderCollection,
                 canDownload = canDownloadCollection,

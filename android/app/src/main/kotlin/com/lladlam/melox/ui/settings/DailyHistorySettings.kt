@@ -61,6 +61,7 @@ import com.lladlam.melox.ui.glass.MeloXPreferenceRow
 import com.lladlam.melox.ui.glass.MeloXPinnedListPage
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSystemColors
+import com.lladlam.melox.ui.library.CollectionSortKey
 import com.lladlam.melox.ui.library.MeloXUnifiedSongListDetailScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -101,6 +102,7 @@ internal fun DailyHistoryRoute(title: String, onBack: () -> Unit) {
         MeloXUnifiedSongListDetailScreen(
             playlist = playlist,
             songs = entry.songs,
+            providedSortKey = CollectionSortKey.dailyHistory(entry.date),
             onBack = { playlistEntry = null },
         )
     } else {

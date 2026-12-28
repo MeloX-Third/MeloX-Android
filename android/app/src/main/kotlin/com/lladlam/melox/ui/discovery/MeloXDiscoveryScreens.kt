@@ -196,6 +196,7 @@ import com.lladlam.melox.ui.library.MeloXDetailPalette
 import com.lladlam.melox.ui.library.MeloXDetailPaletteProvider
 import com.lladlam.melox.ui.player.MeloXFlowingLightBackdrop
 import com.lladlam.melox.ui.podcast.MeloXPodcastScreen
+import com.lladlam.melox.ui.library.CollectionSortKey
 import com.lladlam.melox.ui.library.MeloXUnifiedPlaylistDetailScreen
 import com.lladlam.melox.ui.library.MeloXUnifiedSongListDetailScreen
 import com.lladlam.melox.ui.settings.MeloXPageAppearance
@@ -1274,6 +1275,7 @@ private fun HomeSongListDetail(
                 MeloXUnifiedSongListDetailScreen(
                     playlist = target,
                     songs = list.songs,
+                    providedSortKey = CollectionSortKey.homeList(list.title),
                     onBack = onBack,
                     sharedTransitionScope = this@SharedTransitionLayout,
                     animatedVisibilityScope = this,
@@ -3820,6 +3822,7 @@ private fun DiscoveryCollectionDetail(
             animatedVisibilityScope = animatedVisibilityScope,
             artworkSharedKey = artworkSharedKey ?: discoveryCollectionArtworkSharedKey(collection),
             source = ranking.id.sourceId.builtIn,
+            providedSortKey = CollectionSortKey.ranking(ranking.id),
             onRefresh = { refreshVersion++ },
             // 🔴 2026-12-18（用户：「qq音乐和其他音乐的排行榜进入会丢失动画」）：
             //   根因就在这里 —— host 侧（首页/发现页）已经开启了卡片展开
