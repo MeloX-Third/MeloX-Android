@@ -862,8 +862,8 @@ fun SearchScreen(
     // search page reports its current back action to the host through
     // onSearchBackState. The host reads it inside its own BackHandler and either
     // clears the query/overlay (via backClearSignal) or switches to the home
-    // page. The search page never writes backClearSignal itself, otherwise
-    // reacting to an overlay would clear the overlay and loop forever.
+    // page. SwitchToHome doubles as the idle signal: acknowledge each request
+    // once, without remembering its action across subsequent searches.
     LaunchedEffect(query, podcastDiscovery, selectedDetail, categoryTitle, overlayDestination) {
         onSearchBackState(
             when {
@@ -874,12 +874,8 @@ fun SearchScreen(
             },
         )
     }
-    var backActionConsumed by remember { mutableStateOf(SearchBackAction.SwitchToHome) }
-    LaunchedEffect(backClearSignal.value, backActionConsumed) {
-        val action = backClearSignal.value
-        if (action == SearchBackAction.SwitchToHome || action == backActionConsumed) return@LaunchedEffect
-        backActionConsumed = action
-        when (action) {
+    LaunchedEffect(backClearSignal.value) {
+        when (backClearSignal.value) {
             SearchBackAction.ClearOverlay -> {
                 podcastDiscovery = false
                 selectedDetail = null
@@ -889,11 +885,12 @@ fun SearchScreen(
                 error = null
             }
             SearchBackAction.ClearQuery -> {
+                queryField = TextFieldValue("")
                 query = ""
                 skipSearchDebounce = false
                 searchTrigger += 1
             }
-            SearchBackAction.SwitchToHome -> Unit
+            SearchBackAction.SwitchToHome -> return@LaunchedEffect
         }
         backClearSignal.value = SearchBackAction.SwitchToHome
     }
