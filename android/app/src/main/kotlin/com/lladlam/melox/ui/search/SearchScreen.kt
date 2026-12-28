@@ -134,6 +134,7 @@ import com.lladlam.melox.core.music.model.MusicArtistSummary
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
+import com.lladlam.melox.core.music.model.SourceId
 import com.lladlam.melox.core.music.provider.AlbumCapability
 import com.lladlam.melox.core.music.provider.ArtistCapability
 import com.lladlam.melox.core.music.provider.CatalogSearchCapability
@@ -230,6 +231,48 @@ internal fun searchBackAction(hasOverlay: Boolean, searchActive: Boolean, query:
 
 enum class SearchBackAction { ClearOverlay, ClearQuery, SwitchToHome }
 
+// A successful source contributes a page even when it found no tracks.
+internal fun UnifiedMusicService.SearchResult.allSourcesError(label: String): String? {
+    if (pages.isNotEmpty() || failures.isEmpty()) return null
+    return failures.joinToString("\n", prefix = "$label\n", limit = 3, truncated = "…") {
+        "${it.sourceId.displayName}：${it.message}"
+    }
+}
+
+internal data class SubmittedSearchKey(
+    val query: String,
+    val kind: MeloXSearchKind,
+    val source: MusicSource,
+    val unifiedEnabled: Boolean,
+    val unifiedSources: Set<SourceId>,
+    val trigger: Int,
+    val selectedPlugin: String?,
+    val page: Int,
+    val pluginGeneration: Long,
+    val neteasePluginSearchEnabled: Boolean,
+)
+
+/** Only one set of result lists exists. Keep the tabs visible when that slot is invalidated. */
+internal data class SubmittedSearchState(
+    val completed: SubmittedSearchKey? = null,
+    val error: String? = null,
+    val showScopes: Boolean = completed != null,
+) {
+    fun isCached(key: SubmittedSearchKey) = completed == key && error == null
+
+    // Only the trigger changes on retry. Never carry an error across queries, sources or pages.
+    fun isRetry(key: SubmittedSearchKey) = error != null && completed != null &&
+        completed.trigger != key.trigger && completed.copy(trigger = key.trigger) == key
+
+    // A stale callback may fire before Compose has disabled the old button.
+    fun nextAttempt(request: SubmittedSearchKey, currentTrigger: Int): SubmittedSearchKey? {
+        if (completed != request || request.trigger != currentTrigger) return null
+        return request.copy(trigger = currentTrigger + 1)
+    }
+
+    fun begin() = SubmittedSearchState(showScopes = showScopes)
+}
+
 data class MeloXSearchLaunch(val query: String, val kind: MeloXSearchKind, val nonce: Long = System.nanoTime())
 object MeloXSearchLaunchBus {
     var request by mutableStateOf<MeloXSearchLaunch?>(null)
@@ -239,6 +282,29 @@ object MeloXSearchLaunchBus {
 }
 
 private val SearchAccent = MeloXSystemColors.Blue
+
+/** The real retry/error surface used by search results. Keep retry behavior in the caller. */
+@Composable
+internal fun SearchErrorState(
+    message: String,
+    loading: Boolean,
+    onRetry: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 120.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(message, color = MaterialTheme.colorScheme.error)
+        TextButton(onClick = onRetry, enabled = !loading) {
+            if (loading) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = SearchAccent, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(stringResource(R.string.search_retry))
+        }
+    }
+}
 
 // 详情覆盖层过渡的收尾余量：动画时长之外再留一点，等 sharedElement 的 overlay
 // 层真正收干净，再解锁并放开卡片。给少了会在切换瞬间看到 overlay 残影。
@@ -586,14 +652,28 @@ fun SearchScreen(
     var subPageContent by rememberRetainedPageState(source) { mutableStateOf<SearchSubPage?>(null) }
     val detailBackProgress = remember { Animatable(0f) }
     var podcastDiscovery by rememberSaveable(source) { mutableStateOf(false) }
-    var loading by remember(source) { mutableStateOf(false) }
-    var error by remember(source) { mutableStateOf<String?>(null) }
+    var categoryLoading by remember(source) { mutableStateOf(false) }
+    var categoryError by remember(source) { mutableStateOf<String?>(null) }
     var selectedActionSong by rememberRetainedPageState(source) { mutableStateOf<SearchSong?>(null) }
     val launchRequest = MeloXSearchLaunchBus.request
-    var loadedSearch by rememberRetainedPageState(source) { mutableStateOf<List<Any?>?>(null) }
+    val requestKey = SubmittedSearchKey(
+        query, kind, source, unifiedEnabled, unifiedSources, searchTrigger, selectedPlugin,
+        providerSearchPage, pluginGeneration, neteasePluginSearchEnabled,
+    )
+    var searchState by rememberRetainedPageState(source, selectedPlugin) { mutableStateOf(SubmittedSearchState()) }
+    val loading = searchState.completed != requestKey
+    val retrying = searchState.isRetry(requestKey)
+    val error = searchState.error.takeIf { !loading || retrying }
+
+    fun refreshSearch() {
+        if (searchActive || query != requestKey.query || kind != requestKey.kind) return
+        val next = searchState.nextAttempt(requestKey, searchTrigger) ?: return
+        skipSearchDebounce = true
+        searchTrigger = next.trigger
+    }
 
     val visibleSongs = songs
-    val visibleProviderSongs = providerSongs
+    val visibleProviderSongs = if (loading) emptyList() else providerSongs
 
     // 🔴 2026-12-10 晚（用户：「一级界面大标题上滑正常缩小」「二级上滑不要标题居中」）：
     //   折叠行为按状态分开 —— **一级（浏览态 titleHidden=false）保留**大标题上滑缩小
@@ -638,28 +718,14 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(query, kind, source, unifiedEnabled, unifiedSources, searchTrigger, selectedPlugin, providerSearchPage, pluginGeneration, neteasePluginSearchEnabled, searchActive) {
-        // 🔴 搜索激活态（输入中/历史/候选）绝不自动搜 —— 只在用户提交（×搜索键/点候选/点历史，
-        //   它们置 searchActive=false 且 searchTrigger+=1）后才跑，避免「键入随意内容即自动搜索」。
-        if (searchActive) {
-            // 🔴 2026-12-18：上一轮可能在 `loading = true` 之后被取消（每敲一个字取消一轮），
-            //   若这里直接 return，`loading` 会永久停在 true ⇒ 退出输入态后结果区一直转圈。
-            //   早退路径必须自己把 loading 收干净（取消 ≠ 仍在加载）。
-            loading = false
-            return@LaunchedEffect
-        }
-        val requestKey = listOf(query, kind, source, unifiedEnabled, unifiedSources, searchTrigger, selectedPlugin, providerSearchPage, pluginGeneration, neteasePluginSearchEnabled)
-        if (loadedSearch == requestKey) {
-            loading = false
-            return@LaunchedEffect
-        }
-        providerSearchHasMore = false
-        if (songRoute == SubmittedSongSearchRoute.PluginBrowser) {
-            loading = false
-            return@LaunchedEffect
-        }
-        val keyword = query.trim()
+    LaunchedEffect(requestKey, searchActive) {
+        // Editing only runs suggestions. Returning to an intact result must not submit it again.
+        if (searchActive || searchState.isCached(requestKey)) return@LaunchedEffect
+        if (songRoute == SubmittedSongSearchRoute.PluginBrowser) return@LaunchedEffect
+        val keyword = requestKey.query.trim()
         if (keyword.isBlank()) {
+            searchState = SubmittedSearchState()
+            providerSearchHasMore = false
             songs = emptyList()
             providerSongs = emptyList()
             providerPlaylists = emptyList()
@@ -667,14 +733,15 @@ fun SearchScreen(
             providerArtists = emptyList()
             unifiedFailures = emptyList()
             media = emptyList()
-            error = null
-            loading = false
             return@LaunchedEffect
         }
         if (!skipSearchDebounce) delay(1500)
         skipSearchDebounce = false
-        loading = true
-        error = null
+        // Before this point a quick switch back can reuse intact rows. Once any branch clears
+        // them, cancellation or failure must not leave the previous category marked as loaded.
+        if (!retrying) searchState = searchState.begin()
+        providerSearchHasMore = false
+        var error: String? = null
 
         val linkedId = linkedSongId
         if (linkedId != null) {
@@ -687,8 +754,9 @@ fun SearchScreen(
                     kind = MeloXSearchKind.Songs
                 }
                 .onFailure { error = it.message ?: "无法读取歌曲链接" }
-            loading = false
-            if (error == null) loadedSearch = requestKey
+            // A resolved link switches to Songs; cache under the resulting tab, not the old one.
+            val resolvedKey = if (error == null) requestKey.copy(kind = MeloXSearchKind.Songs) else requestKey
+            searchState = SubmittedSearchState(resolvedKey, error)
             return@LaunchedEffect
         }
 
@@ -720,6 +788,7 @@ fun SearchScreen(
                         }
                     }.onSuccess { result ->
                         providerSongs = result.aggregated.mapNotNull { it.recommendation?.track }.ifEmpty { result.tracks }
+                        error = result.allSourcesError(context.getString(R.string.search_failed))
                         unifiedFailures = result.failures
                         providerSearchHasMore = result.pages.values.any { it.hasMore }
                     }.onFailure { failure ->
@@ -814,8 +883,7 @@ fun SearchScreen(
                 }
             }
         }
-        if (error == null) loadedSearch = requestKey
-        loading = false
+        searchState = SubmittedSearchState(requestKey, error)
     }
 
     // 走「右侧滑入覆盖层」的详情：封面能从搜索结果卡片一镜到底接进详情 hero 的那几类。
@@ -906,7 +974,7 @@ fun SearchScreen(
                 categoryTitle = null
                 // ⚠ 这里**不清** categoryPlaylists：分类页要留着列表才播得完退场动画，
                 // 下次打开会先 loading=true 再覆盖，不会闪到旧数据。
-                error = null
+                categoryError = null
             }
         }
     }
@@ -1001,10 +1069,10 @@ fun SearchScreen(
                 //   两者叠加 ⇒ 只要切到一个「没有内容」的分类，栏就被掐掉，而栏是唯一入口 ⇒ 永久卡死。
                 //   新判据只回答「现在是不是二级结果态、且第一轮搜索有没有回来」：
                 //     · 刚进二级、第一轮还在加载 ⇒ 不显示（保留原有「结果出来才出现」的入场观感）；
-                //     · 之后只要完成过一轮（`loadedSearch` 非空）或已出错 ⇒ 恒显示，
+                //     · 之后只要完成过一轮（包括出错）⇒ 恒显示，
                 //       切换分类的 loading 期也不再隐藏（否则那 1.5s 里同样切不回去）。
                 val showScopes = titleHidden && !searchActive && selectedPlugin == null &&
-                    (loadedSearch != null || error != null)
+                    searchState.showScopes
                 val fixedTopHeight = searchStatusBarTop + 18.dp + searchControlHeight +
                     if (showScopes) scopesHeight else 0.dp
 
@@ -1269,12 +1337,12 @@ fun SearchScreen(
                         } else {
                             subPageContent = SearchSubPage.Category(category)
                             categoryTitle = category
-                            loading = true; error = null
+                            categoryLoading = true; categoryError = null
                             scope.launch {
                                 searchCatch("类别加载失败") { library.explorePlaylists(category, 50) }
                                     .onSuccess { categoryPlaylists = it }
-                                    .onFailure { error = it.message ?: "类别加载失败" }
-                                loading = false
+                                    .onFailure { categoryError = it.message ?: "类别加载失败" }
+                                categoryLoading = false
                             }
                         }
                     },
@@ -1290,13 +1358,19 @@ fun SearchScreen(
                 )
                 // 🔴 2026-12-18：歌曲分类（unified 或非网易云）的加载态改由 ProviderSearchSongResults
                 //   内的「缓存圆弧」承接（用户：加载要有缓存过冲），这里排除它，避免全局 spinner 抢走。
-                loading && !(kind == MeloXSearchKind.Songs && songRoute.showsProviderRows) -> LazyColumn(state = resultListState, modifier = Modifier.fillMaxSize()) {
+                loading && !retrying && !(kind == MeloXSearchKind.Songs && songRoute.showsProviderRows) -> LazyColumn(state = resultListState, modifier = Modifier.fillMaxSize()) {
                     item(key = "search_header") { searchHeader() }
                     item { Box(Modifier.fillMaxWidth().padding(top = 120.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = SearchAccent) } }
                 }
                 error != null -> LazyColumn(state = resultListState, modifier = Modifier.fillMaxSize()) {
                     item(key = "search_header") { searchHeader() }
-                    item { Box(Modifier.fillMaxWidth().padding(top = 120.dp), contentAlignment = Alignment.Center) { Text(error.orEmpty(), color = MaterialTheme.colorScheme.error) } }
+                    item {
+                        SearchErrorState(
+                            message = error,
+                            loading = loading,
+                            onRetry = ::refreshSearch,
+                        )
+                    }
                 }
                 kind == MeloXSearchKind.Songs && songRoute.showsProviderRows -> Box(
                     Modifier.fillMaxSize().padding(top = fixedTopHeight),
@@ -1338,16 +1412,16 @@ fun SearchScreen(
                     showSource = unifiedEnabled,
                     // 🔴 2026-12-18：加载中且无结果 → 显示缓存圆弧；空结果 → 下拉歌曲区重新搜索。
                     loading = loading,
-                    onRefresh = {
-                        skipSearchDebounce = true
-                        searchTrigger += 1
-                    },
+                    onRefresh = ::refreshSearch,
                     onPlay = { index ->
                         ProviderPlaybackCommands.playQueueAt(
                             context = context,
                             tracks = visibleProviderSongs,
                             selectedIndex = index,
-                            onFailure = { failure -> error = failure.message ?: "播放失败" },
+                            onFailure = { failure ->
+                                val message = failure.message ?: context.getString(R.string.search_play_failed)
+                                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                            },
                         )
                     },
                 ) }
@@ -1610,9 +1684,9 @@ fun SearchScreen(
                 is SearchSubPage.Category -> SearchCategoryPage(
                     title = page.title,
                     values = categoryPlaylists,
-                    loading = loading,
-                    error = error,
-                    onBack = { categoryTitle = null; error = null },
+                    loading = categoryLoading,
+                    error = categoryError,
+                    onBack = { categoryTitle = null; categoryError = null },
                     onPlaylist = { openDetail(SearchDetailDestination.Netease(it.asSearchItem())) },
                     sharedTransitionScope = searchSharedScope,
                     selectedKey = selectedDetail?.key,

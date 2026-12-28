@@ -36,6 +36,7 @@
     <string name="search_placeholder">搜索音乐、歌手、专辑或歌单</string>
     <string name="search_clear">清空搜索</string>
     <string name="search_failed">搜索失败</string>
+    <string name="search_retry">重新搜索</string>
     <string name="search_trending">热门</string>
     <string name="search_browse">浏览</string>
     <string name="search_shuffle">随机播放</string>

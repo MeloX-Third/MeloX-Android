@@ -821,6 +821,7 @@
     <string name="podcast_subscribe">Subscribe</string>
     <string name="search_link_failed">Couldn\'t read the song link</string>
     <string name="search_failed">Search failed</string>
+    <string name="search_retry">Search again</string>
     <string name="search_songs_unavailable">%1$s can\'t search songs</string>
     <string name="search_playlists_unavailable">%1$s can\'t open playlist details</string>
     <string name="search_albums_unavailable">%1$s can\'t open album details</string>

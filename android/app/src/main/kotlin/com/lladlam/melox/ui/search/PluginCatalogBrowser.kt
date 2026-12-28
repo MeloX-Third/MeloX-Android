@@ -67,7 +67,7 @@ private fun PluginCatalogContent(
     var rows by remember(resultKey) { mutableStateOf<List<Any>>(emptyList()) }
     var tracks by remember(resultKey) { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var hasMore by remember(resultKey) { mutableStateOf(false) }
-    var loading by remember(resultKey) { mutableStateOf(false) }
+    var loading by remember(resultKey) { mutableStateOf(surface == PluginCatalogSurface.Search) }
     var error by remember(resultKey) { mutableStateOf<String?>(null) }
     var needsAccount by remember(resultKey) { mutableStateOf(false) }
     var accountName by remember(resultKey) { mutableStateOf<String?>(null) }
@@ -429,7 +429,21 @@ private fun PluginCatalogContent(
             TextButton(enabled = hasMore && !loading && !mutationBusy, onClick = { page++ }) { Text("下一页") }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        error?.let { Text(it, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error) }
+        error?.let { message ->
+            Text(message, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error)
+            if (surface == PluginCatalogSurface.Search) {
+                TextButton(
+                    enabled = !loading && !mutationBusy,
+                    onClick = {
+                        if (!loading && !mutationBusy) {
+                            // Restart this exact query, section, collection and page, not the library refresh.
+                            loading = true
+                            revision++
+                        }
+                    },
+                ) { Text(stringResource(R.string.search_retry)) }
+            }
+        }
         if (needsAccount && onOpenServices != null) {
             TextButton(onClick = onOpenServices) { Text(stringResource(R.string.tab_services)) }
         }
