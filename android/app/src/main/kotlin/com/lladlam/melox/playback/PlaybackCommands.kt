@@ -27,7 +27,27 @@ import java.util.concurrent.Executor
 import java.util.UUID
 import com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy
 
+internal fun manualInsertionIndex(count: Int, current: Int, next: Boolean, isManual: (Int) -> Boolean): Int {
+    var index = (current + 1).coerceIn(0, count)
+    if (!next) while (index < count && isManual(index)) index++
+    return index
+}
+
+internal class QueueRequests {
+    private val generation = java.util.concurrent.atomic.AtomicLong()
+    fun begin(): Long = generation.incrementAndGet()
+    fun current(request: Long): Boolean = generation.get() == request
+
+    // An empty initial player, a standby deck and a normal track change are not a clear.
+    fun onQueueTransition(playlistChanged: Boolean, missingItem: Boolean, activeSession: Boolean, itemCount: Int): Boolean {
+        if (!playlistChanged || !missingItem || !activeSession || itemCount != 0) return false
+        generation.incrementAndGet()
+        return true
+    }
+}
+
 object PlaybackCommands {
+    internal val queueRequests = QueueRequests()
     private const val TAG = "MeloXPlayback"
     const val QUEUE_ORIGIN_KEY = "melox.queue.origin"
     const val QUEUE_ORIGIN_BASE = "base"
@@ -99,7 +119,9 @@ object PlaybackCommands {
 
         // 云端随机：播放网易云歌单且开关打开时，先请求服务端随机顺序，
         // 失败就回退本地随机（与 Mei 行为一致）。
-        val cloudShuffleEligible = playlistId != null &&
+        val request = queueRequests.begin()
+        cloudShuffleGeneration++
+        val cloudShuffleEligible = playlistId != null && playlistId > 0 &&
             songs.size > 1 &&
             MeloXSettingsPreferences.boolean(appContext, "playback_cloud_shuffle", true) &&
             MeloXPlaybackModePreferences.shuffle(appContext)
@@ -111,8 +133,10 @@ object PlaybackCommands {
                         cookieProvider = { com.lladlam.melox.core.account.NeteaseSessionStore.readCookie(appContext) },
                     ).randomPlaylistIds(playlistId, seedSongId)
                 }.getOrNull()
+                if (!queueRequests.current(request)) return@launch
                 dispatchNeteaseQueue(
-                    context = context,
+                    request = request,
+                    context = appContext,
                     songs = songs,
                     selectedIndex = selectedIndex,
                     startPositionMs = startPositionMs,
@@ -125,6 +149,7 @@ object PlaybackCommands {
             return
         }
         dispatchNeteaseQueue(
+            request = request,
             context = context,
             songs = songs,
             selectedIndex = selectedIndex,
@@ -137,6 +162,7 @@ object PlaybackCommands {
     }
 
     private fun dispatchNeteaseQueue(
+        request: Long,
         context: Context,
         songs: List<SearchSong>,
         selectedIndex: Int,
@@ -148,9 +174,6 @@ object PlaybackCommands {
     ) {
         val appContext = context.applicationContext
         val quality = com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy.effectiveQuality(appContext)
-        MusicQualityRuntime.selected = quality
-        MusicQualityRuntime.clear()
-        ProviderPlaybackQualityRuntime.clear()
         val token = SessionToken(
             appContext,
             ComponentName(appContext, MeloXPlaybackService::class.java),
@@ -161,6 +184,10 @@ object PlaybackCommands {
             {
                 try {
                     val controller = controllerFuture.get()
+                    if (!queueRequests.current(request)) {
+                        controller.release()
+                        return@addListener
+                    }
                     val sourceSongs = songs.ifEmpty {
                         MeloXPlaybackNotice.show(appContext, MeloXPlaybackNotice.EMPTY_QUEUE)
                         controller.release()
@@ -221,6 +248,9 @@ object PlaybackCommands {
                     val dispatchedQueue = queue
                     val dispatchedStartIndex = startIndex
 
+                    MusicQualityRuntime.selected = quality
+                    MusicQualityRuntime.clear()
+                    ProviderPlaybackQualityRuntime.clear()
                     adoptController(controller)
                     controller.shuffleModeEnabled = false
                     controller.setMediaItems(dispatchedQueue, dispatchedStartIndex, startPositionMs)
@@ -281,94 +311,70 @@ object PlaybackCommands {
         )
     }
 
-    fun addToQueue(context: Context, song: SearchSong) {
-        val appContext = context.applicationContext
-        val quality = com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy.effectiveQuality(appContext)
-        val controller = activeController
-        if (controller == null) {
-            playQueue(context, listOf(song), song.id)
-            return
-        }
-        val providerTrack = song.providerTrack
-        if (providerTrack != null) {
-            prioritizeManualQueue(controller)
-            val current = controller.currentMediaItemIndex.coerceAtLeast(-1)
-            val manualCount = ((current + 1) until controller.mediaItemCount).count { index ->
-                controller.getMediaItemAt(index).queueOrigin() == QUEUE_ORIGIN_MANUAL
-            }
-            val insertion = (current + 1 + manualCount).coerceIn(0, controller.mediaItemCount)
-            controller.addMediaItem(
-                insertion,
-                ProviderPlaybackCommands.mediaItemFor(
-                    track = providerTrack,
-                    neteaseQuality = quality,
-                    queueOrigin = QUEUE_ORIGIN_MANUAL,
-                ),
-            )
-            return
-        }
+    fun addToQueue(context: Context, song: SearchSong) = enqueue(context.applicationContext, song, next = false)
 
-        val downloads = MeloXDownloadStore.get(appContext)
-        if (!MeloXNetworkAvailability.isOnline(appContext) && !downloads.contains(song.id)) {
-            MeloXPlaybackNotice.show(appContext, MeloXPlaybackNotice.OFFLINE_NO_DOWNLOADS)
-            return
-        }
-        prioritizeManualQueue(controller)
-        val current = controller.currentMediaItemIndex.coerceAtLeast(-1)
-        val manualCount = ((current + 1) until controller.mediaItemCount).count { index ->
-            controller.getMediaItemAt(index).queueOrigin() == QUEUE_ORIGIN_MANUAL
-        }
-        val insertion = (current + 1 + manualCount).coerceIn(0, controller.mediaItemCount)
-        controller.addMediaItem(
-            insertion,
-            song.toMediaItem(
-                quality,
-                QUEUE_ORIGIN_MANUAL,
-                QUEUE_ORIGINAL_INDEX_UNSET,
-                downloads.localArtworkUri(song.id),
-            ),
-        )
+    fun playNext(context: Context, song: SearchSong) = enqueue(context.applicationContext, song, next = true)
+
+    private var pendingInsertions = mutableListOf<Pair<SearchSong, Boolean>>()
+
+    internal fun discardPendingQueueWork() {
+        cloudShuffleGeneration++
+        // Detach the old connection callback; it must not drain a fresh batch after a clear.
+        pendingInsertions = mutableListOf()
     }
 
-    fun playNext(context: Context, song: SearchSong) {
-        val appContext = context.applicationContext
-        val quality = com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy.effectiveQuality(appContext)
-        val controller = activeController
-        if (controller == null) {
-            playQueue(context, listOf(song), song.id)
+    private fun enqueue(app: Context, song: SearchSong, next: Boolean) {
+        queueRequests.begin()
+        activeController?.takeIf { it.isConnected }?.let {
+            insertSong(app, it, song, next)
             return
         }
-        val providerTrack = song.providerTrack
-        if (providerTrack != null) {
-            prioritizeManualQueue(controller)
-            val insertion = (controller.currentMediaItemIndex + 1).coerceIn(0, controller.mediaItemCount)
-            controller.addMediaItem(
-                insertion,
-                ProviderPlaybackCommands.mediaItemFor(
-                    track = providerTrack,
-                    neteaseQuality = quality,
-                    queueOrigin = QUEUE_ORIGIN_MANUAL,
-                ),
-            )
-            return
-        }
+        // The service restores the timeline before it accepts controllers. No local controller
+        // does not mean an empty queue. Share the connection between rapid taps, in tap order.
+        pendingInsertions.add(song to next)
+        if (pendingInsertions.size > 1) return
+        val batch = pendingInsertions
+        val token = SessionToken(app, ComponentName(app, MeloXPlaybackService::class.java))
+        val future = MediaController.Builder(app, token).buildAsync()
+        future.addListener({
+            if (batch !== pendingInsertions) {
+                MediaController.releaseFuture(future)
+                return@addListener
+            }
+            val requests = batch.toList()
+            batch.clear()
+            try {
+                val connected = future.get()
+                val controller = activeController?.takeIf { it.isConnected } ?: connected.also(::adoptController)
+                if (controller !== connected) connected.release()
+                requests.forEach { (track, playNext) -> insertSong(app, controller, track, playNext) }
+            } catch (error: Exception) {
+                Log.e(TAG, "Unable to insert into playback queue", error)
+                MeloXPlaybackNotice.show(app, MeloXPlaybackNotice.describe(error, offline = !MeloXNetworkAvailability.isOnline(app)))
+            }
+        }, mainExecutor)
+    }
 
-        val downloads = MeloXDownloadStore.get(appContext)
-        if (!MeloXNetworkAvailability.isOnline(appContext) && !downloads.contains(song.id)) {
-            MeloXPlaybackNotice.show(appContext, MeloXPlaybackNotice.OFFLINE_NO_DOWNLOADS)
+    private fun insertSong(app: Context, controller: MediaController, song: SearchSong, next: Boolean) {
+        val downloads = MeloXDownloadStore.get(app)
+        if (song.providerTrack == null && !MeloXNetworkAvailability.isOnline(app) && !downloads.contains(song.id)) {
+            MeloXPlaybackNotice.show(app, MeloXPlaybackNotice.OFFLINE_NO_DOWNLOADS)
             return
         }
         prioritizeManualQueue(controller)
-        val insertion = (controller.currentMediaItemIndex + 1).coerceIn(0, controller.mediaItemCount)
-        controller.addMediaItem(
-            insertion,
-            song.toMediaItem(
-                quality,
-                QUEUE_ORIGIN_MANUAL,
-                QUEUE_ORIGINAL_INDEX_UNSET,
-                downloads.localArtworkUri(song.id),
-            ),
+        val count = controller.mediaItemCount
+        val index = manualInsertionIndex(count, controller.currentMediaItemIndex, next) {
+            controller.getMediaItemAt(it).queueOrigin() == QUEUE_ORIGIN_MANUAL
+        }
+        val item = mediaItemFor(
+            song, MeloXNetworkQualityPolicy.effectiveQuality(app), QUEUE_ORIGIN_MANUAL,
+            artworkOverride = if (song.providerTrack == null) downloads.localArtworkUri(song.id) else null,
         )
+        controller.addMediaItem(index, item)
+        if (count == 0) {
+            controller.prepare()
+            controller.play()
+        }
     }
 
     fun changeQuality(context: Context, quality: MusicQuality) {
@@ -472,6 +478,7 @@ object PlaybackCommands {
             ?.takeIf { it > 0L } ?: return
         val seedSongId = player.currentMediaItem?.mediaId?.toLongOrNull()?.takeIf { it > 0L } ?: return
         val generation = ++cloudShuffleGeneration
+        val seedEntry = player.currentMediaItem?.mediaMetadata?.extras?.getString(QUEUE_ENTRY_ID_KEY)
         cloudShuffleScope.launch {
             val serverOrder = runCatching {
                 com.lladlam.melox.core.library.NeteaseLibraryClient(
@@ -483,7 +490,10 @@ object PlaybackCommands {
                 if (generation != cloudShuffleGeneration ||
                     !MeloXSettingsPreferences.boolean(appContext, "playback_cloud_shuffle", true)
                 ) return@post
-                if (player.currentMediaItem?.mediaMetadata?.extras?.getLong(PLAYLIST_ID_KEY, -1L) != playlistId) return@post
+                val current = player.currentMediaItem ?: return@post
+                if (current.mediaMetadata.extras?.getLong(PLAYLIST_ID_KEY, -1L) != playlistId ||
+                    current.mediaMetadata.extras?.getString(QUEUE_ENTRY_ID_KEY) != seedEntry ||
+                    current.mediaId.toLongOrNull() != seedSongId) return@post
                 val currentIndex = player.currentMediaItemIndex
                 val count = player.mediaItemCount
                 if (currentIndex !in 0 until count) return@post

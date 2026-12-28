@@ -670,6 +670,17 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val activeDeck = player
+            if (PlaybackCommands.queueRequests.onQueueTransition(
+                    playlistChanged = reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED,
+                    missingItem = mediaItem == null,
+                    activeSession = activeDeck != null && mediaSession?.player === activeDeck,
+                    itemCount = activeDeck?.mediaItemCount ?: -1,
+                )
+            ) {
+                PlaybackCommands.discardPendingQueueWork()
+                MeloXPlaybackQueueStore.clearRemovedQueue(this@MeloXPlaybackService)
+            }
             recommendationSeed = null
             recommendationRetrySeed = null
             recommendationRetryAfterRealtimeMs = 0L

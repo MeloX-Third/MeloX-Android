@@ -51,6 +51,14 @@ internal object MeloXPlaybackQueueStore {
     private const val CURRENT_ID = "current_id"
     private const val CURRENT_ENTRY_ID = "current_entry_id"
 
+    /** Only for a confirmed removal of the active session's last item, never cold startup. */
+    @Synchronized
+    fun clearRemovedQueue(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(QUEUE).remove(INDEX).remove(POSITION)
+            .remove(CURRENT_ID).remove(CURRENT_ENTRY_ID).apply()
+    }
+
     fun save(context: Context, player: androidx.media3.common.Player, flush: Boolean = false) {
         // 上游 0.6.2（8b8cf70）：冷启动 restore 流程跑完之前会观察到「空 player」，
         // 此时清库会把用户队列永久删掉 ⇒ 空队列直接返回，不再 remove。
