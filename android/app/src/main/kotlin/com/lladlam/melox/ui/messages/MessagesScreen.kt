@@ -7,6 +7,7 @@ import io.github.neoruaa.glasmio.ui.glasmioGroupedListRowBackground
 import com.lladlam.melox.ui.glass.MeloXInlineIconButton
 import com.lladlam.melox.ui.glass.MeloXLocalFilterField
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.lladlam.melox.ui.state.rememberRetainedPageState
 
@@ -428,6 +429,11 @@ private fun MessageUnreadBadge(count: Int) {
     }
 }
 
+private val privateMessageDraftSaver = Saver<PrivateMessageDraft, String>(
+    save = { it.text },
+    restore = { PrivateMessageDraft(it) },
+)
+
 @Composable
 private fun MessagesDetailScreen(
     contact: MeloXMessageContact,
@@ -444,7 +450,9 @@ private fun MessagesDetailScreen(
 
     var messages by rememberRetainedPageState(contact.id) { mutableStateOf<List<MeloXPrivateMessage>>(emptyList()) }
     var currentUserId by rememberSaveable { mutableStateOf(0L) }
-    var draft by rememberSaveable(contact.id) { mutableStateOf("") }
+    var draft by rememberSaveable(contact.id, stateSaver = privateMessageDraftSaver) {
+        mutableStateOf(PrivateMessageDraft())
+    }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -474,7 +482,8 @@ private fun MessagesDetailScreen(
         }
     }
     val send = {
-        val text = draft.trim()
+        val sentDraft = draft
+        val text = sentDraft.text.trim()
         if (text.isNotBlank() && !busy) {
             busy = true
             scope.launch {
@@ -484,7 +493,7 @@ private fun MessagesDetailScreen(
                 // permanently disabled (or crashed the screen).
                 try {
                     ops.sendPrivateText(text, contact.id, contact.accountOwnerId ?: currentUserId)
-                    draft = ""
+                    draft = draft.afterSuccessfulSend(sentDraft)
                     messages = ops.privateMessageHistory(contact.id, expectedOwner = contact.accountOwnerId ?: currentUserId)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
@@ -596,8 +605,8 @@ private fun MessagesDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
+                    value = draft.text,
+                    onValueChange = { draft = draft.edited(it) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { send() }),
@@ -608,7 +617,7 @@ private fun MessagesDetailScreen(
                     modifier = Modifier.weight(1f),
                     decorationBox = { inner ->
                         Box {
-                            if (draft.isBlank()) Text(
+                            if (draft.text.isBlank()) Text(
                                 stringResource(R.string.message_input),
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                                 fontSize = 15.sp,
@@ -623,10 +632,10 @@ private fun MessagesDetailScreen(
                     .size(48.dp)
                     .meloXLiquidButton(
                         shape = CircleShape,
-                        enabled = !busy && draft.isNotBlank(),
+                        enabled = !busy && draft.text.isNotBlank(),
                         surfaceColor = MaterialTheme.colorScheme.surface.copy(alpha = .10f),
                     )
-                    .clickable(enabled = !busy && draft.isNotBlank()) { send() },
+                    .clickable(enabled = !busy && draft.text.isNotBlank()) { send() },
                 contentAlignment = Alignment.Center,
             ) {
                 if (busy) Text("…", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
