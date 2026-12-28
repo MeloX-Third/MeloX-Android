@@ -1,5 +1,7 @@
 package com.lladlam.melox.ui.search
 
+import com.lladlam.melox.playback.shuffledForPlayback
+
 import com.lladlam.melox.core.network.originalArtwork
 import com.lladlam.melox.core.plugin.PluginUiSlot
 import com.lladlam.melox.ui.plugin.PluginUiEntries
@@ -2562,10 +2564,10 @@ private fun SearchCollectionDetail(
                         Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             SearchPlayButton(stringResource(R.string.search_shuffle)) {
                                 if (providerTracks.isNotEmpty()) {
-                                    val shuffled = providerTracks.shuffled()
+                                    val shuffled = providerTracks.shuffledForPlayback()
                                     shuffled.firstOrNull()?.let { ProviderPlaybackCommands.playQueue(context, shuffled, it.id) }
                                 } else {
-                                    val shuffled = songs.shuffled()
+                                    val shuffled = songs.shuffledForPlayback()
                                     shuffled.firstOrNull()?.let { PlaybackCommands.playQueue(context, shuffled, it.id) }
                                 }
                             }

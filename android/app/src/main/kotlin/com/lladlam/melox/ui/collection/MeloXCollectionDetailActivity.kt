@@ -1,4 +1,6 @@
 package com.lladlam.melox.ui.collection
+
+import com.lladlam.melox.playback.shuffledForPlayback
 import com.lladlam.melox.core.network.originalArtwork
 import com.lladlam.melox.ui.state.rememberRetainedPageState
 import android.app.Activity
@@ -177,7 +179,7 @@ private fun AlbumScreen(id: Long, onBack: () -> Unit) {
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Action(stringResource(R.string.artist_play)) { songs.firstOrNull()?.let { PlaybackCommands.playQueue(context, songs, it.id) } }
-                        Action(stringResource(R.string.artist_shuffle)) { songs.shuffled().let { queue -> queue.firstOrNull()?.let { PlaybackCommands.playQueue(context, queue, it.id) } } }
+                        Action(stringResource(R.string.artist_shuffle)) { songs.shuffledForPlayback().let { queue -> queue.firstOrNull()?.let { PlaybackCommands.playQueue(context, queue, it.id) } } }
                         subscribed?.let { state ->
                             Action(if (state) stringResource(R.string.artist_saved) else stringResource(R.string.artist_save)) {
                                 val target = !state

@@ -82,7 +82,7 @@ object PlaybackCommands {
             ?: songs.indexOfFirst { it.id == selectedSongId }
         val selectedProviderTrack = songs.getOrNull(selectedIndex)?.providerTrack
         if (selectedProviderTrack != null) {
-            val providerTracks = songs.mapNotNull(SearchSong::providerTrack)
+            val providerTracks = songs.mapPlaybackTracks(SearchSong::providerTrack)
             if (providerTracks.isEmpty()) {
                 MeloXPlaybackNotice.show(appContext, MeloXPlaybackNotice.EMPTY_QUEUE)
                 return
@@ -187,14 +187,14 @@ object PlaybackCommands {
                         song.toMediaItem(
                             quality = quality,
                             queueOrigin = QUEUE_ORIGIN_BASE,
-                            originalIndex = index,
+                            originalIndex = sourceSongs.playbackSourceIndex(index),
                             artworkOverride = downloads.localArtworkUri(song.id),
                             heartMode = heartMode,
                             playlistId = playlistId,
                         )
                     }
                     val selectedItemIndex = originalQueue.indexOfFirst {
-                        it.mediaMetadata.extras?.getInt(QUEUE_ORIGINAL_INDEX_KEY) == selectedPair.first
+                        it.mediaMetadata.extras?.getInt(QUEUE_ORIGINAL_INDEX_KEY) == sourceSongs.playbackSourceIndex(selectedPair.first)
                     }.coerceAtLeast(0)
                     val smartQueue = MeloXPlaybackModePreferences.autoMix(appContext) &&
                         MeloXPlaybackModePreferences.smartQueue(appContext) &&
@@ -265,7 +265,7 @@ object PlaybackCommands {
         onFailure: ((Throwable) -> Unit)? = null,
         playlistId: Long? = null,
     ) {
-        val queue = if (shuffle) songs.shuffled() else songs
+        val queue = if (shuffle) songs.shuffledForPlayback() else songs
         val first = queue.firstOrNull()
         if (first == null) {
             MeloXPlaybackNotice.show(context.applicationContext, MeloXPlaybackNotice.EMPTY_QUEUE)

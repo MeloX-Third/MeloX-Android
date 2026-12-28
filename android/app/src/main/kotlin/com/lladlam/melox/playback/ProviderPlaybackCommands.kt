@@ -111,7 +111,7 @@ object ProviderPlaybackCommands {
             track.toMediaItem(
                 neteaseQuality = neteaseQuality,
                 qualityTier = qualityTier,
-                originalIndex = index,
+                originalIndex = tracks.playbackSourceIndex(index),
             )
         }
         val token = SessionToken(
@@ -179,7 +179,7 @@ object ProviderPlaybackCommands {
         startPositionMs: Long = C.TIME_UNSET,
         onFailure: ((Throwable) -> Unit)? = null,
     ) {
-        val queue = if (shuffle) tracks.shuffled() else tracks
+        val queue = if (shuffle) tracks.shuffledForPlayback() else tracks
         dispatchQueue(context, queue, selectedIndex = null, startPositionMs, onFailure)
     }
 
