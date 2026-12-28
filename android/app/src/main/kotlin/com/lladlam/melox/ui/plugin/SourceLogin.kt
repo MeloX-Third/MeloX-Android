@@ -14,6 +14,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.lladlam.melox.R
 import com.lladlam.melox.core.account.rememberNeteaseSessionStore
+import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.network.NeteaseSearchClient
 import com.lladlam.melox.core.plugin.*
 import com.lladlam.melox.core.plugin.PluginNativeSignIn.Mode
@@ -23,8 +24,28 @@ import com.lladlam.melox.ui.glass.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
+private const val NeteasePluginId = "plugin:org.melox.netease"
+
+internal enum class NeteaseLoginMethod(val wire: String, val label: Int) {
+    Phone("phone:neteaseSms", R.string.account_netease_phone_title),
+    Web("web:neteaseWeb", R.string.account_tab_web),
+    Qr("qr:neteaseQr", R.string.account_netease_qr_entry),
+}
+
+/** These are UI choices only. A link-only package must still use the built-in account flow. */
+internal fun neteaseLoginMethods(state: PluginManager.State, phoneEnabled: Boolean): List<NeteaseLoginMethod> {
+    val manifest = state.manifest
+    if (manifest.sourceId.value != NeteasePluginId ||
+        (linkedLoginTarget(state) != MusicSource.Netease && !PluginNativeSignIn.allowed(state, Mode.NeteaseSms))
+    ) return emptyList()
+    return NeteaseLoginMethod.entries.filter { method ->
+        (method != NeteaseLoginMethod.Phone || phoneEnabled) &&
+            (manifest.loginMethods.isEmpty() || method.wire in manifest.loginMethods)
+    }
+}
+
 private fun defaults(id: String) = when (id) {
-    "plugin:org.melox.netease" -> listOf("phone:neteaseSms", "web:neteaseWeb", "qr:neteaseQr")
+    NeteasePluginId -> NeteaseLoginMethod.entries.map { it.wire }
     "plugin:org.melox.qqmusic" -> listOf("phone:qqSms", "qr:qqQr", "qr:wechatQr")
     "plugin:org.melox.kugou", "plugin:org.melox.kugou-lite" -> listOf("qr:kugouQr")
     "plugin:org.melox.kuwo" -> listOf("phone:kuwoSms")
@@ -45,23 +66,29 @@ private fun SourceLoginContent(manager: PluginManager, state: PluginManager.Stat
     val context = LocalContext.current
     val declared = m.loginMethods.ifEmpty { defaults(id.value) }
     val linked = linkedLoginTarget(state)
+    val neteaseMethods = if (id.value == NeteasePluginId) {
+        neteaseLoginMethods(state, MeloXRemoteConfigPolicy.capabilityEnabled(context, "netease_phone_login"))
+    } else emptyList()
     if (linked != null) {
-        LinkedSourceLogin(manager, state, linked)
+        LinkedSourceLogin(manager, state, linked, neteaseMethods)
         return setOf("login")
+    }
+    if (neteaseMethods.isNotEmpty()) {
+        NeteaseLoginEntries(manager, state, neteaseMethods)
+        // Leave explicitly declared custom QR entries to PluginUiEntries.
+        return if ("qr:entry:login" in declared) emptySet() else setOf("login")
     }
     if (m.authentication?.type == "oauth2Pkce") return emptySet<String>()
     val entries = m.contributions.filter { it.slot == PluginUiSlot.PluginDetails }
     val methods = declared.filter { method ->
-        when (method) {
-            "web:neteaseWeb", "qr:neteaseQr" -> PluginNativeSignIn.allowed(state, Mode.NeteaseSms)
-            "phone:neteaseSms" -> PluginNativeSignIn.allowed(state, Mode.NeteaseSms) &&
-                MeloXRemoteConfigPolicy.capabilityEnabled(context, "netease_phone_login")
-            else -> if (method.startsWith("qr:entry:")) entries.any { method == "qr:entry:${it.id}" }
-                else Mode.entries.any { it.wire == method.substringAfter(':') && PluginNativeSignIn.allowed(state, it) }
+        when {
+            method.startsWith("qr:entry:") -> entries.any { method == "qr:entry:${it.id}" }
+            id.value == NeteasePluginId -> false
+            else -> Mode.entries.any { it.wire == method.substringAfter(':') && PluginNativeSignIn.allowed(state, it) }
         }
     }.toMutableList()
     // Unreviewed packages can use their own isolated QR entry only.
-    if (methods.isEmpty() && id.value == "plugin:org.melox.netease" && entries.any { it.id == "login" } &&
+    if (methods.isEmpty() && id.value == NeteasePluginId && entries.any { it.id == "login" } &&
         (m.loginMethods.isEmpty() || "qr:neteaseQr" in declared)) methods += "qr:entry:login"
     val consumed = methods.filter { it.startsWith("qr:entry:") }.map { it.substringAfterLast(':') }.toMutableSet()
     if (declared.isNotEmpty() && defaults(id.value).isNotEmpty()) consumed += "login"
@@ -80,9 +107,7 @@ private fun SourceLoginContent(manager: PluginManager, state: PluginManager.Stat
                 PluginUiDialog(manager, id, state, entries.first { it.id == only.substringAfterLast(':') }, null, "", loginPage = true, close = close)
             } else Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
                 Surface(Modifier.fillMaxSize()) {
-                    if (id.value == "plugin:org.melox.netease" && methods.none { it.startsWith("qr:entry:") }) {
-                        NeteaseSourceLogin(manager, state, methods, close)
-                    } else Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp)) {
+                    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp)) {
                         TextButton(onClick = close) { Text("‹ 返回") }
                         Text("登录 ${m.name}", style = MaterialTheme.typography.headlineLarge)
                         for (method in methods) key(method) {
@@ -114,17 +139,49 @@ private fun SourceLoginContent(manager: PluginManager, state: PluginManager.Stat
 }
 
 @Composable
-private fun NeteaseSourceLogin(manager: PluginManager, state: PluginManager.State, methods: List<String>, close: () -> Unit) {
+internal fun NeteaseLoginRows(methods: List<NeteaseLoginMethod>, enabled: Boolean, select: (NeteaseLoginMethod) -> Unit) {
+    MeloXPreferenceGroup {
+        methods.forEachIndexed { index, method ->
+            MeloXPreferenceRow(
+                title = stringResource(method.label),
+                showTopSeparator = index > 0,
+                onClick = if (enabled) ({ select(method) }) else null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NeteaseLoginEntries(manager: PluginManager, state: PluginManager.State, methods: List<NeteaseLoginMethod>) {
+    var selected by remember(methods) { mutableStateOf<NeteaseLoginMethod?>(null) }
+    NeteaseLoginRows(methods, enabled = true) { selected = it }
+    val initial = selected ?: return
+    val close = { selected = null }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            NeteaseSourceLogin(manager, state, methods, initial, close)
+        }
+    }
+}
+
+@Composable
+private fun NeteaseSourceLogin(
+    manager: PluginManager,
+    state: PluginManager.State,
+    methods: List<NeteaseLoginMethod>,
+    initial: NeteaseLoginMethod,
+    close: () -> Unit,
+) {
     val context = LocalContext.current
     val session = rememberNeteaseSessionStore()
     val vault = remember { PluginAccountVault(context, state.manifest.sourceId) }
     val stamp = remember { vault.sessionStamp() }
     val scope = rememberCoroutineScope()
-    var method by remember { mutableStateOf(methods.first()) }
+    var method by remember(initial) { mutableStateOf(initial) }
     var pending by remember { mutableStateOf<Pair<String, String>?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
-    val back = { if (method == methods.first()) close() else method = methods.first() }
+    val back = { if (method == initial) close() else method = initial }
     val accept: suspend (String) -> Result<Unit> = { raw ->
         try {
             val token = checkNotNull(PluginNativeSignIn.neteaseToken(raw))
@@ -162,20 +219,17 @@ private fun NeteaseSourceLogin(manager: PluginManager, state: PluginManager.Stat
             TextButton(enabled = !saving, onClick = close) { Text("取消") }
         }
     } else when (method) {
-        "phone:neteaseSms" -> {
+        NeteaseLoginMethod.Phone -> {
             val engine = remember { PluginNativeSignIn.open(context, manager, state, Mode.NeteaseSms) }
             DisposableEffect(engine) { onDispose { engine.close() } }
             MeloXPhoneCodeLoginScreen(serviceName = stringResource(R.string.account_netease), brandColor = Color(0xFFE60026),
                 description = stringResource(R.string.account_netease_phone_desc), onClose = close,
                 onSendCode = { _, phone -> runCatching { engine.requestSms(phone); Unit } },
                 onSubmitCode = { _, _, code -> runCatching { engine.verifySms(code); engine.confirm(); close() } },
-                onWebLogin = if ("web:neteaseWeb" in methods) ({ method = "web:neteaseWeb" }) else null,
-                onQrLogin = if ("qr:neteaseQr" in methods) ({ method = "qr:neteaseQr" }) else null)
+                onWebLogin = if (NeteaseLoginMethod.Web in methods) ({ method = NeteaseLoginMethod.Web }) else null,
+                onQrLogin = if (NeteaseLoginMethod.Qr in methods) ({ method = NeteaseLoginMethod.Qr }) else null)
         }
-        "web:neteaseWeb" -> Column(Modifier.fillMaxSize()) {
-            if ("qr:neteaseQr" in methods) TextButton(onClick = { method = "qr:neteaseQr" }) { Text("扫码登录") }
-            NeteaseLoginScreen(session, back, {}, pluginWeb = accept)
-        }
-        "qr:neteaseQr" -> NeteaseQrLoginScreen(session, back, {}, pluginQr = accept)
+        NeteaseLoginMethod.Web -> NeteaseLoginScreen(session, back, {}, pluginWeb = accept)
+        NeteaseLoginMethod.Qr -> NeteaseQrLoginScreen(session, back, {}, pluginQr = accept)
     }
 }

@@ -5,6 +5,12 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.StandardOpenOption.READ
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -169,10 +175,21 @@ class PluginCatalogReviewTest {
         owner=false;assertFalse(another.current());owner=true;assertFalse(another.current())
     }
     @Test fun retainedShelfRevalidatesEverythingAndNeverRestoresAnActiveGrant() {
-        val root=java.nio.file.Files.createTempDirectory("melox-shelf-fixture").toFile()
+        val root = Files.createTempDirectory("melox-shelf-fixture").toFile()
         var time=100_000L
-        fun store()=PluginRetainedCatalog(java.io.File(root,"noBackup"),{ time }) { dir ->
-            java.nio.channels.FileChannel.open(dir.toPath(),java.nio.file.StandardOpenOption.READ).use { it.force(true) }
+        val synced = mutableListOf<File>()
+        val windows = File.separatorChar == '\\'
+        fun replace(from: File, to: File): Boolean {
+            if (!windows) return from.renameTo(to)
+            // On Windows renameTo cannot replace an existing file; preserve atomic replacement.
+            Files.move(from.toPath(), to.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+            return true
+        }
+        fun store() = PluginRetainedCatalog(root.resolve("noBackup"), { time }, ::replace) { dir ->
+            // Windows FileChannel cannot open directories. Verify the requested syncs on every host.
+            check(dir.isDirectory)
+            if (!windows) FileChannel.open(dir.toPath(), READ).use { it.force(true) }
+            synced += dir
         }
         try {
             val bytes=archive(manifest,signed=true)
@@ -184,6 +201,7 @@ class PluginCatalogReviewTest {
             val shelf=store()
             fun save(o:CatalogOwner=owner,body:ByteArray=bytes)=shelf.retain(o,body,r,pkg.archiveSha256,expectedPublisher,r.requested,1000)
             save()
+            assertEquals(listOf(root, root.resolve("noBackup")), synced)
             val f=java.io.File(root,"noBackup").listFiles()!!.single();val original=f.readBytes()
             val reopened=store().reopen(owner,source,::review)
             assertTrue(reopened.current());assertEquals(0,constructed)

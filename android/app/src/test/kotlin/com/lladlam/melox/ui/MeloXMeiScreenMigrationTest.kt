@@ -57,7 +57,10 @@ class MeloXMeiScreenMigrationTest {
         assertTrue(podcast.contains("initialPodcastId: Long? = null"))
         assertTrue(podcast.contains("PodcastCategoryButton"))
         assertTrue(podcast.contains("MeloXPinnedListPage("))
-        assertTrue(podcast.contains("PlaybackCommands.playQueue(context, songs, selected.id)"))
+        val playEpisode = podcast.substringAfter("programPage?.queueFor(program.id)?.let { queue ->", "")
+            .replace(Regex("\\s+"), "")
+        assertTrue(playEpisode.startsWith("PlaybackCommands.playQueue(context,queue.songs," +
+            "queue.songs[queue.selectedIndex].id,selectedOccurrence=queue.selectedIndex,"))
         assertTrue(activity.contains("MeloXPodcastScreen("))
     }
 

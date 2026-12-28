@@ -27,38 +27,54 @@ internal fun linkedLoginTarget(state: PluginManager.State): MusicSource? {
 }
 
 @Composable
-internal fun LinkedSourceLogin(manager: PluginManager, state: PluginManager.State, target: MusicSource) {
+internal fun LinkedSourceLogin(
+    manager: PluginManager,
+    state: PluginManager.State,
+    target: MusicSource,
+    neteaseMethods: List<NeteaseLoginMethod>,
+) {
     val context = LocalContext.current.applicationContext
     val id = state.manifest.sourceId
     val policy = requireNotNull(state.manifest.authentication)
     val vault = remember(id) { PluginAccountVault(context, id) }
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
+    var selectedMethod by remember { mutableStateOf<NeteaseLoginMethod?>(null) }
     var working by remember { mutableStateOf(false) }
     var stamp by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     val name = target.displayName
-    fun inspect(afterLogin: Boolean) {
+    fun inspect(afterLogin: Boolean, method: NeteaseLoginMethod? = null) {
         if (working) return
         working = true
         failure = null
         scope.launch {
             try {
                 val (selected, fingerprint) = withContext(Dispatchers.IO) {
-                    vault.sessionStamp() to LegacyAccountLink.grant(context, id, state.archiveSha256, policy)?.fingerprint
+                    // An explicit sign-in must open its screen even if another account is already active.
+                    val grant = if (method == null) LegacyAccountLink.grant(context, id, state.archiveSha256, policy) else null
+                    vault.sessionStamp() to grant?.fingerprint
                 }
                 check(manager.plugins.value[id] === state && (!afterLogin || selected == stamp))
                 stamp = selected
                 if (fingerprint != null) confirm = fingerprint
-                else if (!afterLogin) open = true else failure = "未读取到有效的${name}账号，请重新登录。"
+                else if (!afterLogin) {
+                    selectedMethod = method
+                    open = true
+                } else failure = "未读取到有效的${name}账号，请重新登录。"
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { failure = "账号或插件已变化，请重试。" }
             finally { working = false }
         }
     }
+    if (target == MusicSource.Netease) {
+        Text("登录内置${name}账号后，由你确认是否关联此插件。", style = MaterialTheme.typography.bodySmall)
+        NeteaseLoginRows(neteaseMethods, enabled = !working) { inspect(false, it) }
+    }
     MeloXPreferenceGroup {
-        MeloXPreferenceRow(title = "登录 $name", subtitle = "登录内置账号后，由你确认是否关联此插件", showTopSeparator = false,
+        MeloXPreferenceRow(title = if (target == MusicSource.Netease) "关联当前${name}账号" else "登录 $name",
+            subtitle = if (target == MusicSource.Netease) null else "登录内置账号后，由你确认是否关联此插件", showTopSeparator = false,
             onClick = if (working) null else ({ inspect(false) }))
         failure?.let { MeloXPreferenceRow(title = it) }
     }
@@ -67,7 +83,12 @@ internal fun LinkedSourceLogin(manager: PluginManager, state: PluginManager.Stat
         val done = { open = false; inspect(true) }
         Surface(Modifier.fillMaxSize()) {
             when (target) {
-                MusicSource.Netease -> NeteaseLoginScreen(rememberNeteaseSessionStore(), close, done)
+                MusicSource.Netease -> if (selectedMethod == NeteaseLoginMethod.Qr) {
+                    NeteaseQrLoginScreen(rememberNeteaseSessionStore(), close, done)
+                } else {
+                    NeteaseLoginScreen(rememberNeteaseSessionStore(), close, done,
+                        startWithWeb = selectedMethod == NeteaseLoginMethod.Web)
+                }
                 MusicSource.QQMusic -> QQMusicLoginScreen(close, done)
                 MusicSource.Kuwo -> KuwoLoginScreen(close, done)
                 MusicSource.Kugou, MusicSource.KugouLite -> KugouLoginScreen(close, done, lite = target == MusicSource.KugouLite)

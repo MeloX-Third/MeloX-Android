@@ -68,13 +68,15 @@ fun NeteaseLoginScreen(
     onLoggedIn: () -> Unit,
     targetSlot: PlaybackAccountSlot = PlaybackAccountSlot.Main,
     pluginWeb: (suspend (String) -> Result<Unit>)? = null,
+    startWithWeb: Boolean = false,
 ) {
     val activityContext = LocalContext.current
     val context = activityContext.applicationContext
     val phoneAuthClient = remember { NeteasePhoneAuthClient() }
-    var useWebLogin by remember {
-        mutableStateOf(pluginWeb != null || !MeloXRemoteConfigPolicy.capabilityEnabled(context, "netease_phone_login"))
+    val webOnly = remember {
+        startWithWeb || pluginWeb != null || !MeloXRemoteConfigPolicy.capabilityEnabled(context, "netease_phone_login")
     }
+    var useWebLogin by remember { mutableStateOf(webOnly) }
     var loginPrepared by remember { mutableStateOf(targetSlot == PlaybackAccountSlot.Main) }
     var webView by remember { mutableStateOf<WebView?>(null) }
     var pageLoading by remember { mutableStateOf(true) }
@@ -86,7 +88,7 @@ fun NeteaseLoginScreen(
 
     BackHandler(enabled = useWebLogin) {
         val view = webView
-        if (view?.canGoBack() == true) view.goBack() else if (pluginWeb != null) onDismiss() else useWebLogin = false
+        if (view?.canGoBack() == true) view.goBack() else if (webOnly) onDismiss() else useWebLogin = false
     }
 
     LaunchedEffect(targetSlot, useWebLogin) {
@@ -209,7 +211,7 @@ fun NeteaseLoginScreen(
                     .offset(y = -com.lladlam.melox.ui.glass.MeloXTopBarButtonLift),
             )
             Text(
-                text = if (pluginWeb != null) "网页登录网易云音乐" else stringResource(R.string.account_netease_phone_title),
+                text = stringResource(R.string.account_tab_web),
                 fontSize = 17.sp,
                 color = MaterialTheme.colorScheme.onBackground,
             )
@@ -249,11 +251,8 @@ fun NeteaseLoginScreen(
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 pageLoading = false
-                                // 自动切到「扫码登录」tab：登录页默认是手机号登录，需手动点
-                                // 一下才出二维码。SPA 的 tab 由前端 JS 挂载，onPageFinished 时
-                                // 未必已渲染，脚本内部 setInterval 轮询重试（约 12s 上限）；
-                                // 命中即 click()，找不到则退化为手动点（行为不变，不更差）。
-                                view?.evaluateJavascript(NETEASE_AUTO_CLICK_QR_TAB_JS, null)
+                                // The plugin has a separate QR entry. Keep the website's own login choices here.
+                                view?.evaluateJavascript(neteaseLoginPageScript(selectQr = webOnly && !startWithWeb && pluginWeb == null), null)
                                 super.onPageFinished(view, url)
                             }
                         }
@@ -313,7 +312,7 @@ fun NeteaseLoginScreen(
 internal const val NETEASE_LOGIN_URL = "https://music.163.com/#/login"
 
 /**
- * 登录页加载完成后自动点完「顶部登录」→「扫码登录」两步的注入脚本。
+ * 网页加载后打开登录框；仅内置账号的旧版兜底页自动选择扫码。
  *
  * 网易云 #/login 默认只渲染首页：必须先点顶部「登录」（真实可点元素是 a.link，
  * 外层 div.m-tophead 只是包装层，click 它无效）打开弹窗，再点弹窗内「扫码登录」tab。
@@ -322,7 +321,7 @@ internal const val NETEASE_LOGIN_URL = "https://music.163.com/#/login"
  * ⚠ 这条路径只用于「网页登录」兜底页。独立扫码页（[NeteaseQrLoginScreen]）已改为
  * 直接调网页版 `/weapi/w/user/login/qr/` 系列接口拿图，不再需要跟 SPA 渲染时序赛跑。
  */
-internal const val NETEASE_AUTO_CLICK_QR_TAB_JS = """
+internal fun neteaseLoginPageScript(selectQr: Boolean): String = """
 (function(){
   if (window.__meloxQrInit) return;
   window.__meloxQrInit = true;
@@ -363,7 +362,7 @@ internal const val NETEASE_AUTO_CLICK_QR_TAB_JS = """
         log('stop');
         return;
       }
-      var scan = findScanTab();
+      var scan = $selectQr ? findScanTab() : null;
       if (scan){
         safeClick(scan);
         window.__meloxQrClicked = true;
@@ -372,7 +371,10 @@ internal const val NETEASE_AUTO_CLICK_QR_TAB_JS = """
       }
       var login = findTopLoginButton();
       if (login){
-        if (!login.__meloxTried){ login.__meloxTried = true; safeClick(login); log('openBox'); }
+        if (!login.__meloxTried){
+          login.__meloxTried = true; safeClick(login); log('openBox');
+          if (!$selectQr) clearInterval(timer);
+        }
         else log('boxTried');
       } else log('noBtn');
     } catch(e){ log('tickErr'); }

@@ -14,7 +14,8 @@ internal class CatalogOwner(val fingerprint:String,val current:()->Boolean) {
 /** Optional, disabled-only shelf in private no-backup storage. A disk record is never an approval
  * to execute. Reopen needs independent current trust policy, reinspection and another enable action. */
 internal class PluginRetainedCatalog internal constructor(private val directory:File,
-    private val now:()->Long, private val syncDir:(File)->Unit) {
+    private val now:()->Long, private val replaceFile: (File, File) -> Boolean = File::renameTo,
+    private val syncDir:(File)->Unit) {
     companion object {
         const val MAX_AGE=7L*24*60*60*1000
         private const val MAGIC=0x4d584352
@@ -73,7 +74,7 @@ internal class PluginRetainedCatalog internal constructor(private val directory:
             }
             check(live(owner) && clock() in issued until expires)
             // Android private Linux filesystem: same-directory rename atomically replaces the old entry.
-            require(tmp.renameTo(f)) { "catalog shelf commit failed" }
+            require(replaceFile(tmp, f)) { "catalog shelf commit failed" }
             generation(f).incrementAndGet();unavailable+=f.path
             syncDir(directory);unavailable-=f.path
         } finally { if(tmp.exists())tmp.delete() }
