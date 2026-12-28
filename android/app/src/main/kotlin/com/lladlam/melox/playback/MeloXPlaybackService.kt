@@ -785,7 +785,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 when (playerCommand) {
                     Player.COMMAND_PLAY_PAUSE -> com.lladlam.melox.dlna.DlnaSession.toggle()
                     Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> com.lladlam.melox.dlna.DlnaSession.next()
-                    Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> com.lladlam.melox.dlna.DlnaSession.previous()
+                    Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM ->
+                        com.lladlam.melox.dlna.DlnaSession.previous(MeloXSettingsRuntime.previousRestartsAfterFiveSeconds)
                     else -> return super.onPlayerCommandRequest(session, controller, playerCommand)
                 }
                 return SessionResult.RESULT_INFO_SKIPPED
@@ -986,6 +987,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val end = MeloXSettingsPreferences.long(this, SLEEP_TIMER_END_KEY, 0L)
         if (end <= 0L || System.currentTimeMillis() < end) return
         active.pause()
+        com.lladlam.melox.dlna.DlnaSession.pauseForSleepTimer()
         MeloXSettingsPreferences.setLong(this, SLEEP_TIMER_END_KEY, 0L)
     }
 

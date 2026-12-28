@@ -903,7 +903,10 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     }
 
     fun previous() {
-        if (DlnaSession.active) { DlnaSession.previous(); return }
+        if (DlnaSession.active) {
+            DlnaSession.previous(MeloXSettingsRuntime.previousRestartsAfterFiveSeconds)
+            return
+        }
         controller?.let { player ->
             if (MeloXSettingsRuntime.previousRestartsAfterFiveSeconds && positionMs >= 5_000L) {
                 seekTo(0L)
@@ -915,7 +918,10 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
 
     /** Swipe gesture: always move to the previous track, never restart the current one. */
     fun previousTrack() {
-        if (DlnaSession.active) { DlnaSession.previous(); return }
+        if (DlnaSession.active) {
+            DlnaSession.previous(restartAfterFiveSeconds = false)
+            return
+        }
         controller?.let { player ->
             goToPrevious(player)
         }

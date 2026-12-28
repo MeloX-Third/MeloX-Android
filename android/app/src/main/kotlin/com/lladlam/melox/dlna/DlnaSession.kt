@@ -43,6 +43,8 @@ internal object DlnaSession {
     private var proxy: DlnaHttpServer? = null
     private var polling: Job? = null
     private var switching: Job? = null
+    // A stale PLAYING sample must not resume the phone after a failed timer pause.
+    private var sleepTimerExpired = false
     private var app: Context? = null
     private var sampledAt = 0L
     private var desiredVolume: Float? = null
@@ -52,6 +54,7 @@ internal object DlnaSession {
         .coerceAtMost(durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
 
     suspend fun cast(context: Context, target: DlnaDevice): Boolean = withContext(Dispatchers.Main) {
+        sleepTimerExpired = false
         commands.withLock {
             busy = true
             error = null
@@ -146,7 +149,7 @@ internal object DlnaSession {
                         }
                     }
                     failures = 0
-                    if (wasPlaying && !playing && values.first["CurrentTransportState"] == "STOPPED" &&
+                    if (!sleepTimerExpired && wasPlaying && !playing && values.first["CurrentTransportState"] == "STOPPED" &&
                         durationMs > 0 && positionMs >= durationMs - 3_000) next()
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -167,19 +170,37 @@ internal object DlnaSession {
         switching?.cancel()
         switching = scope.launch { app?.let { context -> device?.let { cast(context, it) } } }
     }
-    fun toggle() = command { target ->
-        DlnaController.call(target.transport, if (playing) "Pause" else "Play", if (playing) emptyMap() else mapOf("Speed" to "1"))
-        positionMs = displayedPosition(); sampledAt = SystemClock.elapsedRealtime()
-        playing = !playing
+    // Queue behind any in-flight cast, even before install() publishes its device.
+    // A toggle could accidentally start playback when the timer expires.
+    fun pauseForSleepTimer() {
+        sleepTimerExpired = true
+        command { target ->
+            pauseDlnaForSleepTimer { action -> DlnaController.call(target.transport, action) }
+            positionMs = displayedPosition()
+            sampledAt = SystemClock.elapsedRealtime()
+            playing = false
+        }
+    }
+    fun toggle() {
+        sleepTimerExpired = false
+        command { target ->
+            DlnaController.call(target.transport, if (playing) "Pause" else "Play", if (playing) emptyMap() else mapOf("Speed" to "1"))
+            positionMs = displayedPosition(); sampledAt = SystemClock.elapsedRealtime()
+            playing = !playing
+        }
     }
     fun seek(position: Long) = command { target ->
         DlnaController.call(target.transport, "Seek", mapOf("Unit" to "REL_TIME", "Target" to DlnaController.time(position)))
         positionMs = position; sampledAt = SystemClock.elapsedRealtime()
     }
     fun next() { if (active) MeloXLanRuntime.hostControl("next") }
-    fun previous() {
+    fun previous(restartAfterFiveSeconds: Boolean) {
         if (!active) return
-        if (displayedPosition() >= 5_000) seek(0) else MeloXLanRuntime.hostControl("dlna.previous")
+        if (shouldRestartDlnaTrack(displayedPosition(), restartAfterFiveSeconds)) {
+            seek(0)
+        } else {
+            MeloXLanRuntime.hostControl("dlna.previous")
+        }
     }
     fun changeVolume(value: Float) {
         val target = device ?: return
@@ -215,7 +236,7 @@ internal object DlnaSession {
             closeCurrent(stop = true)
             if (resumeLocal) {
                 MeloXLanRuntime.hostControl("seek", position)
-                if (resume) MeloXLanRuntime.hostControl("play")
+                if (resume && !sleepTimerExpired) MeloXLanRuntime.hostControl("play")
             }
         }
     }
