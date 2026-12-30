@@ -5,7 +5,7 @@ import android.view.MotionEvent
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.view.RoundedCorner
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.Canvas
@@ -1984,17 +1984,16 @@ internal fun rememberPlayerScreenCornerRadius(hostBounds: Rect): Float {
         if (activity == null || activity.isInMultiWindowMode || activity.isInPictureInPictureMode) {
             0f
         } else {
-            val current = activity.windowManager.currentWindowMetrics.bounds
-            val maximum = activity.windowManager.maximumWindowMetrics.bounds
-            if (current.width() < maximum.width() || current.height() < maximum.height()) {
-                0f
-            } else {
-                val insets = view.rootWindowInsets
-                listOf(
-                    RoundedCorner.POSITION_TOP_LEFT, RoundedCorner.POSITION_TOP_RIGHT,
-                    RoundedCorner.POSITION_BOTTOM_LEFT, RoundedCorner.POSITION_BOTTOM_RIGHT,
-                ).mapNotNull { insets?.getRoundedCorner(it)?.radius }.maxOrNull()?.toFloat() ?: 0f
+            // WindowMetrics arrived in API 30. Older Android versions already
+            // exclude split-screen and picture-in-picture above.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val current = activity.windowManager.currentWindowMetrics.bounds
+                val maximum = activity.windowManager.maximumWindowMetrics.bounds
+                if (current.width() < maximum.width() || current.height() < maximum.height()) {
+                    return@remember 0f
+                }
             }
+            com.lladlam.melox.ui.player.meloXSystemCornerRadiusPx(view)?.first ?: 0f
         }
     }
 }
