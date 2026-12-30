@@ -14,7 +14,7 @@ import com.lladlam.melox.core.diagnostics.MeloXCrashRecorder
  *   · 窗口没有硬件加速 ⇒ RenderNode / RenderEffect / RuntimeShader 全部无从谈起
  *     ⇒ 回落到各材质已经写好的 `background(...)` 实心分支。
  *     这类设备本来就没有玻璃条件，属于「不支持」，**不是降级**。
- *   · 其余情况一律放行，不改动任何数值、不改变观感。
+ *   · API 31 起启用模糊，API 33 起启用着色器。
  *
  * ⚠ **已删除：原先那套「崩溃自愈」**（strike 计数 → 永久关玻璃）。
  *   两个不可接受的代价：
@@ -31,29 +31,24 @@ import com.lladlam.melox.core.diagnostics.MeloXCrashRecorder
  *   （`meloXGlassAvailable()` 给「只想知道一个布尔」的地方用，不触发渲染打点。）
  */
 
-/**
- * 玻璃此刻是否可用：既有背板，窗口又确实挂了硬件加速，且系统版本支持玻璃所需的原生能力。
- *
- * ⚠ **跨设备崩溃加固（2026-10-08）**：`minSdk = 26`，但 `kyant0:backdrop` 的玻璃走
- *   `RenderEffect`（API 31+）与 AGSL `RuntimeShader`（API 33+）。在低于 33 的设备
- *   （Android 8–12L）上，一旦进入 `drawBackdrop`，要么抛 `NoSuchMethodError`，要么触发
- *   GPU 驱动层的**原生 abort（Kotlin try/catch 接不住）**⇒ 整进程闪退。
- *   这类设备本就不支持玻璃，按「不支持」处理（非降级），回落到材质函数里写好的
- *   实心 `background(...)` 分支。⚠ 这也是文件顶部说的「不支持 ≠ 降级」的唯一正确判定点：
- *   能力由系统版本决定，不能靠「上一个进程有没有活到后台」这种会误伤的启发式。
- *
- * ⚠ 不要用 `LocalMeloXBackdrop.current != null` 代替它：在无硬件加速时那个判断仍为 true，
- *   会让上层按「有玻璃」去排版（例如选半透明 tint），而玻璃其实一次都不会画
- *   ⇒ 出现「半透明 tint 但没有采样背板」的不可读 UI。
- */
+internal enum class GlassCapability(val blur: Boolean, val shaders: Boolean) {
+    Solid(false, false), Blur(true, false), Liquid(true, true)
+}
+
+internal fun glassCapability(sdk: Int, accelerated: Boolean): GlassCapability = when {
+    !accelerated || sdk < Build.VERSION_CODES.S -> GlassCapability.Solid
+    sdk < Build.VERSION_CODES.TIRAMISU -> GlassCapability.Blur
+    else -> GlassCapability.Liquid
+}
+
+// Android 12/12L can use RenderEffect blur without loading API 33 RuntimeShader.
+@Composable
+internal fun currentGlassCapability(): GlassCapability =
+    glassCapability(Build.VERSION.SDK_INT, LocalView.current.isHardwareAccelerated)
+
 @Composable
 internal fun meloXGlassAvailable(): Boolean {
-    // ⚠ 玻璃的原生能力门槛：AGSL(RuntimeShader) 需 API 33，RenderEffect 需 API 31。
-    //   库内部是否对 blur 也用 AGSL 无法静态确认，故取较高者 33 作为整功能的安全下限，
-    //   确保 33 以下设备绝不进入 drawBackdrop。
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
-    if (!LocalView.current.isHardwareAccelerated) return false
-    return LocalMeloXBackdrop.current != null
+    return currentGlassCapability().blur && LocalMeloXBackdrop.current != null
 }
 
 /**

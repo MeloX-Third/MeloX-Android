@@ -126,7 +126,8 @@ internal fun MeloXPlayerSheetColdPrewarm(
             // 让「系统升级后第一次」同样重新预热一次。
             append('/').append(android.os.Build.VERSION.INCREMENTAL)
         }
-        val needPrewarm = prefs.getString("prewarmed_token", null) != token
+        val needPrewarm = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+            prefs.getString("prewarmed_token", null) != token
         val startedAt = android.os.SystemClock.uptimeMillis()
 
         // 🔴🔴 2026-12-10（用户：「回到最开始，没有 splash 图标，只有自制遮罩」）：

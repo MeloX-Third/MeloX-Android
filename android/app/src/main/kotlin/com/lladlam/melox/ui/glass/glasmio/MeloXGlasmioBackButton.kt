@@ -85,7 +85,7 @@ fun MeloXChromeIconButton(
             content()
         }
     }
-    if (MeloXSettingsRuntime.frostedGlassEnabled) {
+    if (!com.lladlam.melox.ui.glass.currentGlassCapability().shaders || MeloXSettingsRuntime.frostedGlassEnabled) {
         // 毛玻璃档：MeloX 自写玻璃。`meloXGlassSurface` 的 frosted 分支会忽略 lens、
         // 只做 blur + 涂层 + 轮廓描边 ⇒ 与换材质前的 `MeloXGlassIconButton` 一致。
         //
