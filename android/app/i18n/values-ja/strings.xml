@@ -1654,6 +1654,8 @@
     <string name="qishui_refresh_qr">QR コードを更新</string>
     <string name="youtube_login_network_error">Google のログインページを読み込めませんでした（%1$d：%2$s）。ネットワークまたは VPN を確認して再試行してください。</string>
     <string name="youtube_login_http_error">Google のログインページが HTTP %1$d を返しました。しばらくしてから再試行してください。</string>
+    <string name="youtube_login_timeout">Google ログイン画面を読み込めません。ネットワークと Android System WebView を確認してください。</string>
+    <string name="account_use_phone_login">電話番号でログイン</string>
     <string name="youtube_login_retry">再試行</string>
     <string name="settings_listen_solo">ソロモード（ルームはオンラインのまま）</string>
     <string name="settings_listen_solo_note">一緒に聴くルームには接続したまま、この端末の再生だけを操作します。曲送りや一時停止は相手に送られず、ルームには元の曲が表示されます。オフにすると相手の現在の再生に同期します。</string>

@@ -70,6 +70,16 @@ fun YouTubeLoginScreen(
     var verified by remember { mutableStateOf<YouTubeSession?>(null) }
     var loginError by remember { mutableStateOf<String?>(null) }
 
+    var loading by remember { mutableStateOf(true) }
+    var attempt by remember { mutableStateOf(0) }
+    LaunchedEffect(webView, attempt, loading) {
+        if (webView == null || !loading) return@LaunchedEffect
+        delay(15_000)
+        if (loading && verified == null && !completing && loginError == null) {
+            loginError = context.getString(R.string.youtube_login_timeout)
+        }
+    }
+
     fun complete(abandonIfMissing: Boolean) {
         if (completing || verified != null) return
         val view = webView
@@ -129,6 +139,9 @@ fun YouTubeLoginScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
+        if (verified == null && loading && loginError == null) {
+            Text(stringResource(R.string.melox_state_loading), Modifier.padding(16.dp))
+        }
         verified?.let { candidate ->
             Text("确认登录：${candidate.accountName}", Modifier.padding(16.dp))
             MeloXGlassButton(onClick = {
@@ -151,7 +164,12 @@ fun YouTubeLoginScreen(
         loginError?.let { message ->
             Text(message, Modifier.fillMaxWidth().padding(16.dp), color = MaterialTheme.colorScheme.error)
             MeloXGlassButton(
-                onClick = { webView?.reload() },
+                onClick = {
+                    loginError = null
+                    loading = true
+                    attempt++
+                    webView?.loadUrl(SIGN_IN_URL)
+                },
                 modifier = Modifier.padding(horizontal = 16.dp),
                 style = MeloXGlassButtonStyle.BorderedProminent,
             ) {
@@ -169,12 +187,18 @@ fun YouTubeLoginScreen(
                     settings.loadWithOverviewMode = true
                     webViewClient = object : WebViewClient() {
                         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                            loading = true
                             loginError = null
+                        }
+
+                        override fun onPageCommitVisible(view: WebView, url: String?) {
+                            loading = false
+                            if (loginError == context.getString(R.string.youtube_login_timeout)) loginError = null
                         }
 
                         override fun onPageFinished(view: WebView, url: String?) {
                             if (isYouTubeMusicPage(url)) {
-                                loginError = null
+                                loading = false
                                 complete(abandonIfMissing = false)
                             }
                         }
