@@ -39,7 +39,8 @@ val LocalMeloXChromeFrosted = staticCompositionLocalOf<Boolean?> { null }
 /** 玻璃函数统一的「是否毛玻璃」判定：有局部覆盖用覆盖，否则回落到全局开关。 */
 @Composable
 fun meloXChromeFrosted(): Boolean =
-    LocalMeloXChromeFrosted.current ?: MeloXSettingsRuntime.frostedGlassEnabled
+    !currentGlassCapability().shaders ||
+        (LocalMeloXChromeFrosted.current ?: MeloXSettingsRuntime.frostedGlassEnabled)
 
 /** Semantic colors used by the iOS Native Components reference. */
 object MeloXSystemColors {

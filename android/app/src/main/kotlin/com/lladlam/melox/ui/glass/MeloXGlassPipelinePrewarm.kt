@@ -203,7 +203,7 @@ private const val PREWARM_FLOW_MESH_HEIGHT = PREWARM_FLOW_MESH_WIDTH * 23 / 10
  */
 @Composable
 internal fun MeloXGlassPipelinePrewarm() {
-    if (!PREWARM_ENABLED) return
+    if (!PREWARM_ENABLED || !currentGlassCapability().shaders) return
     var visible by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 

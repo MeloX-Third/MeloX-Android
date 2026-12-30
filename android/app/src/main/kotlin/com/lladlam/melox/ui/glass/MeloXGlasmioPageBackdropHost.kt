@@ -96,11 +96,10 @@ internal fun MeloXGlasmioPageBackdropHost(content: @Composable () -> Unit) {
     //   **不在**底栏 chrome 的 appearance 作用域内（那里才 provide `toGlasmioAppearance()`）
     //   ⇒ 它读到的就是本文件这一份。同一份还被转场玻璃（`PlayerTransitionGlass`）
     //   与页面内的 glasmio 控件（开关 / 输入框）读到 ⇒ 三者一起跟随，落定交接不跳变。
-    //   ⚠ 只补 `glassDiffusion`，**不动 `liquidGlassEnabled = true`**：后者恒 true 是刻意的
-    //     （毛玻璃档下页面内控件不该降级成白底），⛔ 不要换成 `toGlasmioAppearance()`。
     val diffusion = MeloXSettingsRuntime.glassDiffusion
-    val glassAppearance = remember(diffusion) {
-        GlassAppearance(liquidGlassEnabled = true, glassDiffusion = diffusion)
+    val shaders = currentGlassCapability().shaders
+    val glassAppearance = remember(diffusion, shaders) {
+        GlassAppearance(liquidGlassEnabled = shaders, reduceTransparency = false, glassDiffusion = diffusion)
     }
     val captureFrame = rememberGlasmioLiveFrame(capturing)
     CompositionLocalProvider(

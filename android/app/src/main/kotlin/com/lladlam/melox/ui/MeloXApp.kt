@@ -214,6 +214,7 @@ import com.lladlam.melox.ui.glass.finiteOrZero
 import com.lladlam.melox.ui.glass.meloXLiquidBottomBar
 import com.lladlam.melox.ui.glass.meloXLiquidCaptureLayer
 import com.lladlam.melox.ui.glass.meloXLiquidTabSelection
+import com.lladlam.melox.ui.glass.currentGlassCapability
 import com.lladlam.melox.ui.glass.meloXGlassBackdrop
 import com.lladlam.melox.ui.glass.publicdemo.PublicDampedDragAnimation
 import com.lladlam.melox.ui.glass.publicdemo.PublicInteractiveHighlight
@@ -935,6 +936,7 @@ fun MeloXApp(
     val lastLuminanceRecordMs = remember { java.util.concurrent.atomic.AtomicLong(0L) }
     // port/glasmio：Glasmio 自己的录制。⛔ 不能用 kyant0 的 Backdrop 适配，
     // 否则 Glasmio 拿不到 BackdropEffectScopeImpl、静默退回灰色降级材质。
+    val glassCapability = currentGlassCapability()
     val glasmioChromeBackdrop =
         io.github.neoruaa.glasmio.glass.render.backdrops.rememberLayerBackdrop()
     // ⚠ 全屏播放器「封面背景」背板（2026-09-30）：声明在 MeloXApp 层，由
@@ -1278,7 +1280,7 @@ fun MeloXApp(
           add(LocalMeloXBackdrop provides pageBackdrop)
           // port/glasmio：整棵 App 内容树（页面内容 + 底部 chrome）共用同一份 Glasmio
           //   录制背板 ⇒ 资料库分段条这类「页面内控件」也能直接拿到，不必各自重建录制节点。
-          add(LocalGlasmioBackdrop provides glasmioChromeBackdrop)
+          add(LocalGlasmioBackdrop provides glasmioChromeBackdrop.takeIf { glassCapability.shaders })
           // 上游 b6ecc874：播放状态下发给整棵页面树（迷你栏 / 卡片高亮读它）。
           add(com.lladlam.melox.ui.player.LocalMeloXPlaybackState provides playbackState)
         }.toTypedArray(),
@@ -1690,9 +1692,9 @@ fun MeloXApp(
                     //     `DrawBackdropModifier.sourceSignature()` 只描述几何，不含
                     //     `graphicsLayer` 的按压缩放 ⇒ 缩放变化不会让采样来源失效。
                     .then(
-                        Modifier
+                        if (glassCapability.blur) Modifier
                             .glasmioLayerBackdrop(glasmioChromeBackdrop)
-                            .glasmioTrackBackdropPosition(glasmioChromeBackdrop)
+                            .glasmioTrackBackdropPosition(glasmioChromeBackdrop) else Modifier
                     )
                     .then(
                         // 🔬 2026-12-08 R107：关掉下沉时整块不挂载 —— 不留 RenderNode、
@@ -2119,7 +2121,7 @@ fun MeloXApp(
                 //   motion / hint 的额外 provide（sheet 内部自带同值 provide，meilox 亦然）。
                 //   这里只保留底栏材质引擎分流所需的原两项。
                 CompositionLocalProvider(
-                    LocalGlasmioBackdrop provides glasmioChromeBackdrop,
+                    LocalGlasmioBackdrop provides glasmioChromeBackdrop.takeIf { glassCapability.shaders },
                     LocalMeloXChromeFrosted provides
                         (MeloXSettingsRuntime.bottomBarMaterial.material == MeloXBottomBarMaterial.Frosted),
                 ) {
@@ -2215,7 +2217,7 @@ fun MeloXApp(
                         //   横滑切换（上一条试做）已撤 —— 手势交给 `MeloXTopTabBarFrosted`
                         //   内部的**可拖拽指示器**处理（纯几何 + 触摸，不依赖 API 33+ 的
                         //   lens/折射 ⇒ 低版本同样生效）。
-                        if (MeloXSettingsRuntime.bottomBarMaterial.material ==
+                        if (glassCapability.shaders && MeloXSettingsRuntime.bottomBarMaterial.material ==
                             MeloXBottomBarMaterial.Ios27
                         ) {
                             MeloXTopTabBar(
@@ -3578,7 +3580,7 @@ private fun MeloXBottomChrome(
     //   `MeloXPositionedChrome` 外层限定半屏区域、迷你栏同边内嵌/不同边外摆
     //   （`embedMini` / `externalMiniRect`，见组件签名）；侧栏档结构保留竖排、
     //   材质在 `MeloXVerticalNavigation` 内换 glasmio 玻璃。
-    val glasmioActive = MeloXUseGlasmioOfficialChrome &&
+    val glasmioActive = MeloXUseGlasmioOfficialChrome && currentGlassCapability().shaders &&
         MeloXSettingsRuntime.bottomBarMaterial.material == MeloXBottomBarMaterial.Ios27
     if (glasmioActive) {
         // 🔴 2026-11-15（unified 连体）：横屏 + 关分屏（`!split`）时
