@@ -380,6 +380,7 @@ internal fun MeloXIOSNowPlayingScene(
     val bottomControlsAutoHide =
         page == MeloXNowPlayingPage.Lyrics || page == MeloXNowPlayingPage.Queue
     val bottomControlsVisible = !bottomControlsAutoHide || showsLyricsControls
+    val bottomMotion = updateTransition(bottomControlsVisible, label = "portraitControls")
 
     LaunchedEffect(page, showsLyricsControls) {
         onLyricsInterfaceHiddenChange(
@@ -748,6 +749,7 @@ internal fun MeloXIOSNowPlayingScene(
                         state = state,
                         modifier = Modifier.fillMaxSize(),
                         isInterfaceHidden = !showsLyricsControls,
+                        controlsMotion = bottomMotion,
                         onInterfaceInteraction = { setLyricsControlsVisible(true) },
                         onInterfaceVisibilityChange = { setLyricsControlsVisible(it) },
                         // ★★ 2026-11-29（用户：「上滑歌词，下半控件区自动隐藏，下滑又能呼出，
@@ -1023,15 +1025,9 @@ internal fun MeloXIOSNowPlayingScene(
         //   动画全交给 `AnimatedVisibility` 自己的 fade + slide（220/260、180/220）。
         //   这样"上滑收起 / 下滑呼出 / 静置自动隐藏 / 点按唤出"四条路走的是同一套动画，
         //   不会出现「两套通道打架、松手闪一帧」的问题。
-        AnimatedVisibility(
-            visible = bottomControlsVisible,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .meloXPlayerNavigationBarsPadding(),
-            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 8 },
-            exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 8 },
+        PlayerControlVisibility(
+            motion = bottomMotion,
+            modifier = Modifier.align(Alignment.BottomCenter).meloXPlayerNavigationBarsPadding(),
         ) {
             val controlsSurface = Modifier.fillMaxWidth().height(MeloXNowPlayingControlsHeight.dp)
             // ★ 2026-10-25：塌缩期间不挂 `np-controls` 形变 —— 避免它与「迷你栏↔全屏」的收起
@@ -1561,13 +1557,13 @@ internal fun meloXTabletLandscapeArtworkCenterYFrac(maxWidth: Dp, maxHeight: Dp)
  * 壳 ⇒ 只解析到顶层那一个，编译稳定。`modifier` 由调用方在 BoxScope 里拼好（含 `.align`）。
  */
 @Composable
-private fun LandscapeSelectorVisibility(
-    visible: Boolean,
+internal fun PlayerControlVisibility(
+    motion: Transition<Boolean>,
     modifier: Modifier,
     content: @Composable AnimatedVisibilityScope.() -> Unit,
 ) {
-    AnimatedVisibility(
-        visible = visible,
+    motion.AnimatedVisibility(
+        visible = { it },
         modifier = modifier,
         enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
             slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 8 },
@@ -1638,6 +1634,7 @@ private fun MeloXIOSLandscapeNowPlayingScene(
     //   两块一起淡出、一起被歌词点按 / 滑动唤出，与竖屏那份 `showsLyricsControls`
     //   同一套语义（竖屏它还管底部控件条）。
     var showsInterface by remember(state.mediaId) { mutableStateOf(true) }
+    val selectorMotion = updateTransition(page != MeloXNowPlayingPage.Lyrics || showsInterface, label = "landscapeControls")
     // ★ 2026-10-23：与竖屏同一处修复 —— 重置脉冲改用 SharedFlow（见竖屏 `lyricsControlsActivity`
     //   的长注释：原来的组合期计数器只在「点按唤出 / 点选页面」时递增，滚动歌词与点三键都不算
     //   ⇒ 用户正在操作却被按时长收走）。
@@ -2003,6 +2000,7 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                                         // ⚠ 双栏恒 false：右列没有可隐藏的浮层，而隐藏会改歌词
                                         //   字号（见上方自动隐藏 LaunchedEffect 的注释）。
                                         isInterfaceHidden = !twoPane && !showsInterface,
+                                        controlsMotion = if (twoPane) null else selectorMotion,
                                         controlsRevealHeight = if (twoPane) 0.dp else 56.dp,
                                         onInterfaceInteraction = {
                                             landscapeInterfaceActivity.tryEmit(Unit)
@@ -2149,8 +2147,8 @@ private fun MeloXIOSLandscapeNowPlayingScene(
                             //   `MeloXIOSLyricsPanel` 根 Box 的 `pointerInput` 注释：压在列表上
                             //   的覆盖层会让被盖住的歌词完全滑不动）。
                             //   封面页恒显（翻页入口）、队列页恒显（列表 padding 已让位 66dp）。
-                            LandscapeSelectorVisibility(
-                                visible = page != MeloXNowPlayingPage.Lyrics || showsInterface,
+                            PlayerControlVisibility(
+                                motion = selectorMotion,
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
                                     .offset(y = MeloXLandscapeSelectorOffsetY),

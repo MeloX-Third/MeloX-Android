@@ -427,6 +427,7 @@ fun MeloXIOSLyricsPanel(
     state: MeloXPlaybackUiState,
     modifier: Modifier = Modifier,
     isInterfaceHidden: Boolean = false,
+    controlsMotion: androidx.compose.animation.core.Transition<Boolean>? = null,
     onInterfaceInteraction: () -> Unit = {},
     onInterfaceVisibilityChange: (Boolean) -> Unit = {},
     allowAutomaticSkyline: Boolean = true,
@@ -542,13 +543,17 @@ fun MeloXIOSLyricsPanel(
             MeloXLyricsStyle.Eva -> MeloXEvaLyricsPanel(state, lyricsModifier.fillMaxSize(), onInterfaceInteraction, active)
             MeloXLyricsStyle.TextPV -> MeloXTextPVLyricsPanel(state, lyricsModifier.fillMaxSize(), onInterfaceInteraction, active)
         }
-        if (active && !isInterfaceHidden) {
-            LyricsGlassControls(
-                state.mediaId,
-                Modifier.align(Alignment.BottomCenter)
+        if (active) {
+            val motion = controlsMotion ?: androidx.compose.animation.core.updateTransition(!isInterfaceHidden, label = "lyricsControls")
+            PlayerControlVisibility(
+                motion = motion,
+                modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(bottom = maxOf(edgeFadeBottomTerminal, controlsRevealHeight) + 8.dp),
-                onInterfaceInteraction,
-            )
+            ) {
+                LyricsGlassControls(state.mediaId, Modifier, onInterfaceInteraction, motion.targetState)
+            }
+        }
+        if (active && !isInterfaceHidden) {
             PluginUiEntries(PluginUiSlot.Lyrics,
                 resource = state.mediaId?.let(com.lladlam.melox.playback.PlaybackTrackIdentity::decode),
                 modifier = Modifier.align(Alignment.TopEnd), compact = true)

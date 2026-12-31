@@ -9,6 +9,16 @@ import org.junit.Test
 class MeloXIOSLyricsInterludeFadeTest {
     private val source = File("src/main/kotlin/com/lladlam/melox/ui/player/MeloXIOSLyricsPanel.kt").readText()
 
+    @Test fun glassControlsShareThePlayerVisibilityTransition() {
+        val scene = File("src/main/kotlin/com/lladlam/melox/ui/player/MeloXIOSNowPlayingScene.kt").readText()
+        assertTrue(scene.contains("controlsMotion = bottomMotion"))
+        assertTrue(scene.contains("motion = bottomMotion"))
+        assertTrue(scene.contains("controlsMotion = if (twoPane) null else selectorMotion"))
+        assertTrue(scene.contains("motion = selectorMotion"))
+        assertTrue(source.substringBefore("LyricsGlassControls(").contains("PlayerControlVisibility("))
+        assertFalse(source.contains("if (active && !isInterfaceHidden) {\n            LyricsGlassControls("))
+    }
+
     @Test
     fun interludeUsesNormalAnimatedFocusHandoff() {
         val effect = source.substringAfter(
