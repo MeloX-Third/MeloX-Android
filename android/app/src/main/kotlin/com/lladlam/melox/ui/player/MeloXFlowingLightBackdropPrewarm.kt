@@ -2,7 +2,6 @@ package com.lladlam.melox.ui.player
 
 import android.content.Context
 import androidx.compose.ui.graphics.Color
-import com.lladlam.melox.ui.settings.MeloXLyricsRenderingQuality
 import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -27,11 +26,7 @@ internal object MeloXFlowingLightBackdropPrewarm {
         outgoingArtworkUrl: String? = null,
         incomingArtworkUrl: String? = null,
     ) {
-        val meshWidth = when (MeloXSettingsRuntime.lyricRenderingQuality) {
-            MeloXLyricsRenderingQuality.Low -> 24
-            MeloXLyricsRenderingQuality.Balanced -> 32
-            MeloXLyricsRenderingQuality.High -> 48
-        }
+        val meshWidth = meloXFlowingLightMeshWidth(MeloXSettingsRuntime.lyricRenderingQuality)
         val meshHeight = meshWidth * 23 / 10
         val userSaturation = MeloXSettingsRuntime.flowingLightSaturation.coerceIn(0f, 2f)
         // Match the live renderer's paused target. The preference itself stays
