@@ -4,6 +4,7 @@
 
 - 版本号：`0.8.2`，`versionCode 34`；发布标签：`0.8.2`。
 - 产物：`MeloX-Android-0.8.2-arm64-v8a.apk`、`MeloX-Android-0.8.2-armeabi-v7a.apk`。
+- 校验：arm64-v8a 15,046,955 字节 (SHA-256 `9161a16a0ae0aea8b6299fe2d95331c29e2dbb1f69e5f44e60b4f7d3b2906f54`)；armeabi-v7a 14,600,507 字节 (SHA-256 `35534abde35704c31fa765e8e2684304dde0392623db3c26536afe9410973161`)。
 - 大多数手机请选择 `arm64-v8a`，32 位 ARM 设备请选择 `armeabi-v7a`。支持 Android 7.0 及以上，可覆盖安装 0.8.1 正式版。
 - 已梳理 [0.8.1 至本次发版前](https://github.com/MeloX-Third/MeloX-Android/compare/0.8.1...96c26da0) 的 295 个提交（含 10 个合并提交），并纳入本轮播放器和歌词调整。详见[中英文发行说明](docs/releases/0.8.2.md)。
 
