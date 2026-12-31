@@ -58,14 +58,34 @@ class VocalSeparationProcessor(
     private val onUnavailable: (String) -> Unit = {},
     private val fallbackEngineProvider: (() -> MssEngine?)? = null,
     private val onHardwareFallback: ((VocalSepBackend, String) -> Unit)? = null,
+    private val fastFile: () -> java.io.File? = { null },
     private val controls: (() -> SeparationState)? = null,
 ) : BaseAudioProcessor() {
+    private var fast: FastV2? = null
+    private var fastModel: java.io.File? = null
+
+    private fun emitFast(samples: FloatArray) {
+        if (samples.isEmpty()) return
+        val buffer = replaceOutputBuffer(samples.size / 2 * frameBytes())
+        writeFloats(samples, samples.size / 2, buffer)
+        buffer.flip()
+    }
+
+    override fun onQueueEndOfStream() {
+        val model = fast ?: return
+        val state = applied ?: return
+        emitFast(model.process(FloatArray(0), state, end = true))
+    }
+
     private var applied: SeparationState? = null
 
     private fun syncControls() {
         val next = controls?.invoke() ?: return
         if (applied === next) return
         if (next.revision != applied?.revision) {
+            fast?.close()
+            fast = null
+            fastModel = fastFile()
             engine?.close()
             engine = null
             engineResolved = false
@@ -276,6 +296,8 @@ class VocalSeparationProcessor(
     override fun isActive(): Boolean = formatSupported
 
     override fun onFlush() {
+        fast?.close()
+        fast = null
         engine?.reset()
         toEngine?.reset()
         fromEngine?.reset()
@@ -288,6 +310,8 @@ class VocalSeparationProcessor(
     }
 
     override fun onReset() {
+        fast?.close()
+        fast = null
         engine?.reset()
         engine?.close()
         engine = null
@@ -337,6 +361,25 @@ class VocalSeparationProcessor(
         // 关闭且已淡出完毕：**按字节**直通。
         // 不能走"解码成 float 再写回"的路子：int16 → float → int16 有量化损失
         // （实测 1 会变成 0），关闭态必须比特级无改动。
+        if (fastModel != null && (targetEnabled || fast != null) && frames > 0) {
+            val pcm = FloatArray(frames * 2)
+            readFloats(inputBuffer, pcm, frames)
+            inputBuffer.position(inputBuffer.limit())
+            try {
+                val model = fast ?: FastV2.open(sampleRate, checkNotNull(fastModel)).also { fast = it }
+                emitFast(model.process(pcm, checkNotNull(applied), end = !targetEnabled))
+                if (!targetEnabled) {
+                    model.close()
+                    fast = null
+                }
+            } catch (e: Exception) {
+                fast?.close()
+                fast = null
+                emitFast(pcm)
+                fail("fast_v2_unavailable")
+            }
+            return
+        }
         if (rampedMix <= 0f && !targetEnabled) {
             clearBuffers()
             val out = replaceOutputBuffer(inputBytes)

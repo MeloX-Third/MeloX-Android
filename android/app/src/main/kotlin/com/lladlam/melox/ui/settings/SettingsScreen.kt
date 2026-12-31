@@ -2833,11 +2833,11 @@ private fun SeparationModelSettings(context: android.content.Context) {
     val scope = rememberCoroutineScope()
     var installed by remember { mutableStateOf(VocalSepModels.modelFile(context).isFile) }
     var busy by remember { mutableStateOf(false) }
-    fun change(uri: android.net.Uri?) {
+    fun change(uri: android.net.Uri?, download: Boolean = false) {
         if (busy) return
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { Separation.install(context, uri) } }
+            val result = withContext(Dispatchers.IO) { runCatching { if (download) Separation.download(context) else Separation.install(context, uri) } }
             busy = false
             installed = VocalSepModels.modelFile(context).isFile
             if (result.isFailure) Toast.makeText(context, "操作失败，请确认模型文件兼容且完整", Toast.LENGTH_LONG).show()
@@ -2847,7 +2847,8 @@ private fun SeparationModelSettings(context: android.content.Context) {
         if (uri != null) change(uri)
     }
     SettingsGlassGroup {
-        SettingsRowNote(if (installed) "人声分离 · 本地 AI 模型" else "人声分离 · 立体声中心分离，可能同时削弱居中的乐器。可导入与 Sonify 0.3.0 兼容的 mss-model.tflite。")
+        SettingsRowNote(if (installed) "人声分离 · 本地 AI 模型" else "人声分离 · 立体声中心分离，可能同时削弱居中的乐器。可下载弥乐 AI 模型或导入兼容模型。")
+        if (!installed) SettingsActionButton(if (busy) "处理中…" else "下载人声分离模型 · 12.2 MB") { change(null, true) }
         SettingsActionButton(if (busy) "处理中…" else if (installed) "移除分离模型" else "导入分离模型") {
             if (!busy) {
                 if (installed) change(null) else picker.launch(arrayOf("*/*"))

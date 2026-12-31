@@ -37,19 +37,36 @@ internal object Separation {
         if (it.ratio >= .98f) it.copy(enabled = false, ratio = previous) else it
     }
 
-    // Only accept the tested, user-supplied MSS model. Never pass arbitrary files to native delegates.
+    // Both imports and downloads are pinned before native inference.
     private const val MODEL_HASH = "5c26862181c29cc24d0f39c247910195eaf1fa685451b88748c497dba7b664e5"
 
-    @Synchronized
+    fun download(context: Context) {
+        val url = java.net.URL("https://mdl.lladlam.top/models/urktv/v1/fast-64-fp16-refine.tflite")
+        val connection = url.openConnection() as javax.net.ssl.HttpsURLConnection
+        try {
+            connection.connectTimeout = 15000
+            connection.readTimeout = 60000
+            require(connection.responseCode == 200)
+            connection.inputStream.use { input -> replace(context, input, true) }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun install(context: Context, uri: Uri?) {
+        if (uri == null) replace(context, null, false)
+        else checkNotNull(context.contentResolver.openInputStream(uri)).use { replace(context, it, false) }
+    }
+
+    @Synchronized
+    private fun replace(context: Context, input: java.io.InputStream?, download: Boolean) {
         val target = VocalSepModels.modelFile(context)
-        if (uri == null) {
+        if (input == null) {
             check(!target.exists() || target.delete())
         } else {
             val temp = File.createTempFile("mss", ".tmp", target.parentFile)
             try {
                 val digest = MessageDigest.getInstance("SHA-256")
-                checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
                     temp.outputStream().use { out ->
                         val buffer = ByteArray(65536)
                         var size = 0L
@@ -57,13 +74,13 @@ internal object Separation {
                             val count = input.read(buffer)
                             if (count < 0) break
                             size += count
-                            require(size <= 4902660L)
+                            require(size <= FastV2.SIZE)
                             digest.update(buffer, 0, count)
                             out.write(buffer, 0, count)
                         }
                     }
-                }
-                require(digest.digest().joinToString("") { "%02x".format(it) } == MODEL_HASH)
+                val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                require(hash == FastV2.HASH || (!download && hash == MODEL_HASH))
                 check(temp.renameTo(target))
             } finally {
                 temp.delete()
@@ -107,6 +124,7 @@ internal fun separationLog(tag: String, vararg fields: Pair<String, Any?>) {
 internal fun vocalsepFactory(context: Context): VocalSeparationProcessor {
     val app = context.applicationContext
     return VocalSeparationProcessor(
+        fastFile = { VocalSepModels.modelFile(app).takeIf { it.length() == FastV2.SIZE } },
         engineProvider = {
             if (VocalSepModels.modelFile(app).isFile) VocalSepModels.loadModel(app)?.let(::MssEngine)
             else MssEngine(StereoCentre())
