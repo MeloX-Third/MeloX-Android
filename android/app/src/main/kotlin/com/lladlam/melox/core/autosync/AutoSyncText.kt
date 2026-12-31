@@ -185,3 +185,16 @@ internal object AutoSyncText {
         "间奏", "間奏", "前奏", "尾奏", "纯音乐", "純音樂", "instrumental", "[music]", "（music）",
     )
 }
+
+internal object ZhText {
+
+    private val LATIN = Regex("[A-Za-z]")
+
+    /** True when every meaningful character is alignable by the Chinese pack. */
+    fun isAlignableForChinese(text: String): Boolean {
+        if (!AutoSyncText.isAlignable(text)) return false
+        // Even a short "OK" would be silently deleted by this pack. Keep the
+        // whole mixed-script line line-timed until a verified mixed route exists.
+        return !LATIN.containsMatchIn(text)
+    }
+}

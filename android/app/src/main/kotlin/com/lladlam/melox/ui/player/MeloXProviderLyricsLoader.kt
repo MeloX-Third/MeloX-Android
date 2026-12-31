@@ -155,6 +155,7 @@ internal object MeloXProviderLyricsLoader {
             cache.clear()
             inFlight.clear()
             shownDocuments.clear()
+            captions.value = null to 0
             timingKeys.clear()
         }
     }
@@ -173,12 +174,19 @@ internal object MeloXProviderLyricsLoader {
         }
     }
 
+    val captions = kotlinx.coroutines.flow.MutableStateFlow<Pair<String?, Int>>(null to 0)
+
     fun shownDocument(mediaId: String): LyricsDocument? = synchronized(lock) { shownDocuments[mediaId] }
 
     fun recordShownDocument(mediaId: String?, document: LyricsDocument?, observedGeneration: Long) {
         if (mediaId.isNullOrBlank() || document == null) return
         synchronized(lock) {
-            if (generation.isCurrent(observedGeneration)) shownDocuments[mediaId] = document
+            if (!generation.isCurrent(observedGeneration)) return
+            if (captions.value.first == mediaId && shownDocuments[mediaId] === document) return
+            shownDocuments[mediaId] = document
+            val translation = document.lines.any { !it.translation.isNullOrBlank() }
+            val phonetic = document.lines.any { !it.romanization.isNullOrBlank() }
+            captions.value = mediaId to ((if (translation) 1 else 0) or (if (phonetic) 2 else 0))
         }
     }
 
@@ -408,15 +416,13 @@ internal object MeloXProviderLyricsLoader {
         if (publishUpgrade != null) {
             val trackKey = snapshot.timingTrackKey()
             // A timeline generated on an earlier visit is reused with no model
-            // work at all; generation only starts when nothing is stored.
+            // work at all; no new local timelines are generated.
             val stored = runCatching {
                 AutoSyncCoordinator.applyStored(appContext, document, trackKey)
             }.getOrNull()
-            val amllJob = scheduleWordTimingUpgrade(appContext, cacheKey, snapshot, stored ?: document, publishUpgrade)
+            scheduleWordTimingUpgrade(appContext, cacheKey, snapshot, stored ?: document, publishUpgrade)
             if (stored != null) {
                 remember(cacheKey, stored)
-            } else {
-                scheduleAutoSyncUpgrade(appContext, cacheKey, trackKey, document, amllJob, publishUpgrade)
             }
             val upgraded = scripted(stored ?: document)
             if (!forDownload) {
@@ -453,15 +459,6 @@ internal object MeloXProviderLyricsLoader {
         }
     }
 
-    /**
-     * Generates a real word-level timeline locally when the provider only gave
-     * line timing, then hands it to [onUpgrade] exactly like the AMLL path.
-     *
-     * Authored AMLL timing always wins: this waits for [amllJob] first and
-     * re-checks the cache, so a successful AMLL upgrade always suppresses
-     * generation. Every failure (no model, no cached audio, infeasible
-     * alignment) simply leaves the line-timed document on screen.
-     */
     /**
      * Last-resort lyrics lookup: when every provider/search returned nothing,
      * sample two random 3-second windows while the track is playing, run the
@@ -770,38 +767,6 @@ internal object MeloXProviderLyricsLoader {
         durationMs = durationMs.takeIf { it > 0L },
     )
 
-    private fun scheduleAutoSyncUpgrade(
-        appContext: Context,
-        cacheKey: String,
-        trackKey: String,
-        document: LyricsDocument,
-        amllJob: Job?,
-        onUpgrade: (LyricsDocument) -> Unit,
-    ) {
-        if (!MeloXSettingsRuntime.autoSyncWordLyricsEnabled) return
-        if (document.lines.isEmpty() || hasWordTiming(document)) return
-        workerScope.launch {
-            amllJob?.join()
-            if (!MeloXSettingsRuntime.autoSyncWordLyricsEnabled) return@launch
-            // AMLL may have won the race while we waited.
-            if (hasWordTiming(cached(cacheKey) ?: document)) return@launch
-            val upgraded = runCatching {
-                AutoSyncCoordinator.generate(appContext, document, trackKey)
-            }.onFailure { Log.w("MeloXLyricsAuto", "autoSync failed for $trackKey", it) }
-                .getOrNull() ?: return@launch
-            // An authored upgrade or a song change may have arrived during inference.
-            if (hasWordTiming(cached(cacheKey) ?: document)) return@launch
-            if (com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.isCurrentTrack?.invoke(trackKey) == false) return@launch
-            remember(cacheKey, upgraded)
-            Log.d(
-                "MeloXLyricsAuto",
-                "autoSync applied lines=${upgraded.lines.size} " +
-                    "wordLines=${upgraded.lines.count { it.syllables.isNotEmpty() }}",
-            )
-            withContext(Dispatchers.Main.immediate) { onUpgrade(scripted(upgraded)) }
-        }
-    }
-
     /**
      * AutoSync pass for a document that is already in memory.
      *
@@ -826,8 +791,7 @@ internal object MeloXProviderLyricsLoader {
             }
             return
         }
-        val amllJob = scheduleWordTimingUpgrade(appContext, cacheKey, snapshot, document, onUpgrade)
-        scheduleAutoSyncUpgrade(appContext, cacheKey, trackKey, document, amllJob, onUpgrade)
+        scheduleWordTimingUpgrade(appContext, cacheKey, snapshot, document, onUpgrade)
         // A cached document may be line-timed simply because the first fetch
         // arrived before QQ QRC did. Re-resolve once in the background so the
         // word-by-word timeline can still replace it.
@@ -837,27 +801,6 @@ internal object MeloXProviderLyricsLoader {
                     .onFailure { Log.d("MeloXLyricsAuto", "cached word-timing chase failed: ${it.message}") }
             }
         }
-    }
-
-    private fun scheduleAutoSyncIfNeeded(
-        appContext: Context,
-        cacheKey: String,
-        trackKey: String,
-        document: LyricsDocument,
-        onUpgrade: (LyricsDocument) -> Unit,
-    ) {
-        if (document.lines.isEmpty() || hasWordTiming(document)) return
-        val stored = runCatching {
-            AutoSyncCoordinator.applyStored(appContext, document, trackKey)
-        }.getOrNull()
-        if (stored != null) {
-            remember(cacheKey, stored)
-            workerScope.launch {
-                withContext(Dispatchers.Main.immediate) { onUpgrade(scripted(stored)) }
-            }
-            return
-        }
-        scheduleAutoSyncUpgrade(appContext, cacheKey, trackKey, document, null, onUpgrade)
     }
 
     /**

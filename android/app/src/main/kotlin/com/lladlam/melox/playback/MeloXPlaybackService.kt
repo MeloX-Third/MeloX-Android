@@ -1,5 +1,7 @@
 package com.lladlam.melox.playback
 
+import com.lladlam.melox.playback.vocalsep.vocalsepFactory
+import com.lladlam.melox.playback.vocalsep.Separation
 import android.app.PendingIntent
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -670,6 +672,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            Separation.trackChanged(mediaItem?.mediaId)
             val activeDeck = player
             if (PlaybackCommands.queueRequests.onQueueTransition(
                     playlistChanged = reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED,
@@ -1159,40 +1162,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             prefetchSources = backgroundSources(MediaReadPurpose.Prefetch),
             analysisSources = backgroundSources(MediaReadPurpose.Analysis),
         )
-        // AutoSync aligns lyrics against the same cached bytes the analysis
-        // pipeline already materialises. The resolver stays lazy: it only runs
-        // when the lyric loader actually decides to generate a timeline.
         com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.isCurrentTrack = { expected ->
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
                 val id = PlaybackTrackIdentity.fromMediaItem(player?.currentMediaItem)
                 id != null && "${id.sourceId.value}:${id.value}" == expected
-            }
-        }
-        com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.audioResolver = { expected ->
-            // AutoSync runs on an IO coroutine, but ExoPlayer only allows
-            // `currentMediaItem` on its application thread. Reading it off-thread
-            // throws, and the throw was swallowed upstream — which looked exactly
-            // like "AutoSync never ran". Hop to main for the read only; the
-            // (potentially long) materialise stays on the caller's dispatcher.
-            val item = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                player?.currentMediaItem
-            }
-            val id = PlaybackTrackIdentity.fromMediaItem(item)
-            if (item == null || id == null || "${id.sourceId.value}:${id.value}" != expected) {
-                null
-            } else {
-                val lease = mediaPrefetcher.materialize(item)
-                try {
-                    if (com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.isCurrentTrack?.invoke(expected) == true) {
-                        lease
-                    } else {
-                        lease.close()
-                        null
-                    }
-                } catch (error: Throwable) {
-                    lease.close()
-                    throw error
-                }
             }
         }
         // 解析在外层：播放时先解析（cache key = 解析后的直链），再走缓存。
@@ -1665,7 +1638,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink = object : ForwardingAudioSink(
                 DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(MeloXCastAudioProcessor(tapAudio = observesSession), mixEqualizer))
+                    .setAudioProcessors(arrayOf(vocalsepFactory(context), MeloXCastAudioProcessor(tapAudio = observesSession), mixEqualizer))
                     // Media3's float sink bypasses the custom PCM processor chain.
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(false)
@@ -3659,6 +3632,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     override fun onDestroy() {
+        Separation.trackChanged(null)
         try {
             playbackOwner.stop(this)
         } finally {
@@ -3687,7 +3661,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         cleanup("LAN host") { MeloXLanRuntime.detach(this) }
         cleanup("LAN receiver") { lanCastReceiver?.stop() }
         lanCastReceiver = null
-        com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.audioResolver = null
         com.lladlam.melox.core.autosync.AutoSyncPlaybackBridge.isCurrentTrack = { false }
         cleanup("queue snapshot") { persistQueueIfEnabled(immediate = true) }
         if (::playbackHistoryReporter.isInitialized) {

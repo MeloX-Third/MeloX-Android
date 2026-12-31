@@ -9,13 +9,12 @@
     public static ** valueOf(java.lang.String);
 }
 
-# Kotlin file-level static functions are resolved by R8 as *Kt classes.
-# Retain the ones that are referenced across module boundaries or via companion objects.
--keep class com.lladlam.melox.core.account.NeteaseSessionStoreKt { *; }
--keep class com.lladlam.melox.core.provider.qqmusic.QQMusicSessionStoreKt { *; }
--keep class com.lladlam.melox.core.provider.kugou.KugouSessionStoreKt { *; }
--keep class com.lladlam.melox.core.provider.qqmusic.QQMusicApiClientKt { *; }
--keep class com.lladlam.melox.core.network.NeteaseSearchClientKt { *; }
+# The legacy provider facades are not reflective entry points. Allow R8 to
+# remove them and unused verbose/debug messages from optimized builds.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}
 
 # Android 10/EMUI crash fix: the always-composed audio-output entry must stay
 # free of API-30/34 MediaRouter2 types. R8 may merge small Kotlin file facades,
@@ -39,13 +38,6 @@
 -keep class org.mozilla.javascript.** { *; }
 -keep class org.mozilla.classfile.ClassFileWriter
 -dontwarn org.mozilla.javascript.tools.**
-
-# ONNX Runtime calls Java methods/fields by name from native code
-# (convertToTensorInfo -> GetMethodID). R8 must not rename or remove the
-# ai.onnxruntime classes or AutoSync crashes in release builds.
--keep class ai.onnxruntime.** { *; }
--keepclassmembers class ai.onnxruntime.** { *; }
--dontwarn ai.onnxruntime.**
 
 # SuperLyricApi talks to an optional system service through a hidden API that
 # only exists at runtime on the device; the class itself is fine.

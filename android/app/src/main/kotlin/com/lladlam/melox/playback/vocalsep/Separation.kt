@@ -1,0 +1,119 @@
+package com.lladlam.melox.playback.vocalsep
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.media3.common.util.UnstableApi
+import java.io.File
+import java.security.MessageDigest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+
+data class SeparationState(
+    val enabled: Boolean = false,
+    val mode: VocalSeparationMode = VocalSeparationMode.ACCOMPANIMENT,
+    val ratio: Float = 0f,
+    val revision: Int = 0,
+    val track: String? = null,
+    val error: Boolean = false,
+)
+
+internal object Separation {
+    val state = MutableStateFlow(SeparationState())
+
+    fun trackChanged(id: String?) = state.update {
+        if (it.track == id && id != null) it else SeparationState(track = id, revision = it.revision + 1, ratio = it.ratio)
+    }
+
+    fun toggle(long: Boolean) = state.update {
+        val vocals = long && (!it.enabled || it.mode != VocalSeparationMode.VOCALS)
+        it.copy(enabled = long || !it.enabled, error = false,
+            mode = if (vocals) VocalSeparationMode.VOCALS else VocalSeparationMode.ACCOMPANIMENT)
+    }
+
+    fun adjust(ratio: Float) = state.update { it.copy(enabled = true, ratio = ratio.coerceIn(0f, 1f), error = false) }
+
+    fun finish(previous: Float) = state.update {
+        if (it.ratio >= .98f) it.copy(enabled = false, ratio = previous) else it
+    }
+
+    // Only accept the tested, user-supplied MSS model. Never pass arbitrary files to native delegates.
+    private const val MODEL_HASH = "5c26862181c29cc24d0f39c247910195eaf1fa685451b88748c497dba7b664e5"
+
+    @Synchronized
+    fun install(context: Context, uri: Uri?) {
+        val target = VocalSepModels.modelFile(context)
+        if (uri == null) {
+            check(!target.exists() || target.delete())
+        } else {
+            val temp = File.createTempFile("mss", ".tmp", target.parentFile)
+            try {
+                val digest = MessageDigest.getInstance("SHA-256")
+                checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                    temp.outputStream().use { out ->
+                        val buffer = ByteArray(65536)
+                        var size = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            size += count
+                            require(size <= 4902660L)
+                            digest.update(buffer, 0, count)
+                            out.write(buffer, 0, count)
+                        }
+                    }
+                }
+                require(digest.digest().joinToString("") { "%02x".format(it) } == MODEL_HASH)
+                check(temp.renameTo(target))
+            } finally {
+                temp.delete()
+            }
+        }
+        state.update { it.copy(enabled = false, error = false, revision = it.revision + 1) }
+    }
+}
+
+// Estimate a common centre in the vocal band. Preserve low bass and stereo side information.
+internal class StereoCentre : MssModel {
+    override val stateSizes = IntArray(0)
+    override fun close() = Unit
+    override fun run(spectrumIn: FloatArray, states: Array<FloatArray>, spectrumOut: FloatArray) {
+        val n = MssEngine.BINS
+        for (t in 0 until MssEngine.FRAMES) for (f in 0 until n) {
+            val i = t * 4 * n + f
+            val lr = spectrumIn[i]
+            val li = spectrumIn[i + n]
+            val rr = spectrumIn[i + 2 * n]
+            val ri = spectrumIn[i + 3 * n]
+            val power = lr * lr + li * li + rr * rr + ri * ri
+            val coherence = (2f * (lr * rr + li * ri) / (power + 1e-12f)).coerceIn(0f, 1f)
+            val mask = coherence * ((f - 4) / 5f).coerceIn(0f, 1f) * ((480 - f) / 120f).coerceIn(0f, 1f)
+            for (plane in 0..3) {
+                val index = i + plane * n
+                val out = t * 16 * n + f + plane * n
+                val centre = (spectrumIn[index] + spectrumIn[index xor (2 * n)]) * .5f * mask
+                spectrumOut[out] = centre
+                spectrumOut[out + 4 * n] = spectrumIn[index] - centre
+            }
+        }
+    }
+}
+
+internal fun separationLog(tag: String, vararg fields: Pair<String, Any?>) {
+    if (tag == "VSEP_FAIL" || tag == "VSEP_ERR") runCatching { Log.w(tag, fields.contentToString()) }
+}
+
+@UnstableApi
+internal fun vocalsepFactory(context: Context): VocalSeparationProcessor {
+    val app = context.applicationContext
+    return VocalSeparationProcessor(
+        engineProvider = {
+            if (VocalSepModels.modelFile(app).isFile) VocalSepModels.loadModel(app)?.let(::MssEngine)
+            else MssEngine(StereoCentre())
+        },
+        fallbackEngineProvider = { VocalSepModels.loadModel(app, forceCpu = true)?.let(::MssEngine) },
+        onHardwareFallback = { backend, why -> VocalSepModels.markBackendFailed(app, backend, why) },
+        onUnavailable = { Separation.state.update { it.copy(enabled = false, error = true, revision = it.revision + 1) } },
+        controls = { Separation.state.value },
+    )
+}

@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
 project(melox_ja_g2p CXX C)
 
+if(ANDROID)
+    add_library(melox_usb_audio SHARED usb_audio.cpp)
+    add_subdirectory(beatnet)
+    return()
+endif()
+
 # MeCab (vendored) still uses the `register` keyword, removed in C++17.
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,12 +71,7 @@ add_definitions(-DHAVE_CONFIG_H
 add_library(melox_ja_g2p SHARED ja_g2p.cpp ja_g2p_jni.cpp ${MELOX_SOURCES})
 target_include_directories(melox_ja_g2p PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
-if(ANDROID)
-    add_library(melox_usb_audio SHARED usb_audio.cpp)
-    target_link_libraries(melox_ja_g2p log)
-    # Keep the library name stable so Kotlin's System.loadLibrary matches.
-    set_target_properties(melox_ja_g2p PROPERTIES OUTPUT_NAME "melox_ja_g2p")
-else()
+if(NOT ANDROID)
     # Host build: same shared library plus a CLI, so the JVM tests can load the
     # very same code path that ships in the APK.
     find_package(JNI REQUIRED)

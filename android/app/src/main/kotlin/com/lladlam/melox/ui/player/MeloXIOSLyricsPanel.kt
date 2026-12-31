@@ -543,6 +543,12 @@ fun MeloXIOSLyricsPanel(
             MeloXLyricsStyle.TextPV -> MeloXTextPVLyricsPanel(state, lyricsModifier.fillMaxSize(), onInterfaceInteraction, active)
         }
         if (active && !isInterfaceHidden) {
+            LyricsGlassControls(
+                state.mediaId,
+                Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = maxOf(edgeFadeBottomTerminal, controlsRevealHeight) + 8.dp),
+                onInterfaceInteraction,
+            )
             PluginUiEntries(PluginUiSlot.Lyrics,
                 resource = state.mediaId?.let(com.lladlam.melox.playback.PlaybackTrackIdentity::decode),
                 modifier = Modifier.align(Alignment.TopEnd), compact = true)

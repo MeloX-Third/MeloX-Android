@@ -1,33 +1,16 @@
 package com.lladlam.melox.playback
 
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
-import android.content.Context
-import java.nio.FloatBuffer
 import kotlin.math.*
 
-/** BeatNet frontend and temporal decoder based on MeloX iOS (4934cc9, GPL-3.0). */
-internal class MeloXBeatNet(context: Context) {
-    private val environment by lazy { OrtEnvironment.getEnvironment() }
-    private val session by lazy {
-        OrtSession.SessionOptions().use { options ->
-            options.setIntraOpNumThreads(2)
-            options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT)
-            val model = context.assets.open("BeatNet/BeatNetBDA.onnx").use { it.readBytes() }
-            environment.createSession(model, options)
-        }
-    }
+@androidx.annotation.Keep
+internal object BeatNetNative {
+    init { System.loadLibrary("beatnet_native") }
+    @JvmStatic external fun predict(features: FloatArray): FloatArray?
+}
 
-    fun predict(features: FloatArray): FloatArray = synchronized(this) {
-        OnnxTensor.createTensor(environment, FloatBuffer.wrap(features), longArrayOf(1, 1600, 272)).use { input ->
-            session.run(mapOf("features" to input)).use { result ->
-                val output = result[0] as OnnxTensor
-                require(output.info.shape.contentEquals(longArrayOf(1, 1600, 2)))
-                FloatArray(3200).also { output.floatBuffer.get(it) }
-            }
-        }
-    }
+/** BeatNet frontend and temporal decoder based on MeloX iOS (4934cc9, GPL-3.0). */
+internal class MeloXBeatNet {
+    fun predict(features: FloatArray): FloatArray = checkNotNull(BeatNetNative.predict(features))
 
     internal data class Segment(
         val frames: List<MeloXAutoMixFrame>, val beats: LongArray, val downbeats: LongArray,

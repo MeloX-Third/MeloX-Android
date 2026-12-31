@@ -108,7 +108,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
     // preventing unrelated visual analysis from spawning an unbounded decoder set.
     private val decodePermits = Semaphore(2)
 
-    private val beatNet = MeloXBeatNet(context)
+    private val beatNet = MeloXBeatNet()
 
     suspend fun analyze(
         songId: Long,

@@ -2,5 +2,7 @@ BeatNet generic beat/downbeat model by Mojtaba Heydari
 https://github.com/mjhydri/BeatNet
 BeatNet: CRNN and Particle Filtering for Online Joint Beat, Downbeat, Tempo and Meter Tracking
 Licensed under CC BY 4.0. See LICENSE.txt and https://creativecommons.org/licenses/by/4.0/.
-MeloX converted model_1_weights.pt to ONNX with a fixed 32-second input.
+The Android build now uses fixed 32-second native inference and weights
+from XiaoZhi0729/Sonify (6a3e427), adapted for MeloX JNI.
+https://github.com/XiaoZhi0729/Sonify/tree/6a3e427/app/src/main/cpp
 The Android feature extraction and timing logic follow youshen2/MeloX (GPL-3.0).

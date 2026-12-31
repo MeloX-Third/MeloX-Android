@@ -30,6 +30,8 @@ import android.os.Build
 import android.os.StatFs
 import android.provider.Settings as AndroidSettings
 import android.widget.Toast
+import com.lladlam.melox.playback.vocalsep.Separation
+import com.lladlam.melox.playback.vocalsep.VocalSepModels
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1539,25 +1541,6 @@ private fun ExperimentalSettings(context: android.content.Context, source: Music
         )
     }
     var refreshRevision by remember { mutableIntStateOf(0) }
-    var autoSyncEnabled by remember(source) {
-        mutableStateOf(MeloXSettingsRuntime.autoSyncWordLyricsEnabled)
-    }
-    SettingsGlassGroup {
-        SettingsExternalToggleRow(
-            title = hotStringResource(R.string.settings_autosync_word),
-            value = autoSyncEnabled,
-            note = hotStringResource(R.string.settings_autosync_word_note),
-            grouped = true,
-        ) { enabled ->
-            autoSyncEnabled = enabled
-            MeloXSettingsPreferences.setBoolean(context, "autosync_word_lyrics_enabled", enabled)
-        }
-    }
-    Spacer(Modifier.height(10.dp))
-    if (autoSyncEnabled) {
-        SettingsGlassGroup { AutoSyncModelPanel(context) }
-        Spacer(Modifier.height(10.dp))
-    }
 
     val neteaseLoginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == Activity.RESULT_OK) refreshRevision++
@@ -2846,6 +2829,34 @@ private fun PlayerAppearanceSettings(context: android.content.Context, source: M
 }
 
 @Composable
+private fun SeparationModelSettings(context: android.content.Context) {
+    val scope = rememberCoroutineScope()
+    var installed by remember { mutableStateOf(VocalSepModels.modelFile(context).isFile) }
+    var busy by remember { mutableStateOf(false) }
+    fun change(uri: android.net.Uri?) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { Separation.install(context, uri) } }
+            busy = false
+            installed = VocalSepModels.modelFile(context).isFile
+            if (result.isFailure) Toast.makeText(context, "操作失败，请确认模型文件兼容且完整", Toast.LENGTH_LONG).show()
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) change(uri)
+    }
+    SettingsGlassGroup {
+        SettingsRowNote(if (installed) "人声分离 · 本地 AI 模型" else "人声分离 · 立体声中心分离，可能同时削弱居中的乐器。可导入与 Sonify 0.3.0 兼容的 mss-model.tflite。")
+        SettingsActionButton(if (busy) "处理中…" else if (installed) "移除分离模型" else "导入分离模型") {
+            if (!busy) {
+                if (installed) change(null) else picker.launch(arrayOf("*/*"))
+            }
+        }
+    }
+}
+
+@Composable
 private fun LyricsSettings(context: android.content.Context, source: MusicSource) {
     var contributed by remember { mutableStateOf(MeloXSharedLyrics.uploadCount(context)) }
     var withdrawMessage by remember { mutableStateOf<String?>(null) }
@@ -3010,6 +3021,9 @@ private fun LyricsSettings(context: android.content.Context, source: MusicSource
         LyricsFloatChoiceSetting(context, stringResource(R.string.settings_romanization_size), "lyrics_romanization_font_scale", .65f, listOf(.5f, .55f, .6f, .65f, .7f, .75f, .8f), grouped = true) { "${(it * 100).toInt()}%" }
         LyricsFloatChoiceSetting(context, stringResource(R.string.settings_romanization_brightness), "lyrics_romanization_opacity", .9f, listOf(.4f, .5f, .6f, .7f, .8f, .9f), grouped = true) { "${(it * 100).toInt()}%" }
     }
+
+    Spacer(Modifier.height(10.dp))
+    SeparationModelSettings(context)
 
     // Group 3: 歌词提前量-提前量同时应用于逐字高亮-歌词刷新率-歌词字号-歌词字重-抬升方式
     Spacer(Modifier.height(10.dp))

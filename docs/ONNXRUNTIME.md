@@ -1,3 +1,7 @@
+# Historical ONNX Runtime build notes
+
+MeloX Android no longer ships ONNX Runtime or Open JTalk. BeatNet runs natively. Existing AutoSync timelines remain readable, but the app no longer generates new ones. The following instructions apply only to older revisions.
+
 # ONNX Runtime in MeloX Android
 
 MeloX runs word-level lyric alignment (AutoSync) fully on-device with ONNX
