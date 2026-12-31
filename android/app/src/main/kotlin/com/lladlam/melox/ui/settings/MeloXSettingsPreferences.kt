@@ -336,9 +336,7 @@ object MeloXSettingsRuntime {
     var lyricWordByWordEnabled by mutableStateOf(true)
         internal set
     var lyricPseudoTimingEnabled by mutableStateOf(false)
-    // Whole-line bracket vocals are recognized automatically; retain the field
-    // only for old preference/API compatibility.
-    var qqBracketBackingVocals by mutableStateOf(true)
+    var qqBracketBackingVocals by mutableStateOf(false)
         internal set
     var lyricTapSeekEnabled by mutableStateOf(true)
         internal set
@@ -773,7 +771,7 @@ object MeloXSettingsRuntime {
         showLyricRomanization = MeloXSettingsPreferences.boolean(app, "lyrics_romanization", false)
         lyricWordByWordEnabled = MeloXSettingsPreferences.boolean(app, "lyrics_word_by_word", true)
         lyricPseudoTimingEnabled = MeloXSettingsPreferences.boolean(app, "lyrics_pseudo_timing", false)
-        qqBracketBackingVocals = MeloXSettingsPreferences.boolean(app, "lyrics_qq_bracket_backing", true)
+        qqBracketBackingVocals = MeloXSettingsPreferences.boolean(app, "lyrics_qq_bracket_backing", false)
         lyricTapSeekEnabled = MeloXSettingsPreferences.boolean(app, "lyrics_tap_seek", true)
         lyricLongPressShareEnabled = MeloXSettingsPreferences.boolean(app, "lyrics_long_press_share", true)
         lyricInterludeCountdownEnabled = MeloXSettingsPreferences.boolean(app, "lyrics_interlude_countdown", true)

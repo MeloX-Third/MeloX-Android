@@ -1811,6 +1811,7 @@
     <string name="youtube_login_timeout">Google sign-in did not load. Check your network and Android System WebView, then try again.</string>
     <string name="account_use_phone_login">Use phone number</string>
     <string name="youtube_login_retry">Retry</string>
+    <string name="settings_lyrics_qq_bracket_backing">QQ Music: bracket lines as backing vocals</string>
     <string name="player_lyrics_upload">Upload this lyric version</string>
     <string name="player_lyrics_upload_done">Uploaded to the shared lyric library</string>
     <string name="player_lyrics_upload_failed">Lyrics upload failed. Try again later.</string>
@@ -1829,6 +1830,7 @@
     <string name="settings_lyrics_shared_title">Lyrics contributed</string>
     <string name="settings_lyrics_shared">Shared word-by-word lyrics</string>
     <string name="settings_lyrics_shared_note">Contributed %1$d tracks. Downloading is always on; uploading follows the cloud switch.</string>
+    <string name="settings_lyrics_qq_bracket_backing_note">Lines wrapped entirely in parentheses (…) become the backing vocal of the previous line. They start when that line ends and keep their original end time.</string>
     <string name="settings_listen_solo">Solo listening (keep room online)</string>
     <string name="settings_listen_solo_note">Keep the room online but control only this device. Your playback is not sent to the other listener, and the room keeps its current song. Turn off to sync back to the room.</string>
     <string name="settings_storage_playback_limit">Playback cache limit</string>
