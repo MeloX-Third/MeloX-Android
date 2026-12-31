@@ -43,6 +43,28 @@ internal fun selectSavedQueueEntry(
 internal fun JSONObject.savedQueueField(key: String): String? =
     optString(key).takeUnless { it.isBlank() || it == "null" }
 
+internal data class SavedQueueFlags(
+    val heartMode: Boolean,
+    val favorite: Boolean,
+    val playlistId: Long?,
+) {
+    fun writeTo(value: JSONObject) {
+        value.put("heartMode", heartMode)
+        value.put("favorite", favorite)
+        value.put("playlistId", playlistId?.takeIf { it > 0 })
+    }
+}
+
+internal fun JSONObject.savedQueueFlags(removed: Set<String>): SavedQueueFlags = SavedQueueFlags(
+    heartMode = optBoolean("heartMode", false),
+    favorite = optBoolean("favorite", false),
+    // Never infer a manual item's membership from the preceding song or a provider's numeric ID.
+    playlistId = savedQueueField("playlistId")?.toLongOrNull()?.takeIf {
+        it > 0 && it.toString() !in removed && savedQueueField("origin") == PlaybackCommands.QUEUE_ORIGIN_BASE &&
+            savedQueueField("source") == null && savedQueueField("id")?.toLongOrNull()?.let { id -> id > 0 } == true
+    },
+)
+
 internal object MeloXPlaybackQueueStore {
     private const val PREFS = "melox_playback_queue"
     private const val QUEUE = "queue"
@@ -51,17 +73,46 @@ internal object MeloXPlaybackQueueStore {
     private const val CURRENT_ID = "current_id"
     private const val CURRENT_ENTRY_ID = "current_entry_id"
 
+    /** Only for a confirmed removal of the active session's last item, never cold startup. */
+    @Synchronized
+    fun clearRemovedQueue(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(QUEUE).remove(INDEX).remove(POSITION)
+            .remove(CURRENT_ID).remove(CURRENT_ENTRY_ID).apply()
+    }
+
+    private const val REMOVED_PLAYLISTS = "removed_playlists"
+
+    // The live timeline can be saved again after a successful removal. Keep the
+    // exclusion until the timeline is replaced, without discarding its songs.
+    @Synchronized
+    fun forgetPlaylist(context: Context, playlistId: Long) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val removed = prefs.getStringSet(REMOVED_PLAYLISTS, null).orEmpty()
+        prefs.edit().putStringSet(REMOVED_PLAYLISTS, removed + playlistId.toString()).apply()
+    }
+
+    @Synchronized
     fun save(context: Context, player: androidx.media3.common.Player, flush: Boolean = false) {
         // 上游 0.6.2（8b8cf70）：冷启动 restore 流程跑完之前会观察到「空 player」，
         // 此时清库会把用户队列永久删掉 ⇒ 空队列直接返回，不再 remove。
         if (player.mediaItemCount == 0) return
         val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val removed = preferences.getStringSet(REMOVED_PLAYLISTS, null).orEmpty()
+        val stillPlaying = mutableSetOf<String>()
         val array = JSONArray()
         repeat(player.mediaItemCount) { index ->
             val item = player.getMediaItemAt(index)
             val metadata = item.mediaMetadata
             val extras = metadata.extras
             array.put(JSONObject().apply {
+                val playlistId = extras?.getLong(PlaybackCommands.PLAYLIST_ID_KEY, -1L)
+                if (playlistId != null && playlistId.toString() in removed) stillPlaying.add(playlistId.toString())
+                SavedQueueFlags(
+                    heartMode = extras?.getBoolean(PlaybackCommands.HEART_MODE_KEY) == true,
+                    favorite = extras?.getBoolean(PlaybackTrackIdentity.IsFavoriteExtra) == true,
+                    playlistId = playlistId?.takeUnless { it.toString() in removed },
+                ).writeTo(this)
                 put("id", item.mediaId)
                 put("uri", item.localConfiguration?.uri?.toString())
                 put("title", metadata.title?.toString().orEmpty())
@@ -81,6 +132,7 @@ internal object MeloXPlaybackQueueStore {
         val currentItem = player.getMediaItemAt(currentIndex)
         val editor = preferences.edit()
             .putString(QUEUE, array.toString())
+            .putStringSet(REMOVED_PLAYLISTS, stillPlaying)
             .putInt(INDEX, currentIndex)
             .putLong(POSITION, player.currentPosition.coerceAtLeast(0L))
             .putString(CURRENT_ID, currentItem.mediaId)
@@ -112,6 +164,7 @@ internal object MeloXPlaybackQueueStore {
         // A queue saved on mobile may be restored on Wi-Fi (or vice versa).
         val effective = MeloXNetworkQualityPolicy.effectiveQuality(context)
         MusicQualityRuntime.selected = effective
+        val removed = prefs.getStringSet(REMOVED_PLAYLISTS, null).orEmpty()
         val entries = mutableListOf<SavedQueueEntry>()
         val items = buildList {
             for (index in 0 until array.length()) {
@@ -120,7 +173,11 @@ internal object MeloXPlaybackQueueStore {
                 val storedUri = value.savedQueueField("uri") ?: continue
                 val entryId = value.savedQueueField("entryId") ?: java.util.UUID.randomUUID().toString()
                 val extras = Bundle().apply {
-                    value.optString("origin").takeIf(String::isNotBlank)?.let {
+                    val flags = value.savedQueueFlags(removed)
+                    putBoolean(PlaybackCommands.HEART_MODE_KEY, flags.heartMode)
+                    putBoolean(PlaybackTrackIdentity.IsFavoriteExtra, flags.favorite)
+                    flags.playlistId?.let { putLong(PlaybackCommands.PLAYLIST_ID_KEY, it) }
+                    value.savedQueueField("origin")?.let {
                         putString(PlaybackCommands.QUEUE_ORIGIN_KEY, it)
                     }
                     putInt(

@@ -62,7 +62,6 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.R
-import com.lladlam.melox.core.library.NeteasePlaylistSummary
 import com.lladlam.melox.ui.MeloXBottomContentClearance
 import com.lladlam.melox.ui.animation.meloXPageEnter
 import com.lladlam.melox.ui.animation.meloXPageExit
@@ -89,13 +88,14 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun SonifyExploreFeed(
     categories: List<String>,
-    load: suspend (String) -> List<NeteasePlaylistSummary>,
+    plugin: com.lladlam.melox.core.music.model.SourceId? = null,
+    load: suspend (String) -> List<DiscoveryCollection>,
     onCollection: (DiscoveryCollection) -> Unit,
     // 2026-12-16：AM 外观「点卡片 -> 详情页」卡片展开（与首页 / 资料库同一套）。
     hiddenArtworkCategories: Map<String, String> = emptyMap(),
     onCardBounds: ((DiscoveryCollection, PlaylistArtworkSource?, SonifyExploreCaption?) -> Unit)? = null,
 ) {
-    val data = remember { mutableStateMapOf<String, List<NeteasePlaylistSummary>>() }
+    val data = remember { mutableStateMapOf<String, List<DiscoveryCollection>>() }
     val loading = remember { mutableStateMapOf<String, Boolean>() }
     val errors = remember { mutableStateMapOf<String, String?>() }
     val scope = rememberCoroutineScope()
@@ -108,7 +108,7 @@ internal fun SonifyExploreFeed(
         errors.remove(category)
         scope.launch {
             try {
-                data[category] = load(category)
+                data[category] = load(category).distinctBy { it.key }
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
@@ -188,6 +188,10 @@ internal fun SonifyExploreFeed(
                                     collapseProgress = feedCollapse,
                                 )
                             }
+                            if (plugin != null) item("extensions") {
+                                com.lladlam.melox.ui.plugin.PluginUiEntries(com.lladlam.melox.core.plugin.PluginUiSlot.Explore, owner = plugin, groupedRows = true)
+                                if (categories.isEmpty()) Text("此音源未提供发现内容", Modifier.padding(20.dp))
+                            }
                             categories.forEach { category ->
                                 item("section-$category") {
                                     ExploreCategorySection(
@@ -223,7 +227,7 @@ internal fun SonifyExploreFeed(
 @Composable
 private fun ExploreCategorySection(
     category: String,
-    items: List<NeteasePlaylistSummary>?,
+    items: List<DiscoveryCollection>?,
     loading: Boolean,
     error: String?,
     onCollection: (DiscoveryCollection) -> Unit,
@@ -264,10 +268,10 @@ private fun ExploreCategorySection(
                 pageSize = PageSize.Fixed(cardWidth),
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 pageSpacing = 12.dp,
-                key = { items[it].id },
+                key = { items[it].key },
             ) { page ->
                 val playlist = items[page]
-                val collection = remember(playlist) { DiscoveryCollection.Netease(playlist) }
+                val collection = remember(playlist) { playlist }
                 ExploreHeroCard(
                     playlist = playlist,
                     category = category,
@@ -285,13 +289,14 @@ private fun ExploreCategorySection(
             Modifier.fillMaxWidth().height(180.dp),
             contentAlignment = Alignment.Center,
         ) { CircularProgressIndicator(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f)) }
-        error != null -> Text(error, Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+        error != null -> Text("$error · 点击重试", Modifier.clickable { onLoad() }.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+        else -> Text("暂无内容", Modifier.padding(horizontal = 20.dp))
     }
 }
 
 @Composable
 private fun ExploreHeroCard(
-    playlist: NeteasePlaylistSummary,
+    playlist: DiscoveryCollection,
     category: String,
     cardWidth: androidx.compose.ui.unit.Dp,
     compact: Boolean,
@@ -305,8 +310,8 @@ private fun ExploreHeroCard(
     hideArtwork: Boolean = false,
     onCardBounds: ((PlaylistArtworkSource?) -> Unit)? = null,
 ) {
-    PrewarmPlaylistArtworkPalette(playlist.coverUrl)
-    val artwork = rememberPlaylistArtworkAnchor(playlist.id, 16.dp)
+    PrewarmPlaylistArtworkPalette(playlist.artworkUrl)
+    val artwork = rememberPlaylistArtworkAnchor(playlist.key, 16.dp)
     Box(
         Modifier
             .width(cardWidth)
@@ -315,20 +320,20 @@ private fun ExploreHeroCard(
             .onGloballyPositioned(artwork::position)
             .clickable {
                 onCardBounds?.invoke(artwork.capture())
-                onCollection(DiscoveryCollection.Netease(playlist))
+                onCollection(playlist)
             },
     ) {
         AsyncImage(
-            model = thumbnailArtwork(playlist.coverUrl),
+            model = thumbnailArtwork(playlist.artworkUrl),
             onSuccess = { artwork.thumbnail = it.painter },
-            contentDescription = playlist.name,
+            contentDescription = playlist.title,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = if (hideArtwork) 0f else 1f },
         )
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (hideArtwork) 0f else 1f }) {
-            SonifyExploreCoverCaption(playlist.name, SonifyExploreCaption(category, compact))
+            SonifyExploreCoverCaption(playlist.title, SonifyExploreCaption(category, compact))
         }
     }
 }
@@ -374,7 +379,7 @@ internal fun SonifyExploreCoverCaption(title: String, caption: SonifyExploreCapt
 @Composable
 private fun SonifyExploreCategoryPage(
     category: String,
-    items: List<NeteasePlaylistSummary>,
+    items: List<DiscoveryCollection>,
     loading: Boolean,
     error: String?,
     onBack: () -> Unit,
@@ -511,18 +516,18 @@ private fun SonifyExploreCategoryPage(
                                 )
                             }
                         }
-                        items(items, key = { it.id }) { playlist ->
+                        items(items, key = { it.key }) { playlist ->
                             Column(
-                                Modifier.clickable { onCollection(DiscoveryCollection.Netease(playlist)) },
+                                Modifier.clickable { onCollection(playlist) },
                             ) {
                                 AsyncImage(
-                                    model = thumbnailArtwork(playlist.coverUrl),
-                                    contentDescription = playlist.name,
+                                    model = thumbnailArtwork(playlist.artworkUrl),
+                                    contentDescription = playlist.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)),
                                 )
                                 Text(
-                                    playlist.name,
+                                    playlist.title,
                                     modifier = Modifier.padding(top = 6.dp),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,

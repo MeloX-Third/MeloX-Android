@@ -234,6 +234,7 @@ class GlasmioBottomSheetState(
     fun collapseSoft() = collapse(PlayerSheetDefaults.spring())
     fun expandSoft() = expand(PlayerSheetDefaults.spring())
     fun dismiss() = settle(dismissedAnchor, PlayerSheetDefaults.spring())
+    internal fun dismissImmediately() = settle(dismissedAnchor, androidx.compose.animation.core.snap())
 
     /** Settle to the restored anchor after a manually owned state's bounds change. */
     fun relocate() = settle(targetAnchor, PlayerSheetDefaults.spring())

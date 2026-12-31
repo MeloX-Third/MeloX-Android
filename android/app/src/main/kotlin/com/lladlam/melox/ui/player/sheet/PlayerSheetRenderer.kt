@@ -5,7 +5,7 @@ import android.view.MotionEvent
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.view.RoundedCorner
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.Canvas
@@ -1422,11 +1422,14 @@ fun BottomSheet(
     // ✅ 2026-11-25 22:5x **恢复 meilox 的转场玻璃渲染层**（原本因 glasmio 缺 API 被降级跳过）。
     //   详见 `PlayerSheetGlassMorphRenderer.kt` 顶部说明：two-rate 光学阶段是 meilox 私有 API，
     //   已降级为恒 null；其余（native material / highlight / 折射 / 阴影）与 meilox 一致。
-    val transitionGlassRenderer = rememberPlayerTransitionGlassRenderer(
-        backdrop = transitionBackdrop,
-        active = active && transitionGeometryReady,
-        isDark = materialDark,
-    )
+    // Construction itself creates platform RenderEffects, even when the sheet is idle.
+    val transitionGlassRenderer = if (com.lladlam.melox.ui.glass.currentGlassCapability().blur) {
+        rememberPlayerTransitionGlassRenderer(
+            backdrop = transitionBackdrop,
+            active = active && transitionGeometryReady,
+            isDark = materialDark,
+        )
+    } else null
     val expandedCornerRadius = rememberPlayerScreenCornerRadius(layers.hostBounds)
     SideEffect { layers.updateFrozenBounds() }
     // ✅ 2026-12-08 R86：R84 加的「转场一翻 false 就补清冻结基准」（LaunchedEffect）已按用户
@@ -1558,7 +1561,7 @@ fun BottomSheet(
             //   已被用户撤销：它虽然消掉了交接跳变，但让上拉/下拉时玻璃进度与文字不同步、
             //   且用力下拉的额外下沉只有文字与控件跟随、玻璃不跟随。
             //   ⇒ 回到 meilox 同构：本层只在 `active` 期绘制，稳态玻璃由迷你栏 `GlassSurface` 负责。
-            if ((active || collapsed) && transitionGeometryReady) {
+            if (transitionGlassRenderer != null && (active || collapsed) && transitionGeometryReady) {
                 PlayerTransitionGlass(
                     layers = layers,
                     renderer = transitionGlassRenderer,
@@ -2038,17 +2041,16 @@ internal fun rememberPlayerScreenCornerRadius(hostBounds: Rect): Float {
         if (activity == null || activity.isInMultiWindowMode || activity.isInPictureInPictureMode) {
             0f
         } else {
-            val current = activity.windowManager.currentWindowMetrics.bounds
-            val maximum = activity.windowManager.maximumWindowMetrics.bounds
-            if (current.width() < maximum.width() || current.height() < maximum.height()) {
-                0f
-            } else {
-                val insets = view.rootWindowInsets
-                listOf(
-                    RoundedCorner.POSITION_TOP_LEFT, RoundedCorner.POSITION_TOP_RIGHT,
-                    RoundedCorner.POSITION_BOTTOM_LEFT, RoundedCorner.POSITION_BOTTOM_RIGHT,
-                ).mapNotNull { insets?.getRoundedCorner(it)?.radius }.maxOrNull()?.toFloat() ?: 0f
+            // WindowMetrics arrived in API 30. Older Android versions already
+            // exclude split-screen and picture-in-picture above.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val current = activity.windowManager.currentWindowMetrics.bounds
+                val maximum = activity.windowManager.maximumWindowMetrics.bounds
+                if (current.width() < maximum.width() || current.height() < maximum.height()) {
+                    return@remember 0f
+                }
             }
+            com.lladlam.melox.ui.player.meloXSystemCornerRadiusPx(view)?.first ?: 0f
         }
     }
 }

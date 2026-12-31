@@ -168,27 +168,50 @@ class NeteaseLibraryCacheTest {
     }
 
     @Test
-    fun exploreSharesFirstResponseAndRefreshesAfterSixHours() = runBlocking {
+    fun playlistDetailCacheRoundTripsSourceAndMembershipSnapshot() = runBlocking {
         val dir = tempDir()
-        val cache = NeteaseLibraryCache(dir)
-        var requests = 0
-        val first = listOf(NeteasePlaylistSummary(1, "first", null, 1, creatorName = "creator"))
-        val updated = listOf(NeteasePlaylistSummary(2, "updated", null, 1, creatorName = "creator"))
-        suspend fun fetch(): List<NeteasePlaylistSummary> {
-            requests++
-            return first
+        try {
+            val cache = NeteaseLibraryCache(dir)
+            val detail = NeteasePlaylistDetail(
+                summary = NeteasePlaylistSummary(42L, "playlist", null, 3, creatorName = "me"),
+                songs = listOf(song(3), song(1)),
+                collectionSource = "netease:playlist:42",
+                trackIds = listOf(3L, 1L, 9L),
+            )
+            cache.savePlaylistDetail(42L, detail)
+            val restored = cache.loadPlaylistDetail(42L)
+            assertEquals(detail, restored)
+        } finally {
+            dir.deleteRecursively()
         }
-        val section = async { cache.loadOrRefreshExplore("华语", load = ::fetch) }
-        val grid = async { NeteaseLibraryCache(dir).loadOrRefreshExplore("华语", load = ::fetch) }
-        assertEquals(first, section.await())
-        assertEquals(first, grid.await())
-        assertEquals(1, requests)
+    }
 
-        val file = dir.listFiles()!!.single()
-        assertTrue(file.setLastModified(System.currentTimeMillis() - 5L * 60L * 60L * 1000L))
-        assertEquals(first, cache.loadOrRefreshExplore("华语") { error("fresh cache should not refresh") })
-        assertTrue(file.setLastModified(System.currentTimeMillis() - 7L * 60L * 60L * 1000L))
-        assertEquals(updated, cache.loadOrRefreshExplore("华语") { updated })
+    @Test
+    fun concurrentExploreRefreshSharesOneRequestAndRefreshesStaleData() = runBlocking {
+        val dir = tempDir()
+        try {
+            val cache = NeteaseLibraryCache(dir)
+            var requests = 0
+            val first = listOf(NeteasePlaylistSummary(1, "first", null, 1, creatorName = "creator"))
+            val updated = listOf(NeteasePlaylistSummary(2, "updated", null, 1, creatorName = "creator"))
+            suspend fun fetch(): List<NeteasePlaylistSummary> {
+                requests++
+                return first
+            }
+            val section = async { cache.loadOrRefreshExplore("华语", load = ::fetch) }
+            val grid = async { NeteaseLibraryCache(dir).loadOrRefreshExplore("华语", load = ::fetch) }
+            assertEquals(first, section.await())
+            assertEquals(first, grid.await())
+            assertEquals(1, requests)
+
+            val file = dir.listFiles()!!.single()
+            assertTrue(file.setLastModified(System.currentTimeMillis() - 5L * 60L * 60L * 1000L))
+            assertEquals(first, cache.loadOrRefreshExplore("华语") { error("fresh cache should not refresh") })
+            assertTrue(file.setLastModified(System.currentTimeMillis() - 7L * 60L * 60L * 1000L))
+            assertEquals(updated, cache.loadOrRefreshExplore("华语") { updated })
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

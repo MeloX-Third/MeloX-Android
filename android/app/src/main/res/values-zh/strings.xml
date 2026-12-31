@@ -36,6 +36,7 @@
     <string name="search_placeholder">搜索音乐、歌手、专辑或歌单</string>
     <string name="search_clear">清空搜索</string>
     <string name="search_failed">搜索失败</string>
+    <string name="search_retry">重新搜索</string>
     <string name="search_trending">热门</string>
     <string name="search_browse">浏览</string>
     <string name="search_shuffle">随机播放</string>
@@ -169,6 +170,10 @@
     <string name="player_quality_no_params">%1$s 未提供音频详情</string>
     <string name="player_action_title">歌曲操作</string>
     <string name="player_sleep_timer">定时关闭</string>
+    <string name="player_sleep_minutes">%1$d 分钟后关闭</string>
+    <string name="player_sleep_remaining">还剩约 %1$d 分钟</string>
+    <string name="player_sleep_end_at">预计 %1$s 关闭</string>
+    <string name="player_cancel_sleep">取消定时关闭</string>
     <string name="player_add_to_playlist">添加到歌单</string>
     <string name="player_create_playlist">新建歌单</string>
     <string name="player_comments">评论</string>

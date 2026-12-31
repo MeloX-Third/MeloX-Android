@@ -127,6 +127,7 @@ class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.Pl
         indexedLocalFavoriteTracks(repository.tracks())
 
     override suspend fun setFavorite(track: MusicTrack, favorite: Boolean) {
+        require(track.id.sourceId == sourceId)
         val plugin = favoritePlugin(track)
         if (plugin == null) {
             repository.setFavorite(track.id.value, favorite)
@@ -137,6 +138,7 @@ class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.Pl
     }
 
     override suspend fun isFavorite(track: MusicTrack): Boolean {
+        require(track.id.sourceId == sourceId)
         val plugin = favoritePlugin(track)
         if (plugin != null) {
             LegacyLocalPlugin.readOrFallback {
@@ -149,7 +151,7 @@ class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.Pl
     }
 
     private fun favoritePlugin(track: MusicTrack) = LegacyLocalPlugin.favorites.let { binding ->
-        if (track.id.sourceId.builtIn != source || !binding.accepts(track.id.value)) null
+        if (!binding.accepts(track.id.value)) null
         else LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Favorites)
     }
 
@@ -210,6 +212,7 @@ class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.Pl
         page: Int,
         pageSize: Int,
     ): MusicPlaylistDetail {
+        require(playlist.id.sourceId == sourceId)
         if (isUnifiedFavorites(playlist)) {
             val tracks = MeloXUnifiedFavorites.tracks(appContext)
             return MusicPlaylistDetail(
@@ -220,7 +223,7 @@ class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.Pl
         }
         val binding = LegacyLocalPlugin.playlists
         val plugin = LegacyLocalPlugin.provider(appContext, binding, MusicCapability.Playlists)
-        if (plugin != null && playlist.id.sourceId.builtIn == source) {
+        if (plugin != null) {
             LegacyLocalPlugin.readOrFallback {
                 // Legacy callers expect the entire playlist regardless of the requested page.
                 val target = playlist.copy(id = MusicResourceId(binding.source, playlist.id.value))
@@ -251,6 +254,11 @@ class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.Pl
             memberIds = visible.map { it.second }, preservesRepeatedTracks = true)
     }
 
+    // Ordinary local playlists store bare file keys. Only unified favorites retain cross-source IDs.
+    private fun requireLocalMember(playlist: MusicPlaylistSummary, track: MusicTrack) {
+        require(playlist.id.sourceId == sourceId && track.id.sourceId == sourceId)
+    }
+
     private fun playlistPlugin(playlist: MusicPlaylistSummary, capability: MusicCapability): PluginMusicProvider? {
         if (playlist.id.sourceId.builtIn != source || isUnifiedFavorites(playlist)) return null
         return LegacyLocalPlugin.provider(appContext, LegacyLocalPlugin.playlists, capability)
@@ -264,16 +272,18 @@ class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.Pl
             MeloXUnifiedFavorites.set(appContext, track, true)
             return
         }
+        requireLocalMember(playlist, track)
         val plugin = playlistPlugin(playlist, MusicCapability.PlaylistWrite)
-        if (plugin != null && track.id.sourceId.builtIn == source &&
-            repository.track(track.id.value) != null && repository.playlists().any { it.id == playlist.id.value }) {
+        if (plugin != null) {
             plugin.addTrackToPlaylist(track.copy(id = MusicResourceId(plugin.sourceId, track.id.value)), playlist.forPlugin(plugin))
             return
         }
         repository.transaction {
             val current = repository.playlists().firstOrNull { it.id == playlist.id.value }
-                ?: LocalPlaylist(playlist.id.value, playlist.title)
-            repository.savePlaylist(current.withTrack(track.id.value))
+                ?: error("本地歌单已不存在，请刷新后重试")
+            check(repository.track(track.id.value) != null) { "本地歌曲记录不存在" }
+            val updated = current.withTrack(track.id.value)
+            if (updated !== current) repository.savePlaylist(updated)
         }
     }
 
@@ -320,6 +330,7 @@ class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.Pl
     override val allowsTrackReorderWithoutMembers = true
 
     override suspend fun deletePlaylist(playlist: MusicPlaylistSummary) {
+        require(playlist.id.sourceId == sourceId)
         if (isUnifiedFavorites(playlist)) return
         val plugin = playlistPlugin(playlist, MusicCapability.PlaylistDelete)
         if (plugin != null && repository.playlists().any { it.id == playlist.id.value }) {
@@ -330,6 +341,7 @@ class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.Pl
     }
 
     override suspend fun renamePlaylist(playlist: MusicPlaylistSummary, name: String) {
+        require(playlist.id.sourceId == sourceId)
         if (isUnifiedFavorites(playlist)) return
         val plugin = playlistPlugin(playlist, MusicCapability.PlaylistRename)
         if (plugin != null && name.isNotBlank() && name == name.trim() && name.length <= 4096 &&
@@ -349,8 +361,9 @@ class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.Pl
             MeloXUnifiedFavorites.set(appContext, track, false)
             return
         }
+        requireLocalMember(playlist, track)
         val plugin = playlistPlugin(playlist, MusicCapability.PlaylistRemoveMember)
-        if (plugin != null && track.id.sourceId.builtIn == source && track.id.value.length <= 1024 &&
+        if (plugin != null && track.id.value.length <= 1024 &&
             repository.playlists().firstOrNull { it.id == playlist.id.value }?.trackKeys?.count { it == track.id.value } == 1) {
             plugin.removePlaylistMember(playlist.forPlugin(plugin), track.id.value)
             return
@@ -405,8 +418,9 @@ class LocalProvider(context: Context) : com.lladlam.melox.core.music.provider.Pl
             MeloXUnifiedFavorites.reorder(appContext, track, newIndex)
             return
         }
+        requireLocalMember(playlist, track)
         val plugin = playlistPlugin(playlist, MusicCapability.PlaylistReorder)
-        if (plugin != null && track.id.sourceId.builtIn == source) {
+        if (plugin != null) {
             val keys = repository.playlists().firstOrNull { it.id == playlist.id.value }?.trackKeys
             if (keys != null && track.id.value in keys && keys.size == keys.toSet().size) {
                 val remaining = keys.filterNot { it == track.id.value }

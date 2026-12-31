@@ -6,6 +6,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProviderDownloadIndexCodecTest {
+    @get:org.junit.Rule val privateFiles = org.junit.rules.TemporaryFolder()
+
+    private val keyA = ProviderDownloadIndexCodec.key("local", "a")
+    private val pathA = "a".repeat(64) + ".mp3"
+    private fun privateRow() = JSONObject().put("source", "local").put("id", "a")
+        .put("fileName", pathA).put("storageUri", "").put("future", 42)
+    private fun missing(rows: JSONArray) = ProviderDownloadIndexCodec.missingPrivateRow(rows, keyA, privateFiles.root)
+
+    @Test fun retryOfMissingFileRetainsOriginalRowUntilSuccessfulReplacement() {
+        val rows = JSONArray().put(privateRow())
+        val before = rows.toString()
+        val claim = requireNotNull(missing(rows))
+        assertTrue(ProviderDownloadIndexCodec.canPublish(rows, keyA, pathA, claim))
+        assertEquals(before, rows.toString())
+        privateFiles.newFile(pathA)
+        assertNull(missing(rows))
+        assertTrue(ProviderDownloadIndexCodec.canPublish(JSONArray(before), keyA, pathA, claim))
+        val update = privateRow().apply { remove("future"); put("byteCount", 7) }
+        val saved = ProviderDownloadIndexCodec.merge(rows, JSONArray().put(update), emptySet())
+        assertEquals(1, saved.length())
+        assertEquals(42, saved.getJSONObject(0).getInt("future"))
+        assertEquals(7, saved.getJSONObject(0).getInt("byteCount"))
+    }
+
+    @Test fun retryNeverAdoptsExternalAmbiguousUnknownOrDeletingRows() {
+        fun row() = JSONArray().put(privateRow())
+        assertNull(missing(JSONArray().put(privateRow().put("storageUri", "content://documents/1"))))
+        assertNull(missing(JSONArray().put(privateRow().put(ProviderDownloadTaskStore.DELETE_FIELD, "pending"))))
+        assertNull(missing(JSONArray().put(privateRow().put("fileName", "../not-ours"))))
+        assertNull(missing(row().put(privateRow())))
+        assertNull(missing(row().put(privateRow().put("id", "b"))))
+        assertNull(missing(row().put("opaque")))
+    }
+
+    @Test fun retryRechecksOwnerAndFormatChangeAgainstLatestGeneration() {
+        val rows = JSONArray().put(privateRow())
+        val claim = requireNotNull(missing(rows))
+        val other = "b".repeat(64) + ".ogg"
+        assertTrue(ProviderDownloadIndexCodec.canPublish(rows, keyA, other, claim))
+        rows.put(privateRow().put("id", "b").put("fileName", other))
+        assertFalse(ProviderDownloadIndexCodec.canPublish(rows, keyA, other, claim))
+        rows.getJSONObject(0).put("downloadedAt", 99)
+        assertFalse(ProviderDownloadIndexCodec.canPublish(rows, keyA, pathA, claim))
+        assertFalse(ProviderDownloadIndexCodec.canPublish(rows, keyA, pathA, null))
+        assertFalse(ProviderDownloadIndexCodec.canPublish(JSONArray(), keyA, pathA, claim))
+        assertTrue(ProviderDownloadIndexCodec.canPublish(JSONArray(), keyA, pathA, null))
+    }
+
     @Test fun futureRowsAndFieldsSurviveUpdatingAnotherSourceWithSameResourceId() {
         val old = JSONArray("""[{"source":"plugin:org.example.one","id":"same","title":"Old","future":{"keep":true}},
             {"source":"future:unsupported","id":"same","opaque":[1,2]},"opaque-row",

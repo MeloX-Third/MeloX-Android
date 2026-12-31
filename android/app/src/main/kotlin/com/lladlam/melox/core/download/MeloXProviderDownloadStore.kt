@@ -232,8 +232,9 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         }
         val idKey = key(track.id)
         // An unreadable recorded document is not playable, but it still owns this ID.
-        if (idKey in removedIndexKeys || recordsByKey.containsKey(idKey) || jobs.containsKey(idKey)) return
-        if (completedDownloadsBytes() >= MAX_COMPLETED_DOWNLOAD_BYTES) {
+        val existing = recordsByKey[idKey]
+        if (idKey in removedIndexKeys || jobs.containsKey(idKey) || existing?.storageUri != null || isDownloaded(track.id)) return
+        if (completedDownloadsBytes() - (existing?.byteCount ?: 0L) >= MAX_COMPLETED_DOWNLOAD_BYTES) {
             downloadErrors[idKey] = "下载存储已满，请先删除部分下载"
             return
         }
@@ -251,6 +252,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             var publishedUri: Uri? = null
             var publishedRecord: MeloXProviderDownloadedSong? = null
             var ownedOutput: File? = null
+            var missingRow: String? = null
             var indexCommitted = false
             var accountScope = expectedAccountScope
             try {
@@ -274,8 +276,18 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                 }
                 downloadSlots.acquire()
                 acquired = true
-                val (playable, destination, current) = resolveAndDownload(track, quality, provider, accountScope)
-                ownedOutput = destination
+                // A private file may disappear after restore, or before it (raw index only).
+                // Keep the row on disk until writeIndex atomically merges its replacement.
+                missingRow = ProviderDownloadIndexCodec.missingPrivateRow(readRawIndex(), idKey, directory)
+                if (existing != null) {
+                    check(missingRow != null) { "PERSISTENCE_FAILED" }
+                    withContext(Dispatchers.Main.immediate) {
+                        if (recordsByKey.remove(idKey, existing)) downloads.remove(existing)
+                    }
+                }
+                val (playable, destination, current) = resolveAndDownload(track, quality, provider, accountScope, missingRow) {
+                    ownedOutput = it
+                }
                 check(current() && downloadAccountScope(track.id) == accountScope) { "DOWNLOAD_ACCOUNT_CHANGED" }
                 check(completedDownloadsBytes() + destination.length() <= MAX_COMPLETED_DOWNLOAD_BYTES) {
                     "下载存储已满，请先删除部分下载"
@@ -321,7 +333,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                         downloads.removeAll { key(it.track.id) == idKey }
                         downloads += record
                     }
-                    writeIndex(record)
+                    writeIndex(record, missingRow)
                     indexCommitted = true
                     if (publishedUri != null) destination.delete()
                 }
@@ -336,7 +348,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                             if (recordsByKey.remove(idKey, record)) downloads.removeAll { key(it.track.id) == idKey }
                         }
                     }
-                    if (!indexCommitted) ownedOutput?.let { discardUncommittedOutput(it, idKey) }
+                    if (!indexCommitted) ownedOutput?.let { discardUncommittedOutput(it, idKey, missingRow) }
                     if (!indexCommitted) publishedUri?.let { DownloadFolderStorage.delete(app, it) }
                     val removed = runCatching { taskStore.remove(track.id, attempt.revision) }.isSuccess
                     withContext(Dispatchers.Main.immediate) {
@@ -352,7 +364,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                         if (recordsByKey.remove(idKey, record)) downloads.removeAll { key(it.track.id) == idKey }
                     }
                 }
-                if (!indexCommitted) ownedOutput?.let { discardUncommittedOutput(it, idKey) }
+                if (!indexCommitted) ownedOutput?.let { discardUncommittedOutput(it, idKey, missingRow) }
                 val code = if (saved) com.lladlam.melox.core.plugin.PluginErrors.code(failure) else "PERSISTENCE_FAILED"
                 val persisted = runCatching { taskStore.save(ProviderDownloadTaskStore.Task(track, quality, attempt.revision, code, accountScope)) }.isSuccess
                 withContext(Dispatchers.Main.immediate) {
@@ -395,9 +407,9 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         for (extension in listOf("mp3", "m4a", "ogg", "audio")) PluginDownloadTransfer.clear(File(directory, "${digest(idKey)}.$extension"))
     }
 
-    private fun discardUncommittedOutput(file: File, key: String) {
+    private fun discardUncommittedOutput(file: File, key: String, missingRow: String?) {
         // No directory sweep. Only the actual output of this operation can be discarded.
-        if (runCatching { ProviderDownloadIndexCodec.unclaimed(readRawIndex(), key, file.name) }.getOrDefault(false)) {
+        if (runCatching { ProviderDownloadIndexCodec.canPublish(readRawIndex(), key, file.name, missingRow) }.getOrDefault(false)) {
             file.delete()
         }
     }
@@ -409,7 +421,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
     )
 
     private suspend fun resolveAndDownload(track: MusicTrack, quality: AudioQualityTier,
-        provider: MusicProvider, accountScope: String?): ReceivedAudio {
+        provider: MusicProvider, accountScope: String?, missingRow: String?, onPromoted: (File) -> Unit): ReceivedAudio {
         var retried = false
         var nativeJellyfinOnly = false
         while (true) {
@@ -450,7 +462,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     (playable.nativeMediaCurrent == null || downloadAccountScope(track.id) == accountScope)
             }
             val destination = File(directory, "${digest(key(track.id))}.${extensionFor(playable.format)}")
-            check(!destination.exists() && ProviderDownloadIndexCodec.unclaimed(readRawIndex(),key(track.id),destination.name)) {
+            check(!destination.exists() && ProviderDownloadIndexCodec.canPublish(readRawIndex(), key(track.id), destination.name, missingRow)) {
                 "PERSISTENCE_FAILED"
             }
             val job = kotlinx.coroutines.currentCoroutineContext()[Job]!!
@@ -477,6 +489,8 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
                     // Keep the legacy file/index key. Only the selected plugin may open its credentialed URL.
                     download(track.id, playable, destination, transport, quality,
                         if (selected == null && playable.nativeMediaCurrent == null) accountScope else null, { job.isActive && current() }, onProgress)
+                    // Hand off cleanup before runInterruptible can throw on cancellation.
+                    onPromoted(destination)
                 }
                 check(current()) { "DOWNLOAD_ACCOUNT_CHANGED" }
                 return ReceivedAudio(playable, destination, current)
@@ -539,23 +553,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             check(plugin == null || spotifyFile != null || (uri.scheme == "content" && plugin.localPlayback(id.value) == uri)) { "PERMISSION_DENIED" }
             check(active()) { "CANCELLED" }
             val input = spotifyFile?.inputStream() ?: app.contentResolver.openInputStream(uri) ?: error("NOT_FOUND")
-            input.use {
-                destination.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var received = 0L
-                    onProgress(0L, null)
-                    while (true) {
-                        check(active() && !Thread.currentThread().isInterrupted) { "CANCELLED" }
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        received += count
-                        check(received <= MAX_COMPLETED_DOWNLOAD_BYTES) { "DOWNLOAD_FAILED" }
-                        output.write(buffer, 0, count)
-                    }
-                    check(received > 0) { "DOWNLOAD_FAILED" }
-                    onProgress(received, received)
-                }
-            }
+            copyProviderLocalAudio(input, destination, MAX_COMPLETED_DOWNLOAD_BYTES, active, onProgress)
             return
         }
         PluginMediaFormats.check(resolution.url, resolution.format)
@@ -637,7 +635,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
         }
     }.getOrDefault(emptyList())
 
-    private fun writeIndex(record: MeloXProviderDownloadedSong) = synchronized(indexLock) {
+    private fun writeIndex(record: MeloXProviderDownloadedSong, missingRow: String?) = synchronized(indexLock) {
         val array = JSONArray()
         run {
             val track = record.track
@@ -660,7 +658,7 @@ class MeloXProviderDownloadStore private constructor(context: Context) {
             })
         }
         metadata.update(ProviderDownloadFiles.Part.Index) { previous ->
-            check(ProviderDownloadIndexCodec.unclaimed(previous,key(record.track.id),record.fileName)) { "PERSISTENCE_FAILED" }
+            check(ProviderDownloadIndexCodec.canPublish(previous, key(record.track.id), record.fileName, missingRow)) { "PERSISTENCE_FAILED" }
             ProviderDownloadIndexCodec.merge(previous, array, emptySet())
         }
     }

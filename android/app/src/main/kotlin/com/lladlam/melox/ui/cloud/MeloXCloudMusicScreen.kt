@@ -1,5 +1,7 @@
 package com.lladlam.melox.ui.cloud
 
+import com.lladlam.melox.ui.glass.MeloXLocalFilterField
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.lladlam.melox.ui.state.rememberRetainedPageState
 
@@ -29,7 +31,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,7 +51,6 @@ import coil3.compose.AsyncImage
 import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
-import com.lladlam.melox.core.network.MeloXCloudPage
 import com.lladlam.melox.core.network.MeloXCloudSong
 import com.lladlam.melox.core.network.NeteaseUniversalSearchClient
 import com.lladlam.melox.playback.PlaybackCommands
@@ -66,11 +66,13 @@ import com.lladlam.melox.ui.glass.MeloXIosTopBar
 import com.lladlam.melox.ui.glass.meloXContentSurface
 import com.lladlam.melox.ui.glass.meloXLiquidButton
 import com.lladlam.melox.ui.meloXEdgeOverscrollHaptic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private const val CloudPageSize = 100
-private const val CloudMaximumPages = 100
 
 @Composable
 fun MeloXCloudMusicScreen(
@@ -83,95 +85,83 @@ fun MeloXCloudMusicScreen(
         NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app)
     }
     val scope = rememberCoroutineScope()
-    var values by rememberRetainedPageState { mutableStateOf<List<MeloXCloudSong>>(emptyList()) }
+    var cloud by rememberRetainedPageState { mutableStateOf<CloudSongs?>(null) }
+    val values = cloud?.page?.values.orEmpty()
+    val hasMore = cloud?.page?.hasMore == true
+    val quota = cloud?.page?.let { page ->
+        if (page.maxBytes > 0L) {
+            stringResource(R.string.cloud_song_count, formatBytes(page.usedBytes), formatBytes(page.maxBytes), page.totalCount)
+        } else {
+            stringResource(R.string.cloud_song_total, page.totalCount)
+        }
+    }.orEmpty()
+    val pageLock = remember { Mutex() }
+    var pendingPlay by remember { mutableStateOf<CloudPlayRequest?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
     var searchingRemaining by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var loadMoreError by remember { mutableStateOf<String?>(null) }
-    var quota by rememberSaveable { mutableStateOf("") }
-    var totalCount by rememberSaveable { mutableIntStateOf(0) }
-    var usedBytes by rememberSaveable { mutableLongStateOf(0L) }
-    var maxBytes by rememberSaveable { mutableLongStateOf(0L) }
-    var hasMore by rememberSaveable { mutableStateOf(false) }
-    var nextOffset by rememberSaveable { mutableIntStateOf(0) }
     var searchReloadToken by remember { mutableIntStateOf(0) }
     var pendingDelete by remember { mutableStateOf<MeloXCloudSong?>(null) }
     var uploading by remember { mutableStateOf(false) }
     var uploadProgress by remember { mutableStateOf<Float?>(null) }
     var uploadError by remember { mutableStateOf<String?>(null) }
 
-    fun applyPage(page: MeloXCloudPage, append: Boolean) {
-        values = if (append) {
-            (values + page.values).distinctBy(MeloXCloudSong::id)
-        } else {
-            page.values
-        }
-        totalCount = page.totalCount
-        usedBytes = page.usedBytes
-        maxBytes = page.maxBytes
-        hasMore = page.hasMore
-        nextOffset = values.size
-        quota = if (page.maxBytes > 0L) {
-            app.getString(R.string.cloud_song_count, formatBytes(usedBytes), formatBytes(maxBytes), totalCount)
-        } else {
-            app.getString(R.string.cloud_song_total, totalCount)
-        }
-    }
-
     suspend fun refresh() {
         if (loading) return
+        pendingPlay = null
         loading = true
         error = null
         loadMoreError = null
-        runCatching { client.cloudSongs(limit = CloudPageSize, offset = 0) }
-            .onSuccess {
-                applyPage(it, append = false)
-                if (query.isNotBlank()) searchReloadToken++
-            }
-            .onFailure { error = it.message ?: app.getString(R.string.cloud_load_failed) }
-        loading = false
+        try {
+            val first = client.cloudSongs(limit = CloudPageSize, offset = 0)
+            cloud = CloudSongs.first(first)
+            if (query.isNotBlank()) searchReloadToken++
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = failure.message ?: app.getString(R.string.cloud_load_failed)
+        } finally {
+            loading = false
+        }
     }
 
-    suspend fun loadMore() {
-        if (loading || loadingMore || searchingRemaining || !hasMore) return
-        loadingMore = true
-        loadMoreError = null
-        runCatching { client.cloudSongs(limit = CloudPageSize, offset = nextOffset) }
-            .onSuccess { page ->
-                if (page.values.isEmpty()) {
-                    hasMore = false
-                } else {
-                    applyPage(page, append = true)
-                }
-            }
-            .onFailure { loadMoreError = it.message ?: app.getString(R.string.cloud_load_failed) }
-        loadingMore = false
-    }
-
-    suspend fun loadRemainingForSearch() {
-        if (searchingRemaining || !hasMore) return
-        searchingRemaining = true
+    // Scroll, search and playback share one cursor. A waiting caller resumes from the
+    // latest committed page, never from the list captured by a previous composition.
+    suspend fun loadPages(all: Boolean): CloudSongs? = pageLock.withLock {
+        val start = cloud ?: return@withLock null
+        if (loading || (!all && !start.page.hasMore)) return@withLock null
+        loadingMore = !all
+        searchingRemaining = all && start.page.hasMore
         loadMoreError = null
         try {
-            var pages = 0
-            while (hasMore && pages < CloudMaximumPages) {
-                val page = runCatching {
-                    client.cloudSongs(limit = CloudPageSize, offset = nextOffset)
-                }.getOrElse { failure ->
-                    loadMoreError = failure.message ?: app.getString(R.string.cloud_load_failed)
-                    break
-                }
-                if (page.values.isEmpty()) {
-                    hasMore = false
-                    break
-                }
-                applyPage(page, append = true)
-                pages++
-            }
+            start.loadMore(
+                all = all,
+                fetch = { offset ->
+                    val before = cloud
+                    val page = client.cloudSongs(limit = CloudPageSize, offset = offset)
+                    // A refresh or deletion supersedes any outstanding page.
+                    if (loading || cloud !== before) throw CancellationException()
+                    page
+                },
+                publish = { cloud = it },
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            loadMoreError = failure.message ?: app.getString(R.string.cloud_load_failed)
+            null
         } finally {
+            loadingMore = false
             searchingRemaining = false
+        }
+    }
+
+    fun play(selected: MeloXCloudSong) {
+        if (!loading) {
+            pendingPlay = CloudPlayRequest(PlaybackCommands.queueRequests.begin(), query.trim(), selected.id)
         }
     }
 
@@ -205,7 +195,22 @@ fun MeloXCloudMusicScreen(
     LaunchedEffect(normalizedQuery, searchReloadToken) {
         if (normalizedQuery.isEmpty()) return@LaunchedEffect
         delay(300)
-        loadRemainingForSearch()
+        if (pendingPlay == null) loadPages(all = true)
+    }
+
+    val request = pendingPlay
+    LaunchedEffect(request, normalizedQuery) {
+        if (request == null) return@LaunchedEffect
+        try {
+            if (request.query != normalizedQuery) return@LaunchedEffect
+            val complete = loadPages(all = true) ?: return@LaunchedEffect
+            if (pendingPlay != request) return@LaunchedEffect
+            request.playIfCurrent(complete, query, PlaybackCommands.queueRequests::current) { songs, index ->
+                PlaybackCommands.playQueue(context, songs, songs[index].id, selectedOccurrence = index)
+            }
+        } finally {
+            if (pendingPlay == request) pendingPlay = null
+        }
     }
 
     uploadError?.let { message ->
@@ -258,20 +263,9 @@ fun MeloXCloudMusicScreen(
                             scope.launch {
                                 runCatching { client.deleteCloudSong(target.id) }
                                     .onSuccess {
-                                        values = values.filterNot { it.id == target.id }
-                                        totalCount = (totalCount - 1).coerceAtLeast(0)
-                                        nextOffset = values.size
-                                        usedBytes = (usedBytes - target.fileSize).coerceAtLeast(0L)
-                                        quota = if (maxBytes > 0L) {
-                                            app.getString(
-                                                R.string.cloud_song_count,
-                                                formatBytes(usedBytes),
-                                                formatBytes(maxBytes),
-                                                totalCount,
-                                            )
-                                        } else {
-                                            app.getString(R.string.cloud_song_total, totalCount)
-                                        }
+                                        pendingPlay = null
+                                        cloud = cloud?.without(target)
+                                        if (query.isNotBlank()) searchReloadToken++
                                     }
                                     .onFailure { error = it.message ?: app.getString(R.string.cloud_delete_failed) }
                             }
@@ -284,13 +278,7 @@ fun MeloXCloudMusicScreen(
         }
     }
 
-    val displayed = remember(values, normalizedQuery) {
-        if (normalizedQuery.isEmpty()) values else values.filter {
-            listOf(it.song.name, it.song.artists, it.song.album).any { text ->
-                text.contains(normalizedQuery, ignoreCase = true)
-            }
-        }
-    }
+    val displayed = remember(values, normalizedQuery) { cloud?.matching(normalizedQuery).orEmpty() }
 
     Column(if (embedded) modifier.fillMaxWidth() else modifier.fillMaxSize()) {
         if (embedded) {
@@ -325,7 +313,13 @@ fun MeloXCloudMusicScreen(
                 )
             }
         }
-        Box(
+        if (!embedded) {
+            var input by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(query)) }
+            MeloXLocalFilterField(input, { value ->
+                input = value
+                query = value.text
+            }, stringResource(R.string.cloud_search), Modifier.padding(horizontal = 18.dp))
+        } else Box(
             Modifier.padding(horizontal = 18.dp).fillMaxWidth().meloXLiquidButton(
                 shape = RoundedCornerShape(22.dp),
                 surfaceColor = MaterialTheme.colorScheme.onBackground.copy(alpha = .055f),
@@ -352,8 +346,8 @@ fun MeloXCloudMusicScreen(
                 cloudListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
             }.collect { lastVisible ->
                 val totalItems = cloudListState.layoutInfo.totalItemsCount
-                if (!isSearching && hasMore && lastVisible >= totalItems - 4) {
-                    loadMore()
+                if (!isSearching && hasMore && !searchingRemaining && lastVisible >= totalItems - 4) {
+                    loadPages(all = false)
                 }
             }
         }
@@ -420,10 +414,11 @@ fun MeloXCloudMusicScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    if (isSearching) {
-                                        stringResource(R.string.cloud_search_results, displayed.size)
-                                    } else {
-                                        quota
+                                    when {
+                                        pendingPlay != null -> stringResource(R.string.melox_state_loading)
+                                        loadMoreError != null -> loadMoreError.orEmpty()
+                                        isSearching -> stringResource(R.string.cloud_search_results, displayed.size)
+                                        else -> quota
                                     },
                                     modifier = Modifier.weight(1f),
                                     fontSize = 12.sp,
@@ -433,13 +428,7 @@ fun MeloXCloudMusicScreen(
                                     if (isSearching) stringResource(R.string.cloud_play_search_results) else stringResource(R.string.cloud_play_all),
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.clickable {
-                                        PlaybackCommands.playQueue(
-                                            context,
-                                            displayed.map(MeloXCloudSong::song),
-                                            displayed.first().song.id,
-                                        )
-                                    }.padding(8.dp),
+                                    modifier = Modifier.clickable(enabled = !loading) { play(displayed.first()) }.padding(8.dp),
                                 )
                             }
                         }
@@ -454,9 +443,7 @@ fun MeloXCloudMusicScreen(
                                     color = MaterialTheme.colorScheme.error,
                                 ) { pendingDelete = item },
                             ),
-                            onClick = {
-                                PlaybackCommands.playQueue(context, displayed.map(MeloXCloudSong::song), item.song.id)
-                            },
+                            onClick = { play(item) },
                             onLongClick = null,
                         ) {
                             CloudSongRow(item, onDelete = { pendingDelete = item })
@@ -492,7 +479,7 @@ fun MeloXCloudMusicScreen(
                                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.size(8.dp))
                                 Text(
-                                    stringResource(R.string.cloud_searching_all),
+                                    stringResource(if (isSearching) R.string.cloud_searching_all else R.string.melox_state_loading),
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = .5f),
                                 )
@@ -524,7 +511,7 @@ fun MeloXCloudMusicScreen(
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(top = 8.dp).clickable {
                                         scope.launch {
-                                            if (isSearching) loadRemainingForSearch() else loadMore()
+                                            loadPages(all = isSearching)
                                         }
                                     },
                                 )

@@ -68,6 +68,7 @@ object ProviderPlaybackCommands {
         // 换到 QQ / 酷狗 / B站 等源播放即视为离开心动队列，档位同步退出。
         // 部分页面（资料库本地/云端、搜索结果）直接走本入口、不经 PlaybackCommands.playQueue，
         // 所以这里必须单独清一次（重复调用是幂等的）。
+        val request = PlaybackCommands.queueRequests.begin()
         MeloXPlaybackModePreferences.exitHeartMode(appContext)
         val originalSelection = selectedIndex?.let { it.takeIf { index -> index in tracks.indices } ?: 0 }
         val playableTracks = if (tracks.any { it.id.sourceId.builtIn == null }) {
@@ -113,7 +114,7 @@ object ProviderPlaybackCommands {
             track.toMediaItem(
                 neteaseQuality = neteaseQuality,
                 qualityTier = qualityTier,
-                originalIndex = index,
+                originalIndex = tracks.playbackSourceIndex(index),
             )
         }
         val token = SessionToken(
@@ -126,6 +127,10 @@ object ProviderPlaybackCommands {
             {
                 runCatching {
                     val controller = future.get()
+                    if (!PlaybackCommands.queueRequests.current(request)) {
+                        controller.release()
+                        return@addListener
+                    }
                     // One controller ownership path for both legacy MeloX UI actions
                     // and provider-backed queues. Existing UI can add/play-next
                     // without knowing which service owns the track.
@@ -182,7 +187,7 @@ object ProviderPlaybackCommands {
         startPositionMs: Long = C.TIME_UNSET,
         onFailure: ((Throwable) -> Unit)? = null,
     ) {
-        val queue = if (shuffle) tracks.shuffled() else tracks
+        val queue = if (shuffle) tracks.shuffledForPlayback() else tracks
         dispatchQueue(context, queue, selectedIndex = null, startPositionMs, onFailure)
     }
 

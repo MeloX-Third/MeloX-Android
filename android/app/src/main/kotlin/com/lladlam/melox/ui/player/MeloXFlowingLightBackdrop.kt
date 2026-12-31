@@ -7,6 +7,8 @@ import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +61,15 @@ import kotlinx.coroutines.withContext
 import kotlin.math.cos
 import kotlin.math.sin
 
+/** Shared saturation math for CPU, GPU and prewarm paths. */
+internal fun flowingLightBaseSaturation(userSaturation: Float, pauseScale: Float): Float =
+    (userSaturation.coerceIn(0f, 2f) * pauseScale.coerceIn(0f, 1f)).coerceIn(0f, 2f)
+
+internal fun flowingLightSaturationWithBoost(baseSaturation: Float, boost: Float): Float {
+    val base = baseSaturation.coerceIn(0f, 2f)
+    return (base + (2f - base) * boost.coerceIn(0f, 1f)).coerceIn(0f, 2f)
+}
+
 @Composable
 internal fun MeloXBlurredArtworkBackdrop(
     artworkUrl: String?,
@@ -91,7 +102,7 @@ internal fun MeloXBlurredArtworkBackdrop(
     val context = LocalContext.current
     val artworkModel = remember(context, artworkUrl, cheap) {
         val size = if (cheap) 64 else 320
-        ImageRequest.Builder(context).data(artworkUrl).size(size, size).crossfade(220).build()
+        ImageRequest.Builder(context).data(artworkUrl).size(size, size).crossfade(120).build()
     }
     // 🔴 2026-11-24 16:0x（对照 meilox `FluidBackground.kt:177-186`）：
     //   无专辑/加载失败时，meilox 在网格位置画**不透明** `Color(0xFF606060)`
@@ -206,7 +217,7 @@ internal fun MeloXLyricsArtworkBackdrop(
     val latestIsPlaying by rememberUpdatedState(isPlaying)
     val elapsedWhilePlayingMs = remember(artworkUrl) { mutableLongStateOf(0L) }
     val artworkModel = remember(context, artworkUrl) {
-        ImageRequest.Builder(context).data(artworkUrl).size(384, 384).crossfade(220).build()
+        ImageRequest.Builder(context).data(artworkUrl).size(384, 384).crossfade(120).build()
     }
 
     // The source implementation invalidates its Canvas roughly every 42ms
@@ -215,7 +226,8 @@ internal fun MeloXLyricsArtworkBackdrop(
     // A track change must keep redrawing briefly even while paused: the lyric
     // control surface samples this recorded layer, and a layer that stops
     // drawing keeps the previous track in the blurred controls.
-    val settleUntilMs = remember(artworkUrl) { SystemClock.elapsedRealtime() + 1_600L }
+    // 换封面后继续绘制片刻，暂停时也能更新取色，让背景跟上封面切换。
+    val settleUntilMs = remember(artworkUrl) { SystemClock.elapsedRealtime() + 800L }
     LaunchedEffect(planeCount, artworkUrl, backgroundFrameRate, appInForeground) {
         var previousFrameAt = SystemClock.elapsedRealtime()
         while (true) {
@@ -396,10 +408,24 @@ internal fun MeloXFlowingLightBackdrop(
         } else {
             0f
         }
-    // Base values stay the cache/retention key; only the rendered values ramp.
-    val baseSaturation = MeloXSettingsRuntime.flowingLightSaturation.coerceIn(0f, 2f)
+    // Keep the user preference as the cache key, but lower only the rendered
+    // saturation while paused. The animation is deliberately state-driven so
+    // pause/resume cannot produce a one-frame chroma jump.
+    val userSaturation = MeloXSettingsRuntime.flowingLightSaturation.coerceIn(0f, 2f)
+    val pauseSaturationScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else .75f,
+        animationSpec = tween(360),
+        label = "flowing-light-pause-saturation",
+    )
+    val baseSaturation = flowingLightBaseSaturation(userSaturation, pauseSaturationScale)
+    val latestBaseSaturation = rememberUpdatedState(baseSaturation)
     val baseSpeed = MeloXSettingsRuntime.flowingLightSpeed.coerceIn(.25f, 2f)
-    fun saturationFor(boost: Float) = baseSaturation + (2f - baseSaturation) * boost
+    fun saturationFor(boost: Float): Float {
+        // Canvas/GPU draws can run after the composition that created this
+        // lambda. Read the animated pause target at draw time so both paths
+        // observe the same 25% desaturation ramp.
+        return flowingLightSaturationWithBoost(latestBaseSaturation.value, boost)
+    }
     fun speedFor(boost: Float) = baseSpeed + (2f - baseSpeed) * boost
     val renderingQuality = MeloXSettingsRuntime.lyricRenderingQuality
     val backgroundFrameRate = MeloXSettingsRuntime.lyricBackgroundFrameRate.coerceIn(15, 60)
@@ -410,11 +436,7 @@ internal fun MeloXFlowingLightBackdrop(
     // ⚠ 帧指标监听挂在**背景宿主**（`MeloXPlayerBackgroundLayer`）上，不在这里：
     //   自动降级后宿主会把流光换成静态模糊封面，这条 composable 就不再组合了，
     //   监听若挂在这里，Activity 重建后永远不会被重新挂上。
-    val meshWidth = when (renderingQuality) {
-        MeloXLyricsRenderingQuality.Low -> 24
-        MeloXLyricsRenderingQuality.Balanced -> 32
-        MeloXLyricsRenderingQuality.High -> 48
-    }
+    val meshWidth = meloXFlowingLightMeshWidth(renderingQuality)
     val meshHeight = meshWidth * 23 / 10
     fun createGpuShader(): MeloXFlowingLightShader? =
         // 「打开就闪退且无日志」的 ColorOS 系机型走 CPU 网格：AGSL 编译失败在部分
@@ -497,7 +519,6 @@ internal fun MeloXFlowingLightBackdrop(
     LaunchedEffect(retained, meshBitmaps, meshImages, artworkUrl) {
         if (hasRetainedPixels) return@LaunchedEffect
         val snapshot = retained ?: return@LaunchedEffect
-        val pixels = snapshot.pixels ?: return@LaunchedEffect
         // ★★ 2026-12-10 冷启动暂停态「背景蓝紫锁死」根因修复：
         //   prewarm 在 `sources.isEmpty()`(url=null) 或取色失败时都会得到 `Fallback`
         //   调色板，并照样 `fillFlowingMeshPixels` 生成一份**蓝紫像素** `publish` 进 store。
@@ -512,25 +533,33 @@ internal fun MeloXFlowingLightBackdrop(
         //   ⇒ 修法：**Fallback 调色板快照一律不 latch/不上屏**（它就是"取色失败占位"，
         //     绝不该抢先把蓝紫像素钉上屏；真无封面时 drawBehind 有黑兜底，不需要蓝紫）。
         //     跳过 latch 后取色恢复真色 ⇒ 渲染循环的网格动画正常接管重画 ⇒ 背景正确。
-        //   identity 比较（`===`）安全：`combinedWith` 全失败 / prewarm 空 sources 都返回
-        //   Fallback 单例，任一真成功才返回独立实例。
+        //     identity 比较（`===`）安全：`combinedWith` 全失败 / prewarm 空 sources 都返回
+        //     Fallback 单例，任一真成功才返回独立实例。
         if (snapshot.palette === ArtworkDynamicPalette.Fallback) {
             return@LaunchedEffect
         }
+        // Restore the simulation state even for the GPU path. GPU snapshots
+        // intentionally omit CPU pixels; returning before this metadata restore
+        // made the first reopened frame fall back to the blue placeholder until
+        // the live loop published another state.
         targetPalette = snapshot.palette
         currentColors.indices.forEach { index ->
             currentColors[index] = snapshot.colors.getOrElse(index) { snapshot.palette.average }
         }
         currentAverage[0] = snapshot.average
         phase[0] = snapshot.phase
-        withContext(Dispatchers.Default) {
-            val bitmap = meshBitmaps[0]
-            if (!bitmap.isRecycled && pixels.size == meshWidth * meshHeight) {
-                bitmap.setPixels(pixels, 0, meshWidth, 0, 0, meshWidth, meshHeight)
+        val pixels = snapshot.pixels
+        if (pixels != null) {
+            withContext(Dispatchers.Default) {
+                val bitmap = meshBitmaps[0]
+                if (!bitmap.isRecycled && pixels.size == meshWidth * meshHeight) {
+                    bitmap.setPixels(pixels, 0, meshWidth, 0, 0, meshWidth, meshHeight)
+                }
             }
+            meshImage = meshImages[0]
         }
-        meshImage = meshImages[0]
         hasRetainedPixels = true
+        hasRenderedOnce = pixels != null || gpuShader != null
     }
 
     // Deliberately no recycle() on dispose. The render coroutine runs on a
@@ -610,6 +639,7 @@ internal fun MeloXFlowingLightBackdrop(
         isPlaying, artworkUrl, mediaId, renderingQuality, backgroundFrameRate, meshBitmaps,
         targetPalette, appInForeground, backdropAnimated,
         MeloXSettingsRuntime.flowingLightBrightness, MeloXSettingsRuntime.flowingLightSaturation,
+        MeloXSettingsRuntime.reduceMotion,
     ) {
         val requestedFrameDelayMs = (1_000L / backgroundFrameRate.toLong()).coerceAtLeast(1L)
         val frameDelayMs = when (renderingQuality) {
@@ -638,7 +668,7 @@ internal fun MeloXFlowingLightBackdrop(
                     energy = energy.value,
                     beatPulse = beatPulse.value,
                     reactive = false,
-                    saturation = MeloXSettingsRuntime.flowingLightSaturation.coerceIn(0f, 2f),
+                    saturation = latestBaseSaturation.value,
                     brightness = MeloXSettingsRuntime.flowingLightBrightness.coerceIn(.4f, 1.6f),
                     centersX = centersX,
                     centersY = centersY,
@@ -656,9 +686,14 @@ internal fun MeloXFlowingLightBackdrop(
                 mixIncomingArtworkUrl = mixIncomingArtworkUrl,
                 meshWidth = meshWidth,
                 meshHeight = meshHeight,
-                saturation = MeloXSettingsRuntime.flowingLightSaturation.coerceIn(0f, 2f),
+                // The bitmap uses the paused target, while the retained-frame
+                // key stays on the user's persistent preference. The key must
+                // still match `take()` after process-local pause/reopen; using a
+                // hard-coded value here made every reduced-motion frame
+                // unreachable when the setting was off.
+                saturation = userSaturation,
                 brightness = MeloXSettingsRuntime.flowingLightBrightness.coerceIn(.4f, 1.6f),
-                reduceMotion = true,
+                reduceMotion = MeloXSettingsRuntime.reduceMotion,
                 palette = targetPalette,
                 colors = currentColors,
                 average = currentAverage[0],
@@ -940,7 +975,9 @@ internal fun MeloXFlowingLightBackdrop(
                 if (fadeProgress < 1f) {
                 }
             }
-            val saturation = saturationFor(mixBoostAt(mixProgress()))
+            val renderedBaseSaturation = latestBaseSaturation.value
+            val mixBoost = mixBoostAt(mixProgress())
+            val saturation = flowingLightSaturationWithBoost(renderedBaseSaturation, mixBoost)
             val brightness = MeloXSettingsRuntime.flowingLightBrightness.coerceIn(.4f, 1.6f)
             if (currentGpuShader.value == null) {
                 val bitmap = meshBitmaps[writeIndex]
@@ -973,9 +1010,10 @@ internal fun MeloXFlowingLightBackdrop(
                     mixIncomingArtworkUrl = mixIncomingArtworkUrl,
                     meshWidth = meshWidth,
                     meshHeight = meshHeight,
-                    // Key/retention uses the user's base value so a transient mix
-                    // boost never invalidates the cached frame.
-                    saturation = baseSaturation,
+                    // Key/retention uses the user's persistent value so the
+                    // pause animation and a transient mix boost never invalidate
+                    // the cached frame.
+                    saturation = userSaturation,
                     brightness = brightness,
                     reduceMotion = MeloXSettingsRuntime.reduceMotion,
                     palette = targetPalette,
@@ -997,7 +1035,7 @@ internal fun MeloXFlowingLightBackdrop(
                     mixIncomingArtworkUrl = mixIncomingArtworkUrl,
                     meshWidth = meshWidth,
                     meshHeight = meshHeight,
-                    saturation = baseSaturation,
+                    saturation = userSaturation,
                     brightness = brightness,
                     reduceMotion = MeloXSettingsRuntime.reduceMotion,
                     palette = targetPalette,
@@ -1133,6 +1171,14 @@ private class PaletteFadeSeed {
     val colors: MutableList<Color> = MutableList(9) { ArtworkDynamicPalette.Fallback.average }
     var average: Color = ArtworkDynamicPalette.Fallback.average
 }
+
+// 预热和正式渲染使用相同网格尺寸，展开时才能复用已生成的首帧。
+internal fun meloXFlowingLightMeshWidth(quality: MeloXLyricsRenderingQuality): Int =
+    when (quality) {
+        MeloXLyricsRenderingQuality.Low -> 24
+        MeloXLyricsRenderingQuality.Balanced -> 32
+        MeloXLyricsRenderingQuality.High -> 40
+    }
 
 private fun lerpColor(from: Color, to: Color, amount: Float): Color = Color(
     red = from.red + (to.red - from.red) * amount,

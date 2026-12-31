@@ -56,6 +56,7 @@ import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 fun MeloXBatchDownloadSheet(
     songs: List<SearchSong>,
     sourcePlaylist: MeloXDownloadPlaylistRef? = null,
+    selectionKey: String? = null,
     visible: Boolean,
     onDismiss: () -> Unit,
 ) {
@@ -72,9 +73,13 @@ fun MeloXBatchDownloadSheet(
             .distinctBy { (target, _) -> target.key }
     }
     val availableKeys = remember(downloadableSongs) { downloadableSongs.mapTo(linkedSetOf()) { it.first.key } }
-    // Preserve the user's choices across quality changes and prune unavailable sources at dispatch.
-    var explicitSelection by remember(songs) { mutableStateOf<Set<String>?>(null) }
-    val selectedKeys = explicitSelection?.intersect(availableKeys) ?: availableKeys
+    val selectionIdentity = selectionKey ?: sourcePlaylist?.id?.toString() ?: "songs"
+    // The identity is the collection, not the current song list: background page
+    // backfill must preserve manual choices while a different detail page must not
+    // inherit the previous sheet's choices.
+    var explicitSelection by remember(selectionIdentity) { mutableStateOf<Set<String>?>(null) }
+    val selection = remember(availableKeys, explicitSelection) { DownloadSelection(availableKeys, explicitSelection) }
+    val selectedKeys = selection.selected
     val selectedSongs = downloadableSongs.filter { (target, _) -> target.key in selectedKeys }
 
     ModalBottomSheet(
@@ -117,10 +122,10 @@ fun MeloXBatchDownloadSheet(
                     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(stringResource(R.string.download_song_progress, selectedKeys.size, downloadableSongs.size), fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (selectedKeys.size == downloadableSongs.size) stringResource(R.string.library_deselect_all) else stringResource(R.string.library_select_all),
+                            if (selection.allSelected) stringResource(R.string.library_deselect_all) else stringResource(R.string.library_select_all),
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.clickable {
-                                explicitSelection = if (selectedKeys.size == downloadableSongs.size) emptySet() else availableKeys
+                                explicitSelection = selection.toggleAll()
                             },
                         )
                     }
@@ -132,7 +137,7 @@ fun MeloXBatchDownloadSheet(
                         subtitle = song.artists,
                         leading = { MeloXSymbolIcon(MeloXSymbol.Download, Modifier.size(21.dp), MaterialTheme.colorScheme.onSurface, iconSize = 20.sp) },
                         trailing = { Text(if (selected) "✓" else "○", color = MaterialTheme.colorScheme.primary) },
-                        onClick = { explicitSelection = if (selected) selectedKeys - target.key else selectedKeys + target.key },
+                        onClick = { explicitSelection = selection.toggle(target.key) },
                     )
                 }
             }

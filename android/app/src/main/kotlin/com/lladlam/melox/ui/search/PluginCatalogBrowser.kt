@@ -37,12 +37,13 @@ internal fun PluginCatalogBrowser(
     query: String,
     generation: Long,
     surface: PluginCatalogSurface = PluginCatalogSurface.Search,
+    fixedSection: String? = null,
     header: (@Composable () -> Unit)? = null,
     onOpenServices: (() -> Unit)? = null,
     trackContent: @Composable (List<MusicTrack>, Boolean) -> Unit,
 ) {
     val provider = SourceId.parse(sourceValue)?.let { registry[it] }
-    key(sourceValue, generation, surface) {
+    key(sourceValue, generation, surface, fixedSection) {
         val normalizedQuery = query.trim()
         var section by rememberSaveable(sourceValue, generation, surface, normalizedQuery) { mutableStateOf("") }
         var collection by rememberRetainedPageState(sourceValue, generation, surface, section, normalizedQuery) {
@@ -57,6 +58,7 @@ internal fun PluginCatalogBrowser(
                 query = normalizedQuery,
                 generation = generation,
                 surface = surface,
+                fixedSection = fixedSection,
                 provider = provider,
                 header = if (playlistPage) null else header,
                 onOpenServices = onOpenServices,
@@ -99,6 +101,7 @@ private fun PluginCatalogContent(
     query: String,
     generation: Long,
     surface: PluginCatalogSurface,
+    fixedSection: String?,
     provider: MusicProvider?,
     header: (@Composable () -> Unit)?,
     onOpenServices: (() -> Unit)?,
@@ -117,7 +120,7 @@ private fun PluginCatalogContent(
     var rows by remember(resultKey) { mutableStateOf<List<Any>>(emptyList()) }
     var tracks by remember(resultKey) { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var hasMore by remember(resultKey) { mutableStateOf(false) }
-    var loading by remember(resultKey) { mutableStateOf(false) }
+    var loading by remember(resultKey) { mutableStateOf(surface == PluginCatalogSurface.Search) }
     var error by remember(resultKey) { mutableStateOf<String?>(null) }
     var needsAccount by remember(resultKey) { mutableStateOf(false) }
     var accountName by remember(resultKey) { mutableStateOf<String?>(null) }
@@ -159,13 +162,14 @@ private fun PluginCatalogContent(
         if (artists != null && catalogSearch != null) put("artists", "歌手")
         if (rankings != null) put("rankings", "榜单")
         if (home != null) put("home", "推荐")
+        if (provider?.supports(MusicCapability.DailyRecommendations) == true) put("daily", "每日推荐")
         if (library != null) put("library", "我的歌单")
         if (localMedia && search != null) put("localTracks", "本地歌曲")
         if (localMedia && playlists != null) put("localPlaylists", "本地歌单")
         if (collections?.offersSavedAlbums == true) put("savedAlbums", "收藏专辑")
         if (collections?.offersFollowedArtists == true) put("followedArtists", "关注歌手")
     }
-    val sections = surface.sections(labels.keys)
+    val sections = surface.sections(labels.keys).filter { fixedSection == null || it == fixedSection }
     LaunchedEffect(sections) {
         if (collection !is MusicPlaylistSummary && section !in sections) onSectionChange(sections.firstOrNull().orEmpty())
     }
@@ -205,6 +209,7 @@ private fun PluginCatalogContent(
                     "rankings" -> apply(requireNotNull(rankings).rankings(page, size))
                     "home" -> requireNotNull(home).homeFeed(30, 30, 30).let { rows = it.recommendedPlaylists + it.rankings; tracks = it.newSongs }
                     "library" -> { accountName = requireNotNull(library).accountSummary()?.displayName; apply(requireNotNull(library).userPlaylists(page, size)) }
+                    "daily" -> tracks = (provider as RecommendationCapability).recommendations(RecommendationMode.Daily, "", "", 50)
                     "savedAlbums" -> apply(requireNotNull(collections).savedAlbums(page, size))
                     "followedArtists" -> apply(requireNotNull(collections).followedArtists(page, size))
                 }
@@ -244,6 +249,7 @@ private fun PluginCatalogContent(
             is MusicAlbumSummary -> PluginUiEntries(PluginUiSlot.Album, resource = selected.id, compact = true)
             is MusicArtistSummary -> PluginUiEntries(PluginUiSlot.Artist, resource = selected.id, compact = true)
         }
+        BackHandler(enabled = collection != null && collection !is MusicPlaylistSummary && !mutationBusy) { onSelect(null) }
         if (collection != null) TextButton(enabled = !mutationBusy, onClick = { onSelect(null) }) { Text("返回列表") }
         if (section in setOf("library", "localPlaylists") && collection == null && provider != null && create != null) {
             TextButton(enabled = !mutationBusy, onClick = {
@@ -476,7 +482,21 @@ private fun PluginCatalogContent(
             TextButton(enabled = hasMore && !loading && !mutationBusy, onClick = { page++ }) { Text("下一页") }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        error?.let { Text(it, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error) }
+        error?.let { message ->
+            Text(message, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error)
+            if (surface == PluginCatalogSurface.Search) {
+                TextButton(
+                    enabled = !loading && !mutationBusy,
+                    onClick = {
+                        if (!loading && !mutationBusy) {
+                            // Restart this exact query, section, collection and page, not the library refresh.
+                            loading = true
+                            revision++
+                        }
+                    },
+                ) { Text(stringResource(R.string.search_retry)) }
+            }
+        }
         if (needsAccount && onOpenServices != null) {
             TextButton(onClick = onOpenServices) { Text(stringResource(R.string.tab_services)) }
         }

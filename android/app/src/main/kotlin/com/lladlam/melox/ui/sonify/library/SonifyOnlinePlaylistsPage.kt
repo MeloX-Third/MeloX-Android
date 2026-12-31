@@ -55,6 +55,7 @@ import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.sonify.Title
 import com.lladlam.melox.ui.sonify.rememberIndexScrollOffsetPx
 import com.lladlam.melox.ui.sonify.scrollToIndexedItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -83,6 +84,7 @@ internal fun SonifyOnlinePlaylistsPage(
     var createError by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<SonifyPlaylistTarget?>(null) }
     var deleteBusy by remember { mutableStateOf(false) }
+    var deleteError by remember(deleteTarget) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     val indexed = remember(playlists, sortOrdinal, descending) {
@@ -285,11 +287,24 @@ internal fun SonifyOnlinePlaylistsPage(
                 onClick = {
                     val target = deleteTarget ?: return@MeloXAlertButton
                     val remove = onDelete ?: return@MeloXAlertButton
+                    if (deleteBusy) return@MeloXAlertButton
+                    if (playlists.none { it === target } || !canDelete(target)) {
+                        deleteError = "歌单信息已变化，请返回列表重新选择。"
+                        return@MeloXAlertButton
+                    }
                     deleteBusy = true
+                    deleteError = null
                     scope.launch {
-                        remove(target)
-                        deleteBusy = false
-                        deleteTarget = null
+                        try {
+                            remove(target).getOrThrow()
+                            deleteTarget = null
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            deleteError = failure.message?.takeIf { it.isNotBlank() } ?: "删除失败，请刷新歌单确认。"
+                        } finally {
+                            deleteBusy = false
+                        }
                     }
                 },
                 enabled = !deleteBusy && onDelete != null,
@@ -298,5 +313,8 @@ internal fun SonifyOnlinePlaylistsPage(
         ),
     ) {
         Text("确定删除「${deleteTarget?.summary?.name.orEmpty()}」？此操作不可撤销。")
+        deleteError?.let { message ->
+            Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+        }
     }
 }

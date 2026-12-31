@@ -11,6 +11,8 @@
  * (other providers); MediaController -> PlaybackCommands supplied by the host.
  */
 package com.lladlam.melox.ui.sonify.library
+
+import com.lladlam.melox.playback.shuffledForPlayback
 import com.lladlam.melox.ui.glass.MeloXGlassHeaderScrimToolbarHeight
 
 import androidx.compose.foundation.background
@@ -199,7 +201,7 @@ internal fun SonifyAlbumDetailPage(
                                     if (album.songs.isNotEmpty()) onPlay(album.songs, 0)
                                 },
                                 onShuffle = {
-                                    if (album.songs.isNotEmpty()) onPlay(album.songs.shuffled(), 0)
+                                    if (album.songs.isNotEmpty()) onPlay(album.songs.shuffledForPlayback(), 0)
                                 },
                                 extraLines = {
                                     Text(
@@ -221,7 +223,7 @@ internal fun SonifyAlbumDetailPage(
                                 tag = "ALBUM",
                                 playEnabled = album.songs.isNotEmpty(),
                                 onPlayAll = { onPlay(album.songs, 0) },
-                                onShuffle = { onPlay(album.songs.shuffled(), 0) },
+                                onShuffle = { onPlay(album.songs.shuffledForPlayback(), 0) },
                                 intro = album.description,
                             )
                         }

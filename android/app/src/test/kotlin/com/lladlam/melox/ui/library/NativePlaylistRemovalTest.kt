@@ -19,11 +19,40 @@ class NativePlaylistRemovalTest {
     @Test fun withdrawnActionNeverInvokesAndUnknownOutcomeIsNotRetried() = runBlocking {
         val plan = row()!!
         var calls = 0
-        assertTrue(runCatching { plan.dispatch({ false }) { calls++ } }.isFailure)
+        assertTrue(runCatching { plan.dispatch({ false }, confirmed = true) { calls++ } }.isFailure)
         assertEquals(0, calls)
         assertTrue(runCatching {
-            plan.dispatch({ true }) { assertEquals(12L, it.playlistId); assertEquals(7L, it.accountId); calls++; error("unknown") }
+            plan.dispatch({ true }, confirmed = true) { assertEquals(12L, it.playlistId); assertEquals(7L, it.accountId); calls++; error("unknown") }
         }.isFailure)
+        plan.dispatch({ true }, confirmed = true) { calls++ }
         assertEquals(1, calls)
+    }
+
+    @Test fun ownAndUnknownPlaylistsCannotBeDeletedWithoutConfirmation() = runBlocking {
+        for (action in listOf(row()!!, row(creator = null)!!)) {
+            var sent = 0
+            assertTrue(runCatching { action.dispatch({ true }, confirmed = false) { sent++ } }.isFailure)
+            assertEquals(0, sent)
+            repeat(2) { action.dispatch({ true }, confirmed = true) { sent++ } }
+            assertEquals(1, sent)
+        }
+    }
+
+    @Test fun removingAnotherUsersPlaylistOnlyUnsubscribes() = runBlocking {
+        val action = row(creator = 8)!!
+        var unsubscribed = false
+        assertTrue(runCatching { action.dispatch({ true }, confirmed = false) { unsubscribed = true } }.isFailure)
+        assertFalse(unsubscribed)
+        action.dispatch({ true }, confirmed = true) { unsubscribed = it.unsubscribe }
+        assertTrue(unsubscribed)
+    }
+
+    @Test fun aSubscriptionConfirmationCannotAuthorizeDeletionAfterCreatorChanges() {
+        fun subscription(creator: Long?) = NativePlaylistRemoval.select(
+            true, 12, false, false, null, 0, 7, creator, subscriptionOnly = true,
+        )
+        assertTrue(subscription(null)!!.unsubscribe)
+        assertTrue(subscription(8)!!.unsubscribe)
+        assertNull(subscription(7))
     }
 }

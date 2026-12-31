@@ -159,12 +159,7 @@ newJob = scope.launch {   // 启动新任务
 
 ## 编译状态
 
-⚠️ **注意**：由于 Gradle wrapper 网络下载校验和不匹配问题（环境相关，非代码问题），暂未完成本地编译验证。建议在 CI 环境中编译测试。
-
-错误信息：
-```
-Expected checksum: 'bafc141b619ad6350fd975fc903156dd5c151998cc8b058e8c1044ab5f7b031f'
-Actual checksum:   '553c78f50dafcd54d65b9a444649057857469edf836431389695608536d6b746'
-```
-
-这是网络代理或镜像问题，与代码修改无关。
+- 本地 `assembleDebug`（Gradle 9.5.1）通过，生成 `app-arm64-v8a-debug.apk` 和 `app-armeabi-v7a-debug.apk`。
+- CI `build-debug` 在 PR #143 上通过（包含本修复提交 edc829e）。
+- `android/gradlew.bat` 无法运行：仓库内 `gradle/wrapper/gradle-wrapper.jar` 缺少 `Main-Class` 属性。本地构建改用已缓存的 Gradle 9.5.1 启动器。
+- 单元测试未在本次修复中运行。

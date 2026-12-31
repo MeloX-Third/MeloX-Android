@@ -136,15 +136,7 @@ internal fun SonifyLocalAlbumsPage(
                     key = { index, album -> "local-album-$index-${album.name}" },
                     contentType = { _, _ -> "LocalAlbums_item" },
                 ) { _, album ->
-                    val albumTarget = remember(album) {
-                        SonifyAlbumTarget(
-                            title = album.name,
-                            artistText = album.artistText,
-                            artworkUrl = album.artworkUrl,
-                            localSongs = album.songs,
-                            trackCount = album.songs.size,
-                        )
-                    }
+                    val albumTarget = remember(album) { album.asSonifyTarget() }
                     val artwork = rememberPlaylistArtworkAnchor(albumTarget, SonifyAlbumCorner)
                     SonifyAlbumGridCard(
                         title = album.name,

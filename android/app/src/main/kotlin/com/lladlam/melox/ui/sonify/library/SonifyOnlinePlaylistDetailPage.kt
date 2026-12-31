@@ -12,6 +12,8 @@
  * provider-neutral playback/menu actions are used instead.
  */
 package com.lladlam.melox.ui.sonify.library
+
+import com.lladlam.melox.playback.shuffledForPlayback
 import com.lladlam.melox.ui.glass.MeloXGlassHeaderScrimToolbarHeight
 
 import androidx.activity.compose.BackHandler
@@ -208,7 +210,7 @@ internal fun SonifyOnlinePlaylistDetailPage(
                                     if (playlist.songs.isNotEmpty()) onPlay(playlist.songs, 0)
                                 },
                                 onShuffle = {
-                                    if (playlist.songs.isNotEmpty()) onPlay(playlist.songs.shuffled(), 0)
+                                    if (playlist.songs.isNotEmpty()) onPlay(playlist.songs.shuffledForPlayback(), 0)
                                 },
                                 countText = "${playlist.songs.size} 首",
                                 intro = playlist.description,
@@ -224,7 +226,7 @@ internal fun SonifyOnlinePlaylistDetailPage(
                                 tag = "PLAYLIST",
                                 playEnabled = playlist.songs.isNotEmpty(),
                                 onPlayAll = { onPlay(playlist.songs, 0) },
-                                onShuffle = { onPlay(playlist.songs.shuffled(), 0) },
+                                onShuffle = { onPlay(playlist.songs.shuffledForPlayback(), 0) },
                                 intro = playlist.description,
                                 trailingSymbol = if (!search.expanded) MeloXSymbol.Search else null,
                                 trailingDescription = "搜索歌单内的歌曲",

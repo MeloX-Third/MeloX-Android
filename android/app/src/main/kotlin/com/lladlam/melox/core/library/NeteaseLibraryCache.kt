@@ -299,12 +299,23 @@ private fun decodeSnapshot(value: JSONObject) = NeteaseLibrarySnapshot(
 private fun encodePlaylistDetail(value: NeteasePlaylistDetail) = JSONObject()
     .put("summary", encodePlaylist(value.summary))
     .put("songs", encodeSongs(value.songs))
+    .put("collectionSource", value.collectionSource)
+    .put("trackIds", JSONArray(value.trackIds))
 
 private fun decodePlaylistDetail(value: JSONObject): NeteasePlaylistDetail {
     val summary = decodePlaylist(value.getJSONObject("summary"))
+    val trackIds = value.optJSONArray("trackIds")?.let { ids ->
+        buildList {
+            for (index in 0 until ids.length()) {
+                ids.optLong(index, 0L).takeIf { it > 0L }?.let(::add)
+            }
+        }
+    }.orEmpty()
     return NeteasePlaylistDetail(
         summary = summary,
         songs = decodeSongs(value.optJSONArray("songs") ?: JSONArray()),
+        collectionSource = value.optString("collectionSource").takeIf(String::isNotBlank),
+        trackIds = trackIds,
     )
 }
 

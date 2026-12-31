@@ -29,6 +29,10 @@ data class NeteasePlaylistSummary(
 data class NeteasePlaylistDetail(
     val summary: NeteasePlaylistSummary,
     val songs: List<SearchSong>,
+    /** Stable native collection identity persisted with metadata cache entries. */
+    val collectionSource: String? = null,
+    /** The membership/order snapshot used to assemble [songs], including unresolved IDs. */
+    val trackIds: List<Long> = emptyList(),
 )
 
 data class NeteaseLibrarySnapshot(

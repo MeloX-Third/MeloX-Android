@@ -159,8 +159,10 @@ internal object DlnaController {
             arguments.entries.joinToString("") { (key, value) -> "<$key>${DlnaXml.escape(value)}</$key>" } + "</u:$method></s:Body></s:Envelope>"
         val response = DlnaHttp.request(service.controlUrl, "${service.type}#$method", body)
         val fields = if (response.body.isBlank()) emptyMap() else DlnaXml.fields(response.body)
-        check(response.code in 200..299 && "errorCode" !in fields) {
-            "${fields["errorDescription"] ?: "DLNA $method failed"} (${fields["errorCode"] ?: response.code})"
+        // Some renderers return HTTP 200 with a SOAP 1.1 fault but no UPnP errorCode.
+        val fault = fields["errorCode"] ?: fields["faultcode"]
+        check(response.code in 200..299 && fault == null && "faultstring" !in fields) {
+            "${fields["errorDescription"] ?: "DLNA $method failed"} (${fault ?: response.code})"
         }
         return fields
     }

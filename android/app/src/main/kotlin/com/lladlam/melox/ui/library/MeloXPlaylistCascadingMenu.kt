@@ -7,25 +7,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lladlam.melox.R
-import com.lladlam.melox.core.account.NeteaseSessionStore
-import com.lladlam.melox.core.library.NeteaseLibraryClient
 import com.lladlam.melox.core.library.NeteasePlaylistSummary
-import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
-import com.lladlam.melox.core.network.NeteaseSearchClient
 import com.lladlam.melox.ui.glass.LocalPlayerGlasmioBackdrop
 import com.lladlam.melox.ui.glass.MeloXGlasmioCaptureWhile
 import com.lladlam.melox.ui.glass.MeloXSymbol
@@ -41,11 +29,6 @@ import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
 import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenu
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 
 /**
  * 歌单页 ⋯ 的 glasmio 级联菜单（2026-12-17）。
@@ -70,6 +53,9 @@ import kotlinx.coroutines.withTimeout
 @Composable
 internal fun MeloXPlaylistCascadingMenu(
     playlist: NeteasePlaylistSummary,
+    subscribed: Boolean?,
+    busy: Boolean,
+    onToggleSaved: () -> Unit,
     visible: Boolean,
     /** ⋯ 按钮的窗口矩形：菜单从这里长出来。null ⇒ 还没测量到，不渲染（否则库拿不到 source）。 */
     anchorBounds: Rect?,
@@ -90,24 +76,6 @@ internal fun MeloXPlaylistCascadingMenu(
     if (!visible) return
     val bounds = anchorBounds ?: return
     BackHandler(onBack = onDismiss)
-
-    val context = LocalContext.current
-    val app = context.applicationContext
-    val scope = rememberCoroutineScope()
-    val client = remember(app) { NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app.applicationContext) }
-    val operations = remember(app) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app.applicationContext) }
-    val account = remember(app) { NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }) }
-    var subscribed by remember(playlist.id) { mutableStateOf<Boolean?>(null) }
-    var busy by remember(playlist.id) { mutableStateOf(false) }
-
-    // 与弹层同一条判定：只有「自己的网易云歌单」才问订阅状态。
-    LaunchedEffect(playlist.id) {
-        if (providerCollection || !playlistManagement) return@LaunchedEffect
-        runCatching {
-            val profile = account.accountProfile()
-            withContext(Dispatchers.IO) { client.userPlaylistsBlocking(profile.userId) }.any { it.id == playlist.id }
-        }.onSuccess { subscribed = it }
-    }
 
     // ── 背板：先拍一张源窗口整窗快照，没有才退回跨窗口录制层 ──
     MeloXGlasmioCaptureWhile(true)
@@ -170,7 +138,7 @@ internal fun MeloXPlaylistCascadingMenu(
                 ),
             )
         }
-        if (!providerCollection && playlistManagement) {
+        if (!providerCollection && playlistManagement && subscribed != null) {
             add(
                 GlasmioCascadingMenuItem(
                     title = stringResource(
@@ -179,33 +147,7 @@ internal fun MeloXPlaylistCascadingMenu(
                     checked = null,
                     enabled = !busy,
                     icon = symbol(if (subscribed == true) MeloXSymbol.Check else MeloXSymbol.Plus),
-                    // 菜单点任一叶子行都会**先收起菜单**（库 `close(action)` → 收场动画 →
-                    // `onClosed` 才回调 onClick）⇒ 异步状态没法再画在菜单里。
-                    // 与 `MeloXSongActionsOverlay` / 本页其它异步动作同口径：失败用 Toast。
-                    onClick = {
-                        if (busy) return@GlasmioCascadingMenuItem
-                        val desired = subscribed != true
-                        busy = true
-                        scope.launch {
-                            try {
-                                withTimeout(15_000) { operations.setPlaylistSubscribed(playlist.id, desired) }
-                                subscribed = desired
-                            } catch (error: Exception) {
-                                val text = if (error is TimeoutCancellationException) {
-                                    "操作超时，请重试"
-                                } else {
-                                    error.message ?: "订阅操作失败"
-                                }
-                                android.widget.Toast.makeText(
-                                    context,
-                                    text,
-                                    android.widget.Toast.LENGTH_SHORT,
-                                ).show()
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    },
+                    onClick = onToggleSaved,
                 ),
             )
         }

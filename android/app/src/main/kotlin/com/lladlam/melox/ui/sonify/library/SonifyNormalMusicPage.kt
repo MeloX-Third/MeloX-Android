@@ -11,6 +11,8 @@
  */
 package com.lladlam.melox.ui.sonify.library
 
+import com.lladlam.melox.playback.shuffledForPlayback
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -206,7 +208,7 @@ internal fun SonifyNormalMusicPage(
                     modifier = Modifier.weight(1f),
                 ) {
                     if (currentItems.isNotEmpty()) {
-                        onPlay(currentItems.shuffled(), 0)
+                        onPlay(currentItems.shuffledForPlayback(), 0)
                     }
                 }
             }
