@@ -30,16 +30,16 @@ The **Windows** and **Linux** editions are in their final verification stage. Th
 
 > MeloX Android is an unofficial open-source project. It is not affiliated with, partnered with, or authorized by NetEase Cloud Music, Xiaomi, Apple, or their related companies.
 
-## Current version: 0.8.1
+## Current version: 0.8.2
 
-2026-12-19 · `versionCode 33` · [Download signed APKs](https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.1) for Android 7.0 and later. Choose `arm64-v8a` for most phones or `armeabi-v7a` for 32-bit ARM devices. The official release can update 0.8.0 in place.
+2026-12-31 · `versionCode 34` · [Download signed APKs](https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.2) for Android 7.0 and later. Choose `arm64-v8a` for most phones or `armeabi-v7a` for 32-bit ARM devices. The official release can update 0.8.1 in place.
 
-- Copy playlists between supported services without changing the originals. Unmatched tracks are skipped.
-- AutoMix keeps intros and adapts fades to timing and loudness. Analysis requests standard quality without overriding your playback preference.
-- Reverse player gestures mid-transition, resume saved queues and open the playlist menu without the icon-library crash. Optional Bilibili video covers are off by default, foreground-only and can be restricted to unmetered networks.
-- Share line-timed lyrics, confirm the visible version before uploading and flag or withdraw contributions.
+- **Music plugins**: Search the market, review permissions and install a source. New music sources start enabled; updates respect your previous choice. Login methods depend on the plugin.
+- **Lyrics and stems**: Follow a continuous sweep across wrapped lines and long notes in mixed scripts. Hold the microphone to select vocals or accompaniment, then slide to adjust. The AI model is optional.
+- **AutoMix**: Compare transitions to reduce vocal clashes and volume dips. Artwork, lyrics and progress follow the dominant track.
+- **Playback and downloads**: Improved queue reordering, duplicate-track restoration and casting. Download records survive temporary storage outages.
 
-[Release notes and SHA-256 checksums](docs/releases/0.8.1.md) · [Changelog](CHANGELOG.md)
+[Release notes and SHA-256 checksums](docs/releases/0.8.2.md) · [Changelog](CHANGELOG.md)
 
 > [!WARNING]
 > Third-party music sources are imported by the user and depend on external services. Sources used for testing before release have failed because of dead endpoints, rate limits, DNS or certificate errors, or unplayable URLs. MeloX cannot guarantee that any third-party source works. If you hit a problem, open Settings → About, scroll to the bottom, export all MeloX logs, and send them to `lladlam114@gmail.com`. Logs may contain account state, song metadata, request URLs, or other private data. Review them before sending.
