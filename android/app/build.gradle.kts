@@ -76,9 +76,9 @@ android {
         applicationId = "com.lladlam.melox.android"
         minSdk = 24
         targetSdk = 37
-        // 0.8.0 v2 已占用 32；0.8.1 从 33 起，每次重发递增。
-        versionCode = 32 + buildRevision.get()
-        versionName = "0.8.1"
+        // 0.8.1 已占用 33；0.8.2 从 34 起，每次重发递增。
+        versionCode = 33 + buildRevision.get()
+        versionName = "0.8.2"
         testInstrumentationRunner = providers.gradleProperty("meloxTestInstrumentationRunner")
             .getOrElse("android.app.Instrumentation")
         externalNativeBuild {
