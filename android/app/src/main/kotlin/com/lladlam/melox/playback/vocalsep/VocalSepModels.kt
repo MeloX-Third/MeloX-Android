@@ -242,7 +242,7 @@ object VocalSepModels {
      */
     private fun isNnapiSupported(): Boolean = Build.VERSION.SDK_INT in 29..34
 
-    private fun createGpuDelegate(context: Context, file: File): Delegate {
+    internal fun createGpuDelegate(context: Context, file: File): Delegate {
         val options = runCatching {
             CompatibilityList().use { compat ->
                 if (compat.isDelegateSupportedOnThisDevice) {

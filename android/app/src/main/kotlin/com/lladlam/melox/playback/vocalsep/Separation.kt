@@ -21,14 +21,31 @@ data class SeparationState(
 internal object Separation {
     val state = MutableStateFlow(SeparationState())
 
+    fun saveChoice(context: Context) {
+        val choice = state.value
+        context.getSharedPreferences("vocal_mix", Context.MODE_PRIVATE).edit()
+            .putBoolean("voice", choice.mode == VocalSeparationMode.VOCALS)
+            .putFloat("dry", choice.ratio).apply()
+    }
+
+    fun restoreChoice(context: Context) {
+        val prefs = context.getSharedPreferences("vocal_mix", Context.MODE_PRIVATE)
+        val mode = if (prefs.getBoolean("voice", false)) VocalSeparationMode.VOCALS else VocalSeparationMode.ACCOMPANIMENT
+        state.update { if (it.enabled) it else it.copy(mode = mode, ratio = prefs.getFloat("dry", 0f).coerceIn(0f, .97f)) }
+    }
+
     fun trackChanged(id: String?) = state.update {
-        if (it.track == id && id != null) it else SeparationState(track = id, revision = it.revision + 1, ratio = it.ratio)
+        if (it.track == id && id != null) it else SeparationState(mode = it.mode, track = id, revision = it.revision + 1, ratio = it.ratio)
     }
 
     fun toggle(long: Boolean) = state.update {
         val vocals = long && (!it.enabled || it.mode != VocalSeparationMode.VOCALS)
         it.copy(enabled = long || !it.enabled, error = false,
-            mode = if (vocals) VocalSeparationMode.VOCALS else VocalSeparationMode.ACCOMPANIMENT)
+            mode = if (!long) it.mode else if (vocals) VocalSeparationMode.VOCALS else VocalSeparationMode.ACCOMPANIMENT)
+    }
+
+    fun choose(mode: VocalSeparationMode?) = state.update {
+        it.copy(enabled = mode != null, mode = mode ?: it.mode, error = false)
     }
 
     fun adjust(ratio: Float) = state.update { it.copy(enabled = true, ratio = ratio.coerceIn(0f, 1f), error = false) }
@@ -117,13 +134,16 @@ internal class StereoCentre : MssModel {
 }
 
 internal fun separationLog(tag: String, vararg fields: Pair<String, Any?>) {
+    if (tag == "VSEP_PERF") runCatching { Log.i(tag, fields.contentToString()) }
     if (tag == "VSEP_FAIL" || tag == "VSEP_ERR") runCatching { Log.w(tag, fields.contentToString()) }
 }
 
 @UnstableApi
-internal fun vocalsepFactory(context: Context): VocalSeparationProcessor {
+internal fun vocalsepFactory(context: Context, isPrimary: () -> Boolean = { true }): VocalSeparationProcessor {
     val app = context.applicationContext
+    val idle = SeparationState(revision = -1)
     return VocalSeparationProcessor(
+        fastContext = app,
         fastFile = { VocalSepModels.modelFile(app).takeIf { it.length() == FastV2.SIZE } },
         engineProvider = {
             if (VocalSepModels.modelFile(app).isFile) VocalSepModels.loadModel(app)?.let(::MssEngine)
@@ -132,6 +152,6 @@ internal fun vocalsepFactory(context: Context): VocalSeparationProcessor {
         fallbackEngineProvider = { VocalSepModels.loadModel(app, forceCpu = true)?.let(::MssEngine) },
         onHardwareFallback = { backend, why -> VocalSepModels.markBackendFailed(app, backend, why) },
         onUnavailable = { Separation.state.update { it.copy(enabled = false, error = true, revision = it.revision + 1) } },
-        controls = { Separation.state.value },
+        controls = { if (isPrimary()) Separation.state.value else idle },
     )
 }

@@ -59,23 +59,43 @@ class VocalSeparationProcessor(
     private val fallbackEngineProvider: (() -> MssEngine?)? = null,
     private val onHardwareFallback: ((VocalSepBackend, String) -> Unit)? = null,
     private val fastFile: () -> java.io.File? = { null },
+    private val fastContext: android.content.Context? = null,
     private val controls: (() -> SeparationState)? = null,
 ) : BaseAudioProcessor() {
-    private var fast: FastV2? = null
+    private var fast: FastStream? = null
     private var fastModel: java.io.File? = null
+    private var incoming = FloatArray(0)
+    private var outgoing = FloatArray(0)
+    private var draining = false
 
-    private fun emitFast(samples: FloatArray) {
-        if (samples.isEmpty()) return
-        val buffer = replaceOutputBuffer(samples.size / 2 * frameBytes())
-        writeFloats(samples, samples.size / 2, buffer)
+    private fun emitFast(stream: FastStream, state: SeparationState) {
+        val count = stream.pull(outgoing, state)
+        if (count == 0) return
+        val buffer = replaceOutputBuffer(count / 2 * frameBytes())
+        writeFloats(outgoing, count / 2, buffer)
         buffer.flip()
     }
 
     override fun onQueueEndOfStream() {
-        val model = fast ?: return
-        val state = applied ?: return
-        emitFast(model.process(FloatArray(0), state, end = true))
+        val stream = fast ?: return
+        draining = true
+        stream.finish()
     }
+
+    override fun getOutput(): ByteBuffer {
+        val stream = fast
+        if (draining && stream != null && !hasPendingOutput()) {
+            emitFast(stream, checkNotNull(applied))
+            if (stream.finished) {
+                stream.close()
+                fast = null
+                draining = false
+            }
+        }
+        return super.getOutput()
+    }
+
+    override fun isEnded(): Boolean = !draining && super.isEnded()
 
     private var applied: SeparationState? = null
 
@@ -296,6 +316,7 @@ class VocalSeparationProcessor(
     override fun isActive(): Boolean = formatSupported
 
     override fun onFlush() {
+        draining = false
         fast?.close()
         fast = null
         engine?.reset()
@@ -310,6 +331,9 @@ class VocalSeparationProcessor(
     }
 
     override fun onReset() {
+        draining = false
+        incoming = FloatArray(0)
+        outgoing = FloatArray(0)
         fast?.close()
         fast = null
         engine?.reset()
@@ -361,22 +385,27 @@ class VocalSeparationProcessor(
         // 关闭且已淡出完毕：**按字节**直通。
         // 不能走"解码成 float 再写回"的路子：int16 → float → int16 有量化损失
         // （实测 1 会变成 0），关闭态必须比特级无改动。
-        if (fastModel != null && (targetEnabled || fast != null) && frames > 0) {
-            val pcm = FloatArray(frames * 2)
-            readFloats(inputBuffer, pcm, frames)
-            inputBuffer.position(inputBuffer.limit())
-            try {
-                val model = fast ?: FastV2.open(sampleRate, checkNotNull(fastModel)).also { fast = it }
-                emitFast(model.process(pcm, checkNotNull(applied), end = !targetEnabled))
-                if (!targetEnabled) {
-                    model.close()
-                    fast = null
-                }
-            } catch (e: Exception) {
-                fast?.close()
+        val file = fastModel
+        if (file != null && (targetEnabled || fast != null) && frames > 0) {
+            val state = checkNotNull(applied)
+            val rate = sampleRate
+            val stream = fast ?: FastStream(rate) { FastV2.open(rate, file, fastContext) }.also { fast = it }
+            // Bound each callback, leaving the unconsumed suffix for Media3.
+            val take = minOf(frames, if (!targetEnabled || stream.failed) 2048 else 4096, rate)
+            if (incoming.size < take * 2) incoming = FloatArray(take * 2)
+            readFloats(inputBuffer, incoming, take)
+            inputBuffer.position(inputBuffer.position() + take * frameBytes + if (take == frames) tailBytes else 0)
+            stream.offer(incoming, take * 2)
+            val capacity = 8192
+            if (outgoing.size < capacity) outgoing = FloatArray(capacity)
+            emitFast(stream, state)
+            if (!targetEnabled || stream.failed) {
+                // On disable/error drain the aligned dry queue exactly once, never discard PCM.
+                if (stream.pending > 0) return
+                stream.close()
                 fast = null
-                emitFast(pcm)
-                fail("fast_v2_unavailable")
+                outgoing = FloatArray(0)
+                if (stream.failed && targetEnabled) fail("fast_v2_realtime")
             }
             return
         }
@@ -698,14 +727,20 @@ class VocalSeparationProcessor(
 
     // ---------------------------------------------------------------- PCM IO
 
+    private var shortScratch = ShortArray(0)
+    private fun shortsFor(count: Int): ShortArray {
+        if (shortScratch.size < count) shortScratch = ShortArray(count)
+        return shortScratch
+    }
+
     private fun readFloats(buffer: ByteBuffer, dst: FloatArray, frames: Int) {
         val dup = buffer.duplicate().order(buffer.order())
         if (encoding == C.ENCODING_PCM_FLOAT) {
             dup.asFloatBuffer().get(dst, 0, frames * 2)
         } else {
-            val shorts = ShortArray(frames * 2)
+            val shorts = shortsFor(frames * 2)
             dup.asShortBuffer().get(shorts, 0, frames * 2)
-            for (i in shorts.indices) dst[i] = shorts[i] / 32768f
+            for (i in 0 until frames * 2) dst[i] = shorts[i] / 32768f
         }
     }
 
@@ -720,7 +755,7 @@ class VocalSeparationProcessor(
             buffer.asFloatBuffer().put(src, 0, count)
             buffer.position(buffer.position() + count * 4)
         } else {
-            val shorts = ShortArray(count)
+            val shorts = shortsFor(count)
             for (i in 0 until count) {
                 val v = src[i]
                 shorts[i] = when {

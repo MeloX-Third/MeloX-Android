@@ -125,7 +125,7 @@ import kotlinx.coroutines.sync.withPermit
 
 @OptIn(UnstableApi::class)
 class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
-    private var player: ExoPlayer? = null
+    @Volatile private var player: ExoPlayer? = null
     private var incomingPlayer: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
     private lateinit var mediaSourceFactory: DefaultMediaSourceFactory
@@ -1035,6 +1035,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     private fun initializePlayback() {
+        Separation.restoreChoice(this)
         MeloXPlaybackModePreferences.initialize(this)
         val httpFactory = com.lladlam.melox.core.network.MeloXCountedDataSourceFactory(
             OkHttpDataSource.Factory(com.lladlam.melox.core.network.MeloXHttpClient.thirdPartyAndMedia)
@@ -1630,6 +1631,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         observesSession: Boolean = managesAudioFocus,
     ): ExoPlayer {
         val mixEqualizer = MeloXAutoMixEqualizerProcessor()
+        val owner = java.util.concurrent.atomic.AtomicReference<ExoPlayer>()
         lateinit var deckTarget: PlayerMessage.Target
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -1638,7 +1640,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink = object : ForwardingAudioSink(
                 DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(vocalsepFactory(context), MeloXCastAudioProcessor(tapAudio = observesSession), mixEqualizer))
+                    .setAudioProcessors(arrayOf(vocalsepFactory(context) { owner.get()?.let { it === player } == true }, MeloXCastAudioProcessor(tapAudio = observesSession), mixEqualizer))
                     // Media3's float sink bypasses the custom PCM processor chain.
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(false)
@@ -1719,6 +1721,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
             .apply {
+                owner.set(this)
                 mixEqualizers[this] = mixEqualizer
                 deckTargets[this] = deckTarget
                 val deck = this

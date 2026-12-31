@@ -48,8 +48,8 @@ class VocalSepAccelGuard(
         private const val KEY_BLACKLIST = "blacklisted_backends"
         private const val KEY_VERIFIED = "verified_backends"
 
-        fun create(context: Context, fingerprint: String): VocalSepAccelGuard {
-            val prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        fun create(context: Context, fingerprint: String, namespace: String = ""): VocalSepAccelGuard {
+            val prefs = context.applicationContext.getSharedPreferences(PREF_NAME + namespace, Context.MODE_PRIVATE)
             return VocalSepAccelGuard(SharedPreferencesStore(prefs), fingerprint)
         }
     }
