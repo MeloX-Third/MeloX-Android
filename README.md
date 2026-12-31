@@ -1,6 +1,6 @@
 # 弥乐 · MeloX Android
 
-Apple Music 风格的开源 Android 音乐播放器。用一个播放器听网易云音乐、管理已下载歌曲，也可以按需接入其他音源。支持逐字歌词、悬浮歌词和 AutoMix，不需要 Root。
+Apple Music 风格的开源 Android 音乐播放器。用一个播放器听主流音乐源提供的音乐、管理已下载歌曲，也可以按需接入其他音源。支持逐字歌词、悬浮歌词和 AutoMix，不需要 Root。
 
 **[下载最新版 APK](https://github.com/MeloX-Third/MeloX-Android/releases/latest)** · **[帮助文档](https://md.lladlam.top/)** · [English](README.en.md)
 
