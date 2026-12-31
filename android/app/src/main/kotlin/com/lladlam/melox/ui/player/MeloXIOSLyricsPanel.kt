@@ -1773,7 +1773,18 @@ private fun MeloXAppleMusicLyricsPanel(
                         // scale≈1.0，吸附到精确 1.0 ⇒ 去掉每帧 saveLayer / 图层重建；其余行
                         // 按台阶量化，使同台阶内不触发逐行 recomposition。台阶在 34sp 文字上
                         // 不可辨，过渡观感逐字节一致。滚动位移 visualOffset 保持连续（平滑）。
-                        val quantizedRowAlpha = meloxQuantizeRowAlpha(rowAlpha)
+                        // Focus and scroll can move ahead of the singer. Subscribe to a
+                        // boolean transition, not a per-frame clock for every lazy item.
+                        val onset = remember(line, usesWordByWordPresentation) {
+                            lyricLeadOnset(line, usesWordByWordPresentation)
+                        }
+                        val pendingLead by remember(onset, renderedPositionState, lineAdvanceMs) {
+                            derivedStateOf { renderedPositionState.longValue + lineAdvanceMs < onset }
+                        }
+                        val leadAlpha = lyricLeadGain(
+                            if (accompanimentActive) 1f else rowAlpha, pendingLead, disappearAlpha, scrubFlat,
+                        )
+                        val quantizedRowAlpha = meloxQuantizeRowAlpha(leadAlpha)
                         val quantizedScale = meloxQuantizeLayerScale(scale)
 
                         if (showsInterlude) {
@@ -1799,7 +1810,7 @@ private fun MeloXAppleMusicLyricsPanel(
                             //   但 Apple Music 外观（SonifyAppleMusic）也传了 plainHighlight，
                             //   于是连逐字揭示一起被跳过，整行只做行级高亮 —— 用户看到的就是
                             //   「弥乐外观有逐字、Apple Music 外观没有」。
-                            supportsTimedLyrics = line.syllables.isNotEmpty() &&
+                            supportsTimedLyrics = !pendingLead && line.syllables.isNotEmpty() &&
                                 MeloXSettingsRuntime.lyricWordByWordEnabled &&
                                 (effectiveFocus > 0.001f || lineInFocus),
                             fontScale = lyricFontScale,
@@ -1808,8 +1819,8 @@ private fun MeloXAppleMusicLyricsPanel(
                             timingEffectsStrength = if (plainHighlight) 0f else if (lineInFocus) 1f else effectiveFocus,
                             visualScale = quantizedScale,
                             visualOffsetPx = visualOffset,
-                            // 伴唱在唱时整行常亮，不再跟着主歌词的时间窗变暗。
-                            rowAlpha = if (accompanimentActive) 1f else quantizedRowAlpha,
+                            // Backing vocals have their own clock and opacity.
+                            rowAlpha = quantizedRowAlpha,
                             sungColor = sungColor,
                             hdrBoost = hdrBoost,
                             // ★ 2026-11-03（第 31 轮）：传**平滑后**的半径。`distanceBlur` 与
@@ -1961,6 +1972,22 @@ private fun meloxQuantizeLayerScale(scale: Float): Float {
     if (scale >= 0.995f && scale <= 1.005f) return 1f
     return (scale * 100f).roundToInt() / 100f
 }
+
+internal fun lyricLeadOnset(line: LyricLine, wordTiming: Boolean): Long =
+    if (!wordTiming) line.timeMs else line.syllables.asSequence()
+        .filter { it.text.isNotBlank() && it.startTimeMs >= 0 && it.endTimeMs > it.startTimeMs }
+        .minOfOrNull { it.startTimeMs } ?: line.timeMs
+
+// Static text bypasses the sweep mask. Apply its unlit endpoint exactly once,
+// including to translations, while retaining fades and the flat scrub preview.
+internal fun lyricLeadGain(normal: Float, pending: Boolean, visibility: Float, scrub: Float): Float {
+    if (!pending) return normal
+    val idle = min(normal, sweepAlpha(0f, .65f) * visibility)
+    return idle + (normal - idle) * scrub
+}
+
+internal fun lyricHaloGain(glow: Float, strength: Float, setting: Float): Float =
+    (glow * strength * setting).coerceIn(0f, 1f) * .75f
 
 @Composable
 private fun MeloXUpstreamLyricLine(
@@ -2788,7 +2815,7 @@ private fun MeloXGlyphLyricText(
             }
         }
         val glowBlurMask = remember(glowRadiusPx) {
-            glowRadiusPx.takeIf { it > 0f }?.let { BlurMaskFilter(it, BlurMaskFilter.Blur.NORMAL) }
+            glowRadiusPx.takeIf { it > 0f }?.let { BlurMaskFilter(it, BlurMaskFilter.Blur.OUTER) }
         }
 
         val clusters = remember(line, supportsTimedLyrics) {
@@ -2852,7 +2879,7 @@ private fun MeloXGlyphLyricText(
                             }) {
                                 glyphPaint.color = sungArgb
                                 glyphPaint.shader = hdrShader
-                                val glow = fx.glow * strength * MeloXSettingsRuntime.lyricGlowStrength
+                                val glow = lyricHaloGain(fx.glow, strength, MeloXSettingsRuntime.lyricGlowStrength)
                                 if (glowBlurMask != null && glow > .001f) {
                                     glyphPaint.maskFilter = glowBlurMask
                                     glyphPaint.alpha = (255 * glow.coerceAtMost(1f)).roundToInt()
