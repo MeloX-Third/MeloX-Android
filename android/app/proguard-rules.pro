@@ -63,3 +63,6 @@
 -dontwarn javax.script.ScriptException
 -dontwarn javax.script.SimpleBindings
 -dontwarn jdk.dynalink.**
+
+# JTransforms references the desktop-only pre-Java-9 Cleaner; unavailable on Android.
+-dontwarn sun.misc.Cleaner
