@@ -2498,7 +2498,7 @@ private fun splitRomanizedSegments(
 }
 
 // Scratch owned by one Canvas. No per-glyph allocations in the animation loop.
-private class MeloXGlyphVisual {
+internal class MeloXGlyphVisual {
     var liftPx = 0f
     var scale = 1f
     var glow = 0f
@@ -2506,7 +2506,7 @@ private class MeloXGlyphVisual {
     var shakeYPx = 0f
 }
 
-private data class MeloXGlyphTiming(
+internal data class MeloXGlyphTiming(
     val textOffset: Int,
     val start: Float,
     val end: Float,
@@ -2532,10 +2532,18 @@ private data class MeloXGlyphTiming(
 
 private data class MeloXDrawableGlyph(
     val textOffset: Int,
-    val text: String,
+    val end: Int,
+    val contextStart: Int,
+    val contextEnd: Int,
+    val rtl: Boolean,
     val bounds: Rect,
     val baseline: Float,
-)
+) {
+    fun draw(canvas: android.graphics.Canvas, text: String, paint: Paint) {
+        canvas.drawTextRun(text, textOffset, end, contextStart, contextEnd,
+            bounds.left, baseline, rtl, paint)
+    }
+}
 
 private val InactiveGlyphVisual = MeloXGlyphVisual()
 
@@ -2689,23 +2697,38 @@ private fun MeloXGlyphLyricText(
             )
         }
         val height = with(density) { layout.size.height.toDp() }
-        // Only independently shaped cells can move separately. Never paint contextual
-        // scripts, surrogate halves or combining marks from substring glyphs.
-        val independent = remember(line.text) {
-            line.text.all { it in '\u4e00'..'\u9fff' || it in '\u3041'..'\u3096' ||
-                it in '\u30a1'..'\u30ff' || it in '\u3000'..'\u303f' ||
-                it in '\uff01'..'\uff60' || it.isWhitespace() } &&
-                lyricBoundaries(line.text).size == line.text.length + 1
-        }
+        // Shape in the original bidi run. A punctuation mark or a non-BMP
+        // grapheme must never disable animation on the rest of the line.
         val drawableGlyphs = remember(layout, line.text) {
-            if (!independent) return@remember emptyList<MeloXDrawableGlyph>()
-            buildList {
-                for (offset in line.text.indices) {
-                    if (line.text[offset].isWhitespace()) continue
-                    val bounds = layout.getBoundingBox(offset)
-                    if (bounds.width <= 0f || bounds.height <= 0f) continue
-                    add(MeloXDrawableGlyph(offset, line.text[offset].toString(), bounds,
-                        layout.getLineBaseline(layout.getLineForOffset(offset))))
+            val text = line.text
+            val edges = lyricBoundaries(text)
+            buildList<MeloXDrawableGlyph> {
+                var first = 0
+                while (first < edges.lastIndex) {
+                    val from = edges[first]
+                    val physicalLine = layout.getLineForOffset(from)
+                    val direction = layout.getBidiRunDirection(from)
+                    var limit = first + 1
+                    while (limit < edges.lastIndex && layout.getLineForOffset(edges[limit]) == physicalLine &&
+                        layout.getBidiRunDirection(edges[limit]) == direction) limit++
+                    val rtl = direction == androidx.compose.ui.text.style.ResolvedTextDirection.Rtl
+                    for (i in first until limit) {
+                        val offset = edges[i]
+                        if (text[offset].isWhitespace()) continue
+                        val bounds = layout.getBoundingBox(offset)
+                        if (bounds.height <= 0f) continue
+                        if (bounds.width <= 0f) {
+                            // A ligature may own the advance of several clusters.
+                            val previous = lastOrNull()
+                            if (previous != null && previous.end == offset && previous.contextStart == from) {
+                                this[lastIndex] = previous.copy(end = edges[i + 1])
+                            }
+                            continue
+                        }
+                        add(MeloXDrawableGlyph(offset, edges[i + 1], from, edges[limit], rtl,
+                            bounds, layout.getLineBaseline(physicalLine)))
+                    }
+                    first = limit
                 }
             }
         }
@@ -2713,7 +2736,7 @@ private fun MeloXGlyphLyricText(
         val longToneDetectionMode = MeloXSettingsRuntime.lyricLongToneDetectionMode
         val longToneThresholdMs = MeloXSettingsRuntime.lyricLongToneThresholdMs
         val glyphTimings = remember(line, liftMode, longToneDetectionMode, longToneThresholdMs, supportsTimedLyrics) {
-            if (!supportsTimedLyrics || !independent) return@remember emptyList<MeloXGlyphTiming?>()
+            if (!supportsTimedLyrics) return@remember emptyList<MeloXGlyphTiming?>()
             sourceGlyphTimings(
                 line = line,
                 liftMode = liftMode,
@@ -2783,14 +2806,14 @@ private fun MeloXGlyphLyricText(
         Canvas(Modifier.fillMaxWidth().height(height)) {
             val canvas = drawContext.canvas.nativeCanvas
             if (!supportsTimedLyrics || clusters.isEmpty()) {
-                if (!independent || blurMask == null) {
+                if (blurMask == null) {
                     drawText(layout, color = Color.White)
                 } else {
                     glyphPaint.color = android.graphics.Color.WHITE
                     glyphPaint.shader = null
                     glyphPaint.maskFilter = blurMask
                     drawableGlyphs.forEach { glyph ->
-                        canvas.drawText(glyph.text, glyph.bounds.left, glyph.baseline, glyphPaint)
+                        glyph.draw(canvas, line.text, glyphPaint)
                     }
                     glyphPaint.maskFilter = null
                 }
@@ -2813,7 +2836,7 @@ private fun MeloXGlyphLyricText(
                 val masking = time < row.endTime
                 val checkpoint = if (masking) canvas.saveLayer(-padding, top, size.width + padding, bottom, null) else 0
                 try {
-                    if (!independent || strength <= .001f) {
+                    if (strength <= .001f) {
                         clipRect(top = row.top, bottom = row.bottom) { drawText(layout, color = sungColor) }
                     } else {
                         drawableGlyphs.forEach cell@{ glyph ->
@@ -2833,11 +2856,11 @@ private fun MeloXGlyphLyricText(
                                 if (glowBlurMask != null && glow > .001f) {
                                     glyphPaint.maskFilter = glowBlurMask
                                     glyphPaint.alpha = (255 * glow.coerceAtMost(1f)).roundToInt()
-                                    canvas.drawText(glyph.text, bounds.left, glyph.baseline, glyphPaint)
+                                    glyph.draw(canvas, line.text, glyphPaint)
                                     glyphPaint.maskFilter = null
                                     glyphPaint.alpha = 255
                                 }
-                                canvas.drawText(glyph.text, bounds.left, glyph.baseline, glyphPaint)
+                                glyph.draw(canvas, line.text, glyphPaint)
                             }
                         }
                     }
@@ -2850,27 +2873,24 @@ private fun MeloXGlyphLyricText(
     }
 }
 
-private fun sourceGlyphTimings(
+internal fun sourceGlyphTimings(
     line: LyricLine,
     liftMode: MeloXLyricsGroupingMode,
     longToneDetectionMode: MeloXLyricsGroupingMode,
     longToneThresholdMs: Int,
 ): List<MeloXGlyphTiming?> {
     val result = MutableList<MeloXGlyphTiming?>(line.text.length) { null }
-    var searchFrom = 0
-    for (syllable in line.syllables) {
-        if (syllable.text.isEmpty()) continue
-        val located = line.text.indexOf(syllable.text, startIndex = searchFrom)
-        val startIndex = if (located >= 0) located else searchFrom.coerceAtMost(line.text.length)
-        val count = syllable.text.length.coerceAtMost(line.text.length - startIndex)
-        if (count <= 0) continue
-        searchFrom = startIndex + count
+    // Use the same grapheme clock as the continuous sweep. Offsets remain
+    // UTF-16 indices for Compose, but a ZWJ sequence gets one full interval.
+    val groups = lyricClusters(line).groupBy { it.sourceIndex }
+    for ((source, cells) in groups) {
+        val syllable = line.syllables[source]
+        val count = cells.size
         val syllableDuration = max(syllable.endTimeMs - syllable.startTimeMs, 0L).toFloat()
-        val characterDuration = syllableDuration / count.toFloat()
-        for (local in 0 until count) {
-            val offset = startIndex + local
-            val start = syllable.startTimeMs + characterDuration * local
-            val end = if (local == count - 1) max(syllable.endTimeMs.toFloat(), start) else start + characterDuration
+        for ((local, cell) in cells.withIndex()) {
+            val offset = cell.offset
+            val start = cell.syllable.startTimeMs.toFloat()
+            val end = cell.syllable.endTimeMs.toFloat().coerceAtLeast(start)
             result[offset] = MeloXGlyphTiming(
                 textOffset = offset,
                 start = start,
@@ -2950,7 +2970,7 @@ private fun sourceGlyphTimings(
     }
 }
 
-private fun sourceGlyphVisual(
+internal fun sourceGlyphVisual(
     timing: MeloXGlyphTiming,
     playbackTimeMs: Long,
     density: Float,
