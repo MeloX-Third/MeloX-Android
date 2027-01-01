@@ -61,6 +61,10 @@ internal data class QQMusicQrCredential(
     val loginType: Int,
     val refreshKey: String = "",
     val expiresAt: String = "",
+    /** data.musickeyCreateTime：key 生成时间（秒），续期据此计算 key 年龄。 */
+    val musicKeyCreateTime: Long = 0,
+    /** data.keyExpiresIn：key 寿命（秒，实测 259200 = 72h），缺省由续期侧兜底。 */
+    val keyExpiresIn: Long = 0,
 )
 
 enum class QQMusicQrLoginMethod {
@@ -547,6 +551,8 @@ internal fun parseQQMusicQrCredential(data: JSONObject): QQMusicQrCredential = Q
     loginType = data.optInt("loginType", data.optInt("login_type", 0)),
     refreshKey = data.optString("refresh_key"),
     expiresAt = data.optString("expired_at"),
+    musicKeyCreateTime = data.optLong("musickeyCreateTime"),
+    keyExpiresIn = data.optLong("keyExpiresIn"),
 )
 
 internal fun buildQQMusicQrCredentialCookie(credential: QQMusicQrCredential): String {
@@ -568,6 +574,7 @@ internal fun buildQQMusicQrCredentialCookie(credential: QQMusicQrCredential): St
         "euin" to credential.encryptedUin,
         "qm_refresh_key" to credential.refreshKey,
         "psrf_access_token_expiresAt" to credential.expiresAt,
+        "psrf_musickey_createtime" to credential.musicKeyCreateTime.takeIf { it > 0 }?.toString().orEmpty(),
     ).filter { (_, value) -> value.isNotBlank() && value.none { it == ';' || it == '\r' || it == '\n' } }
         .joinToString("; ") { (key, value) -> "$key=$value" }
 }

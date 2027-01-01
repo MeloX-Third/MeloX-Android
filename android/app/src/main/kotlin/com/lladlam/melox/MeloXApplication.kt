@@ -73,6 +73,9 @@ class MeloXApplication : Application() {
             .onFailure { android.util.Log.w("MeloXStartup", "Skipping local MCP server", it) }
         runCatching { com.lladlam.melox.playback.MeloXNetworkQualityMonitor.start(this) }
             .onFailure { android.util.Log.w("MeloXStartup", "Skipping network quality monitor", it) }
+        // QQ 音乐 musickey 只有 72 小时寿命，冷启动与进程常驻期间静默续期，避免几天后被迫重扫码。
+        runCatching { com.lladlam.melox.core.provider.qqmusic.QQMusicCredentialRefresher.start(this) }
+            .onFailure { android.util.Log.w("MeloXStartup", "Skipping QQ music credential refresher", it) }
     }
 }
 
