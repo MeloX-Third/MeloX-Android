@@ -158,6 +158,20 @@ internal fun neteaseMutationCode(response: JSONObject): Int {
     return if (outer in 200..299) inner else outer
 }
 
+internal fun JSONObject.requireNeteaseMutationAccepted(operation: String): JSONObject {
+    val code = neteaseMutationCode(this)
+    if (code !in 200..299) {
+        val nested = optJSONObject("body")
+        val message = nested?.optString("message").orEmpty()
+            .ifBlank { nested?.optString("msg").orEmpty() }
+            .ifBlank { optString("message") }
+            .ifBlank { optString("msg") }
+            .ifBlank { "${operation}失败（$code）" }
+        throw NeteaseRequestException(code, message)
+    }
+    return this
+}
+
 /** Authenticated write/comment/wiki routes mirrored from upstream MeloX NeteaseAPI. */
 class NeteaseMusicOperationsClient(
     private val cookieProvider: () -> String,
@@ -196,7 +210,7 @@ class NeteaseMusicOperationsClient(
         eapi("/api/song/like", plan.payload.put("userid", uid), true, before) {
             check(plan.current())
             onDispatch()
-        }
+        }.requireNeteaseMutationAccepted("收藏操作")
         check(plan.current()) { "账号已变更，请刷新收藏" }
         uid
     }
@@ -220,7 +234,7 @@ class NeteaseMusicOperationsClient(
             .put("trackIds", neteasePlaylistTrackIdsPayload(listOf(spec.songId))).put("imme", "true")
         val plan = migration.mutation(input, "playlistTracks", expected)
         eapi("/api/v1/playlist/manipulate/tracks", plan.payload, true, before) { check(plan.current()) }
-            .requirePlaylistMutationAccepted()
+            .requireNeteaseMutationAccepted("歌单写入")
         check(plan.current()) { "账号已变更，请刷新歌单" }
     }
 
@@ -786,20 +800,6 @@ private fun collectWikiUiText(ui: JSONObject?, lines: MutableList<String>) {
 
     private fun ensureLoggedIn() {
         if (!NeteaseSessionStore.containsMusicU(cookieProvider())) throw IOException("请先登录网易云音乐")
-    }
-
-    private fun JSONObject.requirePlaylistMutationAccepted(): JSONObject {
-        val code = neteaseMutationCode(this)
-        if (code !in 200..299) {
-            val nested = optJSONObject("body")
-            val message = nested?.optString("message").orEmpty()
-                .ifBlank { nested?.optString("msg").orEmpty() }
-                .ifBlank { optString("message") }
-                .ifBlank { optString("msg") }
-                .ifBlank { "歌单写入失败（$code）" }
-            throw NeteaseRequestException(code, message)
-        }
-        return this
     }
 
     private fun eapi(uri: String, data: JSONObject, authenticated: Boolean, expected: String? = null,
