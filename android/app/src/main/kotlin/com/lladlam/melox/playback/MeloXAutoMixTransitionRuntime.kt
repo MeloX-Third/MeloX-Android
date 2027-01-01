@@ -25,6 +25,9 @@ object MeloXAutoMixTransitionRuntime {
         private set
     var progress by mutableFloatStateOf(0f)
         private set
+    var frozen by mutableStateOf(false)
+        internal set
+    val overlapping get() = active && !handedOff
     var handedOff by mutableStateOf(false)
         private set
     var incomingPositionMs by mutableStateOf(0L)
@@ -53,6 +56,7 @@ object MeloXAutoMixTransitionRuntime {
         incomingArtist = incoming?.mediaMetadata?.artist?.toString().orEmpty()
             .ifBlank { incoming?.mediaMetadata?.extras?.getString(PlaybackTrackIdentity.ArtistExtra).orEmpty() }
         progress = 0f
+        frozen = false
         handedOff = false
         incomingPositionMs = 0L
         incomingDurationMs = 0L
@@ -68,6 +72,7 @@ object MeloXAutoMixTransitionRuntime {
     fun handoff() {
         progress = 1f
         lyricLeadId = leadId
+        frozen = false
         handedOff = true
         handler.removeCallbacks(clearAfterHandoff)
         handler.postDelayed(clearAfterHandoff, EXIT_DURATION_MS)
@@ -83,6 +88,7 @@ object MeloXAutoMixTransitionRuntime {
         lyricLeadId = null
         active = false
         progress = 0f
+        frozen = false
         handedOff = false
         incomingPositionMs = 0L
         incomingDurationMs = 0L

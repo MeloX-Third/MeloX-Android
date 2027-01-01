@@ -414,7 +414,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var mixFirstLogged = false
     private var mixLastLogged = false
     private var mixLastSpeedUpdateAt = 0L
-    private var mixSessionOnIncoming = false
     private var cancellingMix = false
     private val autoMixStateLock = Any()
     private var playlistAnalysisJob: Job? = null
@@ -809,8 +808,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             // previous button must obey the same "restart after 5 seconds"
             // preference. Media3's default uses a 3-second threshold, which is
             // why disabling the setting only worked inside the app.
-            if (playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS ||
-                playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) {
+            if (mixStartedAt == 0L && (playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS ||
+                playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)) {
                 cancelPreparedMix()
                 val player = session.player
                 val restartAfterFiveSeconds = MeloXSettingsRuntime.previousRestartsAfterFiveSeconds
@@ -838,7 +837,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     cancelPreparedMix(reason = "command-$playerCommand")
                     SessionResult.RESULT_SUCCESS
                 }
-                MeloXAutoMixTransportAction.ContinueOnIncoming -> if (promoteIncomingSessionDuringMix()) {
+                MeloXAutoMixTransportAction.RestartOutgoing -> {
+                    restartOutgoingDuringMix()
+                    SessionResult.RESULT_INFO_SKIPPED
+                }
+                MeloXAutoMixTransportAction.ContinueOnIncoming -> if (finishMixOnNext()) {
                     SessionResult.RESULT_INFO_SKIPPED
                 } else {
                     cancelPreparedMix()
@@ -954,7 +957,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                         if (!uiTransitionActive && screenInteractive) {
                             applyLocalArtworkMetadata(active)
                         }
-                        PlaybackCommands.prioritizeManualQueue(active)
+                        if (mixStartedAt == 0L) PlaybackCommands.prioritizeManualQueue(active)
                         enforceSleepTimer(active)
                         equalizerController.applySettings()
                     }
@@ -1262,6 +1265,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 val nowRealtimeMs = android.os.SystemClock.elapsedRealtime()
                 if (nowRealtimeMs - lastSkipRealtimeMs < 300L) return@let
                 lastSkipRealtimeMs = nowRealtimeMs
+                if (restartOutgoingDuringMix()) return@let
                 if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() else player.seekTo(0L)
             }
             ACTION_NEXT -> player?.let { player ->
@@ -1269,7 +1273,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 val nowRealtimeMs = android.os.SystemClock.elapsedRealtime()
                 if (nowRealtimeMs - lastSkipRealtimeMs < 300L) return@let
                 lastSkipRealtimeMs = nowRealtimeMs
-                player.seekToNextMediaItem()
+                if (!finishMixOnNext()) player.seekToNextMediaItem()
             }
             ACTION_TOGGLE_PLAYBACK -> player?.let { player ->
                 if (player.isPlaying) player.pause() else player.play()
@@ -1736,12 +1740,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                         if (deck === incomingPlayer && hasPreparedMix() && !cancellingMix)
                             cancelPreparedMix(reason = "incoming-error")
                     }
-                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                        if (deck === incomingPlayer && mixSessionOnIncoming && !cancellingMix && mixStartedAt > 0L &&
-                            player?.playWhenReady != playWhenReady) player?.playWhenReady = playWhenReady
-                    }
                     override fun onVolumeChanged(volume: Float) {
-                        // During early promotion either deck may own the session. Mirror only the owner.
+                        // Mirror volume only from the current session owner.
                         if (mediaSession?.player !== deck) return
                         val other = if (deck === player) incomingPlayer else player
                         if (other != null && other.volume != volume) other.volume = volume
@@ -2001,6 +2001,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     override fun control(command: String, positionMs: Long?, volume: Int?): Boolean {
         handler.post {
             val active = player ?: return@post
+            if (mixStartedAt > 0L) {
+                when (command) {
+                    "next", "together.next" -> if (finishMixOnNext()) return@post
+                    "previous", "dlna.previous" -> if (restartOutgoingDuringMix()) return@post
+                }
+            }
             when (command) {
                 "play" -> if (!active.playWhenReady) active.play()
                 "pause" -> active.pause()
@@ -3249,7 +3255,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         synchronized(autoMixStateLock) {
             player = incoming
             incomingPlayer = old
-            mixSessionOnIncoming = false
+            mixFrozen = false
             autoMixRetrySourceId = null
             autoMixRetryAfterRealtimeMs = 0L
             preparedMixSourceId = null
@@ -3480,7 +3486,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     private fun hasPreparedMix(): Boolean = preparedMixSourceId != null || mixStartedAt > 0L
 
-    // Outgoing deck owns focus even if the session has been promoted manually.
+    // The first deck owns focus until both the session and queue are handed off.
     private fun syncMixTransport(reason: String) {
         val out = player ?: return
         val next = incomingPlayer ?: return
@@ -3488,13 +3494,15 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             cancelPreparedMix(reason = "idle")
             return
         }
-        if (!out.isPlaying && !mixFrozen) {
+        if ((!out.playWhenReady || !out.isPlaying) && !mixFrozen) {
             mixFrozen = true
             handler.removeCallbacks(mixEnvelope)
             next.pause()
+            MeloXAutoMixTransitionRuntime.frozen = true
+            MeloXAutoMixTransitionRuntime.update(mixLastProgress, next.currentPosition, next.duration)
             mixMeter?.discontinuity()
             AutoMixHistory.record("pause $reason progress=$mixLastProgress")
-        } else if (out.isPlaying && mixFrozen) {
+        } else if (out.playWhenReady && out.isPlaying && mixFrozen) {
             val idx = out.currentMediaItemIndex + 1
             if (out.currentMediaItem?.mediaId != preparedMixSourceId || idx !in 0 until out.mediaItemCount ||
                 out.mediaItemCount != next.mediaItemCount || next.currentMediaItemIndex != idx ||
@@ -3508,6 +3516,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             mixFrozen = false
             mixLastSpeedUpdateAt = SystemClock.elapsedRealtime()
             next.play()
+            MeloXAutoMixTransitionRuntime.frozen = false
             handler.removeCallbacks(mixEnvelope)
             handler.post(mixEnvelope)
             AutoMixHistory.record("resume $reason progress=$mixLastProgress")
@@ -3522,23 +3531,40 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         cancelPreparedMix(reason = "stop")
     }
 
-    private fun promoteIncomingSessionDuringMix(): Boolean {
+    private fun restartOutgoingDuringMix(): Boolean {
         if (mixStartedAt <= 0L) return false
-        if (mixSessionOnIncoming) return true
-        val incoming = incomingPlayer ?: return false
-        if (incoming.currentMediaItem?.mediaId != preparedMixTargetId) return false
-        val session = mediaSession ?: return false
-        return runCatching {
-            mixSessionOnIncoming = true
-            session.setPlayer(incoming)
+        val out = player ?: return false
+        cancelPreparedMix(reason = "restart-outgoing")
+        out.seekTo(0L)
+        return true
+    }
+
+    // A manual skip commits the actual deck swap. Merely pointing MediaSession
+    // at the incoming player leaves the outgoing deck audible and running.
+    private fun finishMixOnNext(): Boolean {
+        if (mixStartedAt <= 0L) return false
+        val old = player ?: return false
+        val next = incomingPlayer ?: return false
+        if (next.currentMediaItem?.mediaId != preparedMixTargetId || next.playerError != null ||
+            next.playbackState == Player.STATE_IDLE || next.playbackState == Player.STATE_ENDED ||
+            next.currentMediaItemIndex != old.currentMediaItemIndex + 1 || mediaSession == null) {
+            cancelPreparedMix(reason = "invalid-manual-next")
+            return false
+        }
+        return try {
+            MeloXAutoMixTransitionRuntime.update(mixLastProgress, next.currentPosition, next.duration)
             MeloXAutoMixTransitionRuntime.lead(preparedMixTargetId)
             MeloXAutoMixTransitionRuntime.leadLyrics(preparedMixTargetId)
-            Log.i(TAG, "AutoMix next: session promoted early to ${preparedMixTargetId}")
+            completeAutoMix(old, next)
+            if (!next.playWhenReady) next.play()
             true
-        }.getOrElse { error ->
-            mixSessionOnIncoming = false
-            Log.e(TAG, "AutoMix next: unable to promote incoming session", error)
-            false
+        } catch (error: Exception) {
+            Log.e(TAG, "AutoMix manual handoff failed", error)
+            // Once promoted never send the same skip again to the new queue.
+            if (player === next) true else {
+                recoverAutoMixFailure()
+                false
+            }
         }
     }
 
@@ -3561,12 +3587,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             mixRefresh?.cancel()
             val active = player
             val incoming = incomingPlayer
-            if (mixSessionOnIncoming && active != null && mediaSession?.player === incoming) {
+            if (active != null && mediaSession?.player === incoming) {
                 runCatching { mediaSession?.setPlayer(active) }
-                    .onFailure { Log.e(TAG, "AutoMix cancellation could not restore outgoing session", it) }
             }
             synchronized(autoMixStateLock) {
-                mixSessionOnIncoming = false
                 if (mixStartedAt > 0L && active != null) {
                     runCatching { active.setDeckGain(1f) }
                     runCatching { active.setPlaybackSpeed(1f) }

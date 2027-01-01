@@ -908,7 +908,15 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         else player.seekToPreviousMediaItem()
     }
 
+    private fun restartMixIfActive(): Boolean {
+        if (DlnaSession.active || !MeloXAutoMixTransitionRuntime.overlapping) return false
+        // A seek works at queue index zero too, where Media3 disables Previous.
+        seekTo(0L)
+        return true
+    }
+
     fun previous() {
+        if (restartMixIfActive()) return
         if (DlnaSession.active) {
             DlnaSession.previous(MeloXSettingsRuntime.previousRestartsAfterFiveSeconds)
             return
@@ -924,6 +932,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
 
     /** Swipe gesture: always move to the previous track, never restart the current one. */
     fun previousTrack() {
+        if (restartMixIfActive()) return
         if (DlnaSession.active) {
             DlnaSession.previous(restartAfterFiveSeconds = false)
             return
@@ -934,6 +943,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     }
 
     fun previousFromMiniPlayer() {
+        if (restartMixIfActive()) return
         controller?.let { player ->
             if (player.mediaItemCount > 1 && player.currentMediaItemIndex <= 0) {
                 playQueueIndex(player.mediaItemCount - 1)
@@ -960,6 +970,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
      * **只读，无任何副作用**（不改队列、不 seek、不刷新）。
      */
     fun miniSwipeChangesTrack(direction: Int): Boolean {
+        if (direction > 0 && MeloXAutoMixTransitionRuntime.overlapping) return false
         val player = controller ?: return false
         if (player.mediaItemCount <= 1) return false
         return when {
@@ -993,7 +1004,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
                     }
                 }
             }
-            PlaybackCommands.prioritizeManualQueue(player)
+            if (!MeloXAutoMixTransitionRuntime.overlapping) PlaybackCommands.prioritizeManualQueue(player)
             player.seekToNextMediaItem()
         }
     }

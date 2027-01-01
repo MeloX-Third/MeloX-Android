@@ -144,7 +144,7 @@ class MeloXAutoMixTest {
             transportAction(Player.COMMAND_PLAY_PAUSE),
         )
         assertEquals(
-            MeloXAutoMixTransportAction.CancelThenAllow,
+            MeloXAutoMixTransportAction.RestartOutgoing,
             transportAction(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM),
         )
         assertEquals(
@@ -705,6 +705,21 @@ class MeloXAutoMixTest {
         assertTrue(!latch.update(1250,.4,g,false,true))
         assertTrue(latch.update(1550,.5,g,false,true))
         assertTrue(latch.update(3000,.95,g,true,false))
+    }
+
+    @Test fun overlapSkipsHaveTheSameMeaningWhilePausedAndPlaying() {
+        for (playing in listOf(false, true)) {
+            fun action(command: Int, started: Boolean = true) =
+                MeloXAutoMixTransportPolicy.action(command, true, started, playing)
+            for (prev in listOf(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)) {
+                assertEquals(MeloXAutoMixTransportAction.RestartOutgoing, action(prev))
+                assertEquals(MeloXAutoMixTransportAction.CancelThenAllow, action(prev, false))
+            }
+            for (next in listOf(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)) {
+                assertEquals(MeloXAutoMixTransportAction.ContinueOnIncoming, action(next))
+                assertEquals(MeloXAutoMixTransportAction.CancelThenAllow, action(next, false))
+            }
+        }
     }
 
     @Test fun pauseAndResumeAreNotStopOrSeek() {

@@ -15,6 +15,7 @@ internal enum class MeloXAutoMixTransportAction {
     PauseAndCancel,
     CancelThenAllow,
     ContinueOnIncoming,
+    RestartOutgoing,
 }
 
 internal object MeloXAutoMixTransportPolicy {
@@ -44,6 +45,9 @@ internal object MeloXAutoMixTransportPolicy {
 
             Player.COMMAND_SEEK_TO_PREVIOUS,
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            -> if (transitionStarted) MeloXAutoMixTransportAction.RestartOutgoing
+                else MeloXAutoMixTransportAction.CancelThenAllow
+
             Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_MEDIA_ITEM,
             -> MeloXAutoMixTransportAction.CancelThenAllow
