@@ -810,17 +810,17 @@ private fun MeloXAppleMusicLyricsPanel(
     var activeTimedLineIndexes by remember(document) { mutableStateOf(emptySet<Int>()) }
     // B：帧内插值。播放器回报的位置是离散的，逐字扫光直接吃它会在两次回调之间停顿。
     val smoothPosition = remember(mediaId) { MeloXLyricSmoothPosition() }
-    val playbackTimeProvider = remember(mediaId, timedAdvanceMs) {
-        {
+    // Interpolate once per input frame, not once per visible row or mask.
+    val wordClock = remember(mediaId, timedAdvanceMs, renderedPositionState, state.isPlaying) {
+        derivedStateOf {
             val real = renderedPositionState.longValue
             val position = if (MeloXSettingsRuntime.lyricSmoothPosition) {
                 smoothPosition.read(real, state.isPlaying, 1f)
-            } else {
-                real
-            }
+            } else real
             position + timedAdvanceMs
         }
     }
+    val playbackTimeProvider: () -> Long = remember(wordClock) { { wordClock.value } }
     // A：已唱字随封面上色；C：HDR 高光（API 34+ 且开关打开才动窗口）。
     val sungColor = rememberLyricSungColor(state.artworkUrl)
     val hdrEnabled = MeloXSettingsRuntime.lyricHdrEffect && MeloXLyricHdr.isSupported()
@@ -1778,11 +1778,22 @@ private fun MeloXAppleMusicLyricsPanel(
                         val onset = remember(line, usesWordByWordPresentation) {
                             lyricLeadOnset(line, usesWordByWordPresentation)
                         }
-                        val pendingLead by remember(onset, renderedPositionState, lineAdvanceMs) {
-                            derivedStateOf { renderedPositionState.longValue + lineAdvanceMs < onset }
+                        val sweepEnd = remember(line, usesWordByWordPresentation) {
+                            if (usesWordByWordPresentation) line.syllables.maxOfOrNull { it.endTimeMs } ?: onset
+                            else onset
+                        }
+                        // A focus event may arrive one frame later than the first timed glyph.
+                        // Choose both the mask and its parent gain from one clock snapshot.
+                        val phase by remember(onset, sweepEnd, lineAdvanceMs, playbackTimeProvider, renderedPositionState) {
+                            derivedStateOf {
+                                val time = if (sweepEnd > onset) playbackTimeProvider()
+                                    else renderedPositionState.longValue + lineAdvanceMs
+                                leadSweepPhase(time, onset, sweepEnd)
+                            }
                         }
                         val leadAlpha = lyricLeadGain(
-                            if (accompanimentActive) 1f else rowAlpha, pendingLead, disappearAlpha, scrubFlat,
+                            if (accompanimentActive) 1f else rowAlpha, phase == LeadSweepPhase.Pending,
+                            disappearAlpha, scrubFlat, sweeping = phase == LeadSweepPhase.Sweeping,
                         )
                         val quantizedRowAlpha = meloxQuantizeRowAlpha(leadAlpha)
                         val quantizedScale = meloxQuantizeLayerScale(scale)
@@ -1801,18 +1812,9 @@ private fun MeloXAppleMusicLyricsPanel(
                         MeloXUpstreamLyricLine(
                             line = line,
                             playbackTimeProvider = playbackTimeProvider,
-                            // Only the focused line (plus its short colour hand-off)
-                            // needs the playback clock. Subscribing every visible
-                            // syllable row made the complete LazyColumn redraw at
-                            // the lyric refresh rate on low-end devices.
-                            // ⚠ 逐字渲染**不再受 `plainHighlight` 影响**：那一档只是「关掉
-                            //   弹跳/发光等时间特效」（见下面 timingEffectsStrength 仍传 0f），
-                            //   但 Apple Music 外观（SonifyAppleMusic）也传了 plainHighlight，
-                            //   于是连逐字揭示一起被跳过，整行只做行级高亮 —— 用户看到的就是
-                            //   「弥乐外观有逐字、Apple Music 外观没有」。
-                            supportsTimedLyrics = !pendingLead && line.syllables.isNotEmpty() &&
-                                MeloXSettingsRuntime.lyricWordByWordEnabled &&
-                                (effectiveFocus > 0.001f || lineInFocus),
+                            supportsTimedLyrics = phase == LeadSweepPhase.Sweeping ||
+                                (phase == LeadSweepPhase.Finished && sweepEnd > onset &&
+                                    (effectiveFocus > .001f || lineInFocus)),
                             fontScale = lyricFontScale,
                             reduceMotion = MeloXSettingsRuntime.lyricReduceMotion,
                             focusProgress = effectiveFocus,
@@ -1978,12 +1980,25 @@ internal fun lyricLeadOnset(line: LyricLine, wordTiming: Boolean): Long =
         .filter { it.text.isNotBlank() && it.startTimeMs >= 0 && it.endTimeMs > it.startTimeMs }
         .minOfOrNull { it.startTimeMs } ?: line.timeMs
 
-// Static text bypasses the sweep mask. Apply its unlit endpoint exactly once,
-// including to translations, while retaining fades and the flat scrub preview.
-internal fun lyricLeadGain(normal: Float, pending: Boolean, visibility: Float, scrub: Float): Float {
-    if (!pending) return normal
-    val idle = min(normal, sweepAlpha(0f, .65f) * visibility)
-    return idle + (normal - idle) * scrub
+internal enum class LeadSweepPhase { Pending, Sweeping, Finished }
+
+internal fun leadSweepPhase(time: Long, onset: Long, end: Long) = when {
+    time < onset -> LeadSweepPhase.Pending
+    time < end -> LeadSweepPhase.Sweeping
+    else -> LeadSweepPhase.Finished
+}
+
+// During playback the word mask alone owns the 20% floor. Multiplying it
+// by the incoming row focus (normally 40%) produces an 8% flash at onset.
+internal fun lyricLeadGain(
+    normal: Float, pending: Boolean, visibility: Float, scrub: Float, sweeping: Boolean = false,
+): Float {
+    val gain = when {
+        pending -> min(normal, sweepAlpha(0f, .65f) * visibility)
+        sweeping -> visibility
+        else -> normal
+    }
+    return gain + (normal - gain) * scrub
 }
 
 internal fun lyricHaloGain(glow: Float, strength: Float, setting: Float): Float =

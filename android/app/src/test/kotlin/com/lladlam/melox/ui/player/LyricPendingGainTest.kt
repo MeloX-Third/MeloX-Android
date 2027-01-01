@@ -6,6 +6,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LyricPendingGainTest {
+    @Test fun firstFrameAndFocusRampNeverDoubleDimUnsungText() {
+        val sweep = LyricSweep(listOf(SweepSpan(500,1500,0f,100f)),1,18f)
+        for (time in listOf(499L,500L,501L,516L,560L,620L,499L)) {
+            val phase = leadSweepPhase(time,500,1500)
+            val active = phase == LeadSweepPhase.Sweeping
+            val focus = ((time - 500) / 120f).coerceIn(0f,1f)
+            val parent = lyricLeadGain(.4f + .6f * focus, phase == LeadSweepPhase.Pending,1f,0f,active)
+            val mask = if (active) sweep.mask(time,90f) else 1f
+            assertEquals("time=$time",.2f,parent * mask,.0001f)
+        }
+        assertEquals(LeadSweepPhase.Finished,leadSweepPhase(1500,500,1500))
+        assertEquals(LeadSweepPhase.Finished,leadSweepPhase(500,500,500))
+    }
+
     @Test fun earlyFocusDoesNotLightTheLeadBeforeItsFirstVocal() {
         val line = LyricLine(100, 1600, " A", listOf(LyricSyllable(" ",100,500),LyricSyllable("A",500,1700)))
         assertEquals(500L, lyricLeadOnset(line,true))
