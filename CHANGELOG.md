@@ -4,6 +4,7 @@
 
 - 版本号：`0.8.2 v2`，`versionCode 35`；发布标签：`0.8.2-v2`。
 - 产物：`MeloX-Android-0.8.2-v2-arm64-v8a.apk`、`MeloX-Android-0.8.2-v2-armeabi-v7a.apk`。
+- 校验：arm64-v8a 15,059,243 字节 (SHA-256 `f656006ed585e3c5418b1c34c7e16af6ea2178ccf7a12df974f026c5e38c641a`)；armeabi-v7a 14,608,699 字节 (SHA-256 `c957d64986cecfde1e35a1b088e1d6d566c990799fc40e8b41328a8833f7c095`)。
 - 支持 Android 7.0 及以上，可覆盖安装 0.8.2 正式版。大多数手机请选择 `arm64-v8a`，32 位 ARM 设备请选择 `armeabi-v7a`。
 - [中英文发行说明](docs/releases/0.8.2-v2.md) · [完整提交对比](https://github.com/MeloX-Third/MeloX-Android/compare/0.8.2...0.8.2-v2)。保留 #195 对 README 项目介绍的修订。
 
