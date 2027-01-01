@@ -345,26 +345,46 @@ internal fun MeloXPlaybackTitleMenu(
                 if (showHeartModeLabel && MeloXPlaybackModeRuntime.heartModeEnabled) {
                     Text("心动模式", color = Color(0xFFFF7BA5), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
-                val trackTitle = if (state.isInTransition) state.incomingTitle.ifBlank { state.title } else state.title
-                Text(
-                    text = trackTitle.ifBlank {
-                        stringResource(if (state.queue.isEmpty()) R.string.player_idle_title else R.string.player_now_playing)
-                    },
-                    color = titleColor,
-                    fontSize = titleSize,
-                    lineHeight = titleLineHeight,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (state.isInTransition) state.incomingArtist else state.artist,
-                    color = artistColor,
-                    fontSize = artistSize,
-                    lineHeight = artistLineHeight,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val lead = state.isInTransition
+                val showMotion = lead && com.lladlam.melox.ui.settings.MeloXSettingsRuntime.transitionUiEnabled &&
+                    !com.lladlam.melox.ui.settings.MeloXSettingsRuntime.reduceMotion
+                val metadata = if (lead) state.incomingTitle.ifBlank { state.title } to
+                    state.incomingArtist.ifBlank { state.artist } else state.title to state.artist
+                val focus = remember { androidx.compose.animation.core.Animatable(1f) }
+                androidx.compose.runtime.LaunchedEffect(showMotion) {
+                    if (showMotion) {
+                        focus.snapTo(0f)
+                        focus.animateTo(1f, androidx.compose.animation.core.tween(640))
+                    } else focus.snapTo(1f)
+                }
+                androidx.compose.animation.Crossfade(
+                    targetState = metadata,
+                    modifier = mixFocusModifier(if (showMotion) focus else null, text = true),
+                    animationSpec = androidx.compose.animation.core.tween(if (showMotion) 640 else 0),
+                    label = "mix-metadata",
+                ) { (trackTitle, trackArtist) ->
+                    Column {
+                        Text(
+                            text = trackTitle.ifBlank {
+                                stringResource(if (state.queue.isEmpty()) R.string.player_idle_title else R.string.player_now_playing)
+                            },
+                            color = titleColor,
+                            fontSize = titleSize,
+                            lineHeight = titleLineHeight,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = trackArtist,
+                            color = artistColor,
+                            fontSize = artistSize,
+                            lineHeight = artistLineHeight,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
             // 🔴🔴 2026-11-13（与 ⋯ 菜单 QuickMenu 完全同款的**常驻组合**）：

@@ -1734,7 +1734,7 @@ private fun SharedArtworkDestination(
             //   ⇒ 改成**容器满屏宽**，把 24dp 边距下放给内容自己：
             //     · 非沉浸封面 `portraitSize = maxWidth − 48dp`（仍是 312dp，居中 ⇒ 位置逐像素不变）
             //     · 沉浸封面 `targetSize = maxWidth`、`x = 0` ⇒ 天然铺满、永远在约束内、无裁无夹
-            //   ⚠ 本容器里的直接子节点只有封面组与 `TransitionOverlay`（后者用绝对坐标定位），
+            //   ⚠ 本容器里的直接子节点只有共享封面组，
             //     所以去掉 padding 不会让别的元素丢边距。
             .padding(horizontal = if (isLandscape) 20.dp else 0.dp),
     ) {
@@ -2338,7 +2338,7 @@ private fun SharedArtworkDestination(
                     //   （第一版按播客页口径加过 0.55→0.98 淡出，已回滚。）
                     alpha = when {
                         sharing -> 0f
-                        hidden || transitionAnimationEligible -> 0f
+                        hidden -> 0f
                         else -> 1f
                     }
                 },
@@ -2567,6 +2567,14 @@ private fun SharedArtworkDestination(
                     //   视觉角 = `targetRadius × s`，与封面严格同源、零跳变；直角黑边问题已由
                     //   2026-11-06 回退补偿缩放壳解决，与此无关。
                 )
+                val mixCover = state.incomingArtworkUrl?.takeIf {
+                    it.isNotBlank() && transitionAnimationEligible && state.isInTransition &&
+                        page == MeloXNowPlayingPage.Artwork && MeloXSettingsRuntime.transitionUiEnabled &&
+                        !MeloXSettingsRuntime.reduceMotion && it != state.outgoingArtworkUrl
+                }
+                val mixPhase = remember(mixCover) {
+                    mixCover?.let { androidx.compose.animation.core.Animatable(0f) }
+                }
                 Artwork(
                     url = state.artworkUrl,
                     model = fullArtworkModel,
@@ -2577,7 +2585,9 @@ private fun SharedArtworkDestination(
                         LaunchedEffect(mvEnabled, fullscreen) {
                             android.util.Log.i("MeloXMv", "enabled=$mvEnabled fullscreen=$fullscreen")
                         }
-                        if (mvEnabled && fullscreen) {
+                        if (mixCover != null && mixPhase != null) {
+                            MixIncomingCover(mixCover, fullArtworkSizePx, mixPhase)
+                        } else if (mvEnabled && fullscreen) {
                             val open by remember(sheetLayers) {
                                 androidx.compose.runtime.derivedStateOf { sheetLayers?.state?.isExpanded == true }
                             }
@@ -2640,23 +2650,13 @@ private fun SharedArtworkDestination(
                                 backgroundColor = MaterialTheme.colorScheme.surfaceVariant,
                             )
                         )
-                        .then(artworkClipModifier),
+                        .then(artworkClipModifier)
+                        .then(mixFocusModifier(mixPhase)),
                 )
             }
         }
 
-        // Transition overlay: dual cover slide animation
-        if (state.isInTransition && transitionAnimationEligible) {
-            TransitionOverlay(
-                state = state,
-                // ★ 竖屏沉浸态：封面本体已经是满宽 1:1 ⇒ 切歌「分屏交叉淡化」的几何必须同宽，
-                //   否则那一瞬会看到一张 345dp 的小封面与本体的 393dp 错位。
-                fullArtworkSize = if (portraitImmersiveGeomP > 0.001f) targetSize else fullArtworkSize,
-                targetX = targetX,
-                targetY = targetY,
-                targetRadius = targetRadius,
-            )
-        }
+
     }
 }
 
@@ -3269,79 +3269,6 @@ private fun smoothStep(value: Float, start: Float, end: Float): Float {
     if (end <= start) return if (value >= end) 1f else 0f
     val t = ((value - start) / (end - start)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
-}
-
-@Composable
-private fun TransitionOverlay(
-    state: MeloXPlaybackUiState,
-    fullArtworkSize: androidx.compose.ui.unit.Dp,
-    targetX: androidx.compose.ui.unit.Dp,
-    targetY: androidx.compose.ui.unit.Dp,
-    targetRadius: androidx.compose.ui.unit.Dp,
-) {
-    val exitProgress by animateFloatAsState(
-        targetValue = if (state.transitionHandedOff) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = 620,
-            easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f),
-        ),
-        label = "automix-cover-handoff",
-    )
-    val entryFraction = (state.transitionProgress / 0.28f).coerceIn(0f, 1f)
-    // Pronounced ease-out-back: covers separate quickly, overshoot slightly,
-    // then settle into the symmetric paired layout.
-    val split = easeOutBack(entryFraction)
-    val gap = 16.dp
-    val pairedSize = (fullArtworkSize - gap) / 2f
-    val outgoingSize = lerp(fullArtworkSize, pairedSize, split)
-    val outgoingX = targetX - (pairedSize + gap) * exitProgress
-    val outgoingY = targetY + (fullArtworkSize - outgoingSize) / 2f
-    val incomingSize = lerp(pairedSize, fullArtworkSize, exitProgress)
-    val incomingPairedX = targetX + pairedSize + gap
-    val incomingX = lerp(
-        targetX + fullArtworkSize + gap,
-        incomingPairedX,
-        split,
-    ).let { pairedX -> lerp(pairedX, targetX, exitProgress) }
-    val incomingY = targetY + (fullArtworkSize - incomingSize) / 2f
-
-    if (exitProgress < 0.999f) {
-        Box(
-            modifier = Modifier
-                .offset(x = outgoingX, y = outgoingY)
-                .size(outgoingSize)
-                .clip(RoundedCornerShape(targetRadius))
-                .graphicsLayer { alpha = 1f - exitProgress },
-        ) {
-            Artwork(
-                fullCover = true,
-                url = state.outgoingArtworkUrl ?: state.artworkUrl,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-
-    if (split > 0.01f) {
-        Box(
-            modifier = Modifier
-                .offset(x = incomingX, y = incomingY)
-                .size(incomingSize)
-                .clip(RoundedCornerShape(targetRadius)),
-        ) {
-            Artwork(
-                fullCover = true,
-                url = state.incomingArtworkUrl,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-}
-
-private fun easeOutBack(value: Float): Float {
-    val t = value.coerceIn(0f, 1f) - 1f
-    val overshoot = 1.24f
-    return (1f + (overshoot + 1f) * t * t * t + overshoot * t * t)
-        .coerceIn(0f, 1.08f)
 }
 
 /**
