@@ -59,8 +59,7 @@ import io.github.neoruaa.glasmio.glass.trackBackdropPosition as glasmioTrackBack
 class MeloXSettingsDetailActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val route = intent.getStringExtra(EXTRA_ROUTE)
-            ?.let { name -> SettingsRoute.entries.firstOrNull { it.name == name } }
+        availableSettingsRoute(intent.getStringExtra(EXTRA_ROUTE))
             ?: run { finish(); return }
         enableEdgeToEdge()
         prepareMeloXPageWindow()
@@ -150,7 +149,7 @@ class MeloXSettingsDetailActivity : ComponentActivity() {
          * （不要启动一个立刻 `finish()` 的空 Activity —— 那会闪一下）。
          */
         fun launch(context: Context, route: String, source: MusicSource) {
-            if (SettingsRoute.entries.none { it.name == route }) return
+            if (availableSettingsRoute(route) == null) return
             context.startMeloXPage(
                 Intent(context, MeloXSettingsDetailActivity::class.java)
                     .putExtra(EXTRA_ROUTE, route)
@@ -168,6 +167,11 @@ internal fun MeloXSettingsDetailPage(
     onBack: () -> Unit,
     session: NeteaseSessionStore = rememberNeteaseSessionStore(),
 ) {
+    val route = availableSettingsRoute(intent.getStringExtra("settings_route"))
+    if (route == null) {
+        androidx.compose.runtime.LaunchedEffect(intent) { onBack() }
+        return
+    }
     // 🔴🔴 2026-11-14 崩溃修复（用户：「横屏点外观闪退」，RenderThread 栈溢出
     //   SIGSEGV、512 帧全在 `computeTransformImpl` 无限递归 = 渲染树成环）：
     //   内嵌详情 pane（横屏 list-detail）时，MainActivity 的 `LocalGlasmioBackdrop`
@@ -215,13 +219,9 @@ internal fun MeloXSettingsDetailPage(
             LocalGlassBackdrop provides glasmioBackdrop,
             LocalBlurBackdrop provides glasmioBackdrop,
         ) {
-            val routeName = intent.getStringExtra("settings_route")
-            val route = routeName?.let { name -> SettingsRoute.entries.firstOrNull { it.name == name } }
-            if (route != null) {
-                val source = intent.getStringExtra("settings_source")
-                    ?.let { runCatching { MusicSource.valueOf(it) }.getOrNull() } ?: MusicSource.Netease
-                SettingsDetailScreen(route, source, session, onBack)
-            }
+            val source = intent.getStringExtra("settings_source")
+                ?.let { runCatching { MusicSource.valueOf(it) }.getOrNull() } ?: MusicSource.Netease
+            SettingsDetailScreen(route, source, session, onBack)
         }
     }
 }

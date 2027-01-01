@@ -298,6 +298,13 @@ enum class SettingsRoute(private val fallbackTitle: String, private val titleRes
         @Composable get() = if (titleRes == 0) fallbackTitle else stringResource(titleRes)
 }
 
+// #190: Glasmio's navigation shadow requires RenderEffect even without refraction.
+internal fun SettingsRoute.supportedOn(sdk: Int): Boolean =
+    this != SettingsRoute.Material || sdk >= Build.VERSION_CODES.S
+
+internal fun availableSettingsRoute(name: String?, sdk: Int = Build.VERSION.SDK_INT): SettingsRoute? =
+    SettingsRoute.entries.firstOrNull { it.name == name && it.supportedOn(sdk) }
+
 private data class SettingsItem(
     val route: SettingsRoute,
     val subtitle: String,
@@ -2578,18 +2585,16 @@ private fun PlayerAppearanceSettings(context: android.content.Context, source: M
             grouped = true,
         )
     }
-    Spacer(Modifier.height(10.dp))
-    // ★ 2026-12-12（用户口径）：底栏/迷你栏材质分段控件 + 毛玻璃开关**收进独立
-    //   「材质」二级页**（两档液态滑块 + 液态玻璃调节）。外观页只留一行带箭头入口。
-    //   ⚠ 这一行自己必须包一层 `SettingsGlassGroup`，否则没有白底卡片（用户 2026-12-12
-    //     报「一级设置里的材质选项没有被白条框起来」）。
-    SettingsGlassGroup {
-        MeloXPreferenceRow(
-            title = stringResource(R.string.settings_route_material),
-            chevronTint = com.lladlam.melox.ui.theme.meloXAccent(),
-            onClick = { MeloXSettingsDetailActivity.launch(context, SettingsRoute.Material, source) },
-            showTopSeparator = false,
-        )
+    if (SettingsRoute.Material.supportedOn(Build.VERSION.SDK_INT)) {
+        Spacer(Modifier.height(10.dp))
+        SettingsGlassGroup {
+            MeloXPreferenceRow(
+                title = stringResource(R.string.settings_route_material),
+                chevronTint = com.lladlam.melox.ui.theme.meloXAccent(),
+                onClick = { MeloXSettingsDetailActivity.launch(context, SettingsRoute.Material, source) },
+                showTopSeparator = false,
+            )
+        }
     }
     Spacer(Modifier.height(10.dp))
     // ★ 2026-12-06（用户要求「隐藏音量条的功能，放在外观设置，默认显示」）：
