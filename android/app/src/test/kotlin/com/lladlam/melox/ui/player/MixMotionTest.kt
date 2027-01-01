@@ -16,20 +16,25 @@ class MixMotionTest {
         }
     }
 
-    @Test fun activeBeamReplacesProgressAndWrapsContinuously() {
+    @Test fun singleBeamReplacesTheRealFillAndStaysInBounds() {
         for (i in 0..100) {
-            val x = i / 100f
-            assertEquals(mixLightLevel(x, .4f, 1f, true), mixLightLevel(x, .4f, 1f, false), 0f)
-            assertEquals(mixLightLevel(x, 0f, 1f, false), mixLightLevel(x, 1f, 1f, false), .0001f)
+            val phase = i / 100f
+            val beam = mixSegment(1f, phase, 1f)
+            assertEquals(.32f, beam.length, .0001f)
+            assertEquals(beam, mixSegment(0f, phase, 1f))
+            assertTrue(beam.left >= 0f && beam.right <= 1.00001f)
         }
-        assertEquals(1f, mixLightLevel(.5f, .5f, 1f, false), .0001f)
+        assertEquals(mixSegment(1f, 0f, 1f), mixSegment(1f, 1f, 1f))
     }
 
-    @Test fun progressBoundaryFadesToZeroAndReturnsOnlyOnExit() {
-        for (i in 0..100) {
-            val m = i / 100f
-            val edge = mixLightLevel(.2f, .7f, m, true) - mixLightLevel(.2f, .7f, m, false)
-            assertEquals(.768f * (1f - m), edge, .0001f)
+    @Test fun interruptionReturnsToShortOrLongProgressFromTheCurrentCrest() {
+        for (target in listOf(0f, .05f, .93f, 1f)) {
+            for (i in 100 downTo 0) {
+                val m = i / 100f
+                val segment = mixSegment(target, .4f, m)
+                assertEquals(.32f * m + target * (1f - m), segment.length, .0001f)
+            }
+            assertEquals(MixSegment(0f, target), mixSegment(target, .4f, 0f))
         }
     }
 }

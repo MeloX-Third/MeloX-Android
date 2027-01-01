@@ -427,8 +427,8 @@ internal fun SceneProgressControl(
     // ★ 2026-10-25 同步上游 0.7.0：上游新增的开关（USB/音频输出面板里传 false）。
     showQuality: Boolean = true,
 ) {
-    val mixing = com.lladlam.melox.playback.MeloXAutoMixTransitionRuntime.active &&
-        !com.lladlam.melox.playback.MeloXAutoMixTransitionRuntime.handedOff && MeloXSettingsRuntime.transitionUiEnabled
+    val overlap = com.lladlam.melox.playback.MeloXAutoMixTransitionRuntime
+    val mixing = overlap.overlapping && !overlap.frozen && MeloXSettingsRuntime.transitionUiEnabled
     val mixLight = rememberMixLight(mixing, state.isPlaying)
     val displayedDurationMs = if (state.isInTransition && state.incomingDurationMs > 0L) {
         state.incomingDurationMs
@@ -571,7 +571,11 @@ internal fun SceneProgressControl(
                 .meloXRelativeSliderPress(sliderGesture, enabled = !state.isInTransition),
             thumb = { Spacer(Modifier.size(0.dp)) },
             track = {
-                Box(Modifier.fillMaxWidth().height(trackHeight).mixLightTrack(mixLight, localProgress))
+                // Skip/previous may change the target during the entry animation.
+                // Keep that discontinuity out of the visible segment; never delay normal scrubbing.
+                val target = animateFloatAsState(localProgress,
+                    tween(if (mixLight.visible.value && !scrubbing) 160 else 0), label = "mix-return-target")
+                Box(Modifier.fillMaxWidth().height(trackHeight).mixLightTrack(mixLight, target))
             },
         )
 

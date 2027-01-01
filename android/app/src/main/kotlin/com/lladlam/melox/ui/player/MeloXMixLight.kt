@@ -11,7 +11,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -22,6 +22,8 @@ import com.lladlam.melox.MeloXAppVisibility
 import com.lladlam.melox.R
 import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.PI
 
 internal class MixLight(val amount: State<Float>, val phase: State<Float>, val halo: Float) {
     val visible = derivedStateOf { amount.value > 0f }
@@ -31,20 +33,21 @@ internal class MixLight(val amount: State<Float>, val phase: State<Float>, val h
 @Composable
 internal fun rememberMixLight(mixing: Boolean, playing: Boolean): MixLight {
     val reduced = MeloXSettingsRuntime.reduceMotion
-    val amount = animateFloatAsState(if (mixing) 1f else 0f,
-        tween(if (reduced) 180 else if (mixing) 520 else 620), label = "mix-morph")
+    val sweeping = mixing && playing
+    val amount = animateFloatAsState(if (sweeping) 1f else 0f,
+        tween(if (reduced) 180 else if (sweeping) 560 else 460), label = "mix-morph")
     val phase = remember { mutableFloatStateOf(0f) }
     val halo = lyricHaloGain(.55f, 1f, MeloXSettingsRuntime.lyricGlowStrength)
     val light = remember(amount, halo) { MixLight(amount, phase, halo) }
     val visible = light.visible.value
-    LaunchedEffect(visible, playing, reduced, MeloXAppVisibility.isForeground) {
+    LaunchedEffect(visible, sweeping, reduced, MeloXAppVisibility.isForeground) {
         if (!visible || reduced) {
-            phase.floatValue = if (reduced) .5f else 0f
-        } else if (playing && MeloXAppVisibility.isForeground) {
+            phase.floatValue = if (reduced) .25f else 0f
+        } else if (sweeping && MeloXAppVisibility.isForeground) {
             var previous = withFrameNanos { it }
             while (true) {
                 val now = withFrameNanos { it }
-                phase.floatValue = (phase.floatValue + (now - previous) / 1_650_000_000f) % 1f
+                phase.floatValue = (phase.floatValue + (now - previous) / 2_800_000_000f) % 1f
                 previous = now
             }
         }
@@ -52,53 +55,68 @@ internal fun rememberMixLight(mixing: Boolean, playing: Boolean): MixLight {
     return light
 }
 
-// Periodic soft crest. At a full morph there is no played/unplayed boundary.
-internal fun mixLightLevel(x: Float, phase: Float, amount: Float, played: Boolean): Float {
-    val distance = abs(x * .78f + .11f - phase)
-    val t = (1f - minOf(distance, 1f - distance) / .47f).coerceIn(0f, 1f)
-    val beam = sweepAlpha(t * t * (3f - 2f * t), .65f)
-    return (if (played) .968f else .2f) * (1f - amount) + beam * amount
+internal data class MixSegment(val left: Float, val right: Float) {
+    val length get() = right - left
 }
 
-private fun lightBrush(phase: Float, amount: Float, progress: Float, width: Float): Brush {
-    val stops = ArrayList<Pair<Float, Color>>(36)
-    fun stop(x: Float, played: Boolean) {
-        stops.add(x to Color.White.copy(alpha = mixLightLevel(x, phase, amount, played)))
-    }
-    for (i in 0..32) {
-        val x = i / 32f
-        if (amount < 1f && progress > 0f && progress < 1f && x >= progress && x - 1f / 32 < progress) {
-            stop(progress, true)
-            stop(progress, false)
-        }
-        if (x != progress || amount == 1f || progress == 0f || progress == 1f) {
-            stop(x, x < progress || progress == 1f)
-        }
-    }
-    return Brush.horizontalGradient(*stops.toTypedArray(), endX = width)
+// A single segment, anchored to the actual playhead at rest. Stop advancing the
+// phase on interruption so the capsule returns from its last visible position.
+internal fun mixSegment(progress: Float, phase: Float, amount: Float): MixSegment {
+    val m = amount.coerceIn(0f, 1f)
+    val start = .34f * (1f - cos(2.0 * PI * phase).toFloat())
+    val left = start * m
+    return MixSegment(left, left + .32f * m + progress.coerceIn(0f, 1f) * (1f - m))
 }
 
-internal fun Modifier.mixLightTrack(light: MixLight, progress: Float) = drawWithCache {
+internal fun mixCrest(distance: Float): Float {
+    val t = (1f - abs(distance)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+private fun lightBrush(amount: Float, width: Float): Brush {
+    val stops = Array(17) { i ->
+        val x = i / 16f
+        val gain = sweepAlpha(mixCrest(2f * x - 1f), .65f)
+        x to Color.White.copy(alpha = .96f * (1f - amount) + gain * amount)
+    }
+    return Brush.horizontalGradient(*stops, endX = width)
+}
+
+internal fun Modifier.mixLightTrack(light: MixLight, progress: State<Float>) = drawWithCache {
     val corner = CornerRadius(size.height / 2f)
     val outline = Path().apply {
         addRoundRect(androidx.compose.ui.geometry.RoundRect(androidx.compose.ui.geometry.Rect(Offset.Zero, size), corner))
     }
-    val widths = listOf(12.dp, 8.dp, 5.dp, 3.dp, 1.5.dp).map { Stroke(it.toPx()) }
+    val beam = lightBrush(1f, size.width * .32f)
+    val haloWidth = 7.dp.toPx()
     onDrawBehind {
+        drawRoundRect(Color.White.copy(alpha = .2f), cornerRadius = corner)
         val amount = light.amount.value
-        if (amount <= 0f) {
-            drawRoundRect(Color.White.copy(alpha = .2f), cornerRadius = corner)
-            withTransform({ clipPath(outline) }) {
-                drawRect(Color.White.copy(alpha = .96f), size = Size(size.width * progress, size.height))
-            }
-        } else {
-            val phase = light.phase.value
-            val beam = lightBrush(phase, amount, progress, size.width)
-            // Do not clip to the slider capsule: only the halo lives outside it.
+        val segment = mixSegment(progress.value, light.phase.value, amount)
+        val width = size.width * segment.length
+        if (width <= 0f) return@onDrawBehind
+        val x = size.width * segment.left
+        if (amount > 0f && light.halo > 0f) {
+            // Keep the halo local even while the real progress is nearly full.
+            val haloLength = minOf(width, size.width * .32f)
+            val center = x + width / 2f
             withTransform({ clipPath(outline, ClipOp.Difference) }) {
-                for (stroke in widths) drawPath(outline, beam, alpha = light.halo * amount / widths.size, style = stroke)
+                translate(left = center - size.width * .16f) {
+                    for (i in 1..10) {
+                        val pad = haloWidth * i / 10f
+                        drawRoundRect(beam, topLeft = Offset(size.width * .16f - haloLength / 2f - pad, -pad),
+                            size = Size(haloLength + 2f * pad, size.height + 2f * pad),
+                            cornerRadius = CornerRadius(corner.x + pad), alpha = light.halo * amount * (11 - i) / 55f)
+                    }
+                }
             }
-            drawRoundRect(beam, cornerRadius = corner)
+        }
+        withTransform({ clipPath(outline) }) {
+            translate(left = x) {
+                if (amount == 0f) drawRect(Color.White.copy(alpha = .96f), size = Size(width, size.height))
+                else drawRoundRect(if (amount == 1f) beam else lightBrush(amount, width),
+                    size = Size(width, size.height), cornerRadius = CornerRadius(corner.x * amount))
+            }
         }
     }
 }
@@ -116,7 +134,12 @@ internal fun MixLightLabel(light: MixLight, modifier: Modifier) {
         }.drawWithCache {
             onDrawWithContent {
                 drawContent()
-                drawRect(lightBrush(light.phase.value, 1f, 0f, size.width), blendMode = BlendMode.DstIn)
+                val center = mixSegment(0f, light.phase.value, 1f).left + .16f
+                val mask = Brush.horizontalGradient(
+                    colors = listOf(Color.White.copy(alpha = .25f), Color.White, Color.White.copy(alpha = .25f)),
+                    startX = (center - .46f) * size.width, endX = (center + .46f) * size.width,
+                )
+                drawRect(mask, blendMode = BlendMode.DstIn)
             }
         }.padding(horizontal = 5.dp, vertical = 4.dp),
     )
