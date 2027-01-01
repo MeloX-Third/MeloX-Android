@@ -102,9 +102,9 @@ internal class MiniPlayerChromeMotion(compact: Boolean) {
     val verticalProgress: State<Float> = vertical.animation.asState()
     val contentProgress: State<Float> = content.animation.asState()
 
-    internal suspend fun update(compact: Boolean, playerVisible: Boolean, centerTravel: Dp) {
+    internal suspend fun update(compact: Boolean, playerOpeningOrExpanded: Boolean, centerTravel: Dp) {
         val target = if (compact) 1f else 0f
-        if (playerVisible) {
+        if (playerOpeningOrExpanded) {
             // A captured opening keeps its origin. The hidden mini player becomes
             // the settled return endpoint instead of replaying a cancelled morph.
             modelFrame = MiniPlayerChromeFrame(target, target)
@@ -153,9 +153,11 @@ internal fun rememberMiniPlayerChromeMotion(
     centerTravel: Dp,
 ): MiniPlayerChromeMotion {
     val motion = remember { MiniPlayerChromeMotion(compact) }
-    val playerVisible by remember(sheet) { derivedStateOf { sheet.isContentVisible } }
-    LaunchedEffect(compact, playerVisible, centerTravel) {
-        motion.update(compact, playerVisible, centerTravel)
+    // Closing passes scroll through to the page. Run its chrome animation from
+    // the first scroll target change, and keep it running when the sheet settles.
+    val playerOpeningOrExpanded by remember(sheet) { derivedStateOf { sheet.targetAnchor == expandedAnchor } }
+    LaunchedEffect(compact, playerOpeningOrExpanded, centerTravel) {
+        motion.update(compact, playerOpeningOrExpanded, centerTravel)
     }
     return motion
 }

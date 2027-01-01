@@ -40,6 +40,7 @@ import com.lladlam.melox.core.music.provider.ProviderAccountProfile
 import com.lladlam.melox.core.music.provider.ProviderProfileCache
 import com.lladlam.melox.core.music.provider.UserLibraryCapability
 import com.lladlam.melox.core.network.thumbnailArtwork
+import com.lladlam.melox.ui.animation.MeloXPlaylistSlidePage
 import com.lladlam.melox.ui.MeloXBottomContentClearance
 import com.lladlam.melox.ui.glass.MeloXGlassCard
 import com.lladlam.melox.ui.glass.MeloXPinnedListPage
@@ -92,52 +93,56 @@ internal fun ProviderAccountHomeScreen(sourceId: SourceId, onBack: () -> Unit) {
 
     LaunchedEffect(sourceId) { if (profile == null) refresh() }
 
-    selectedPlaylist?.let { playlist ->
-        // 统一详情页的入参仍是旧展示模型；`MeloXLegacyUiBridge` 会把 provider 歌单
-        // 包成 NeteasePlaylistSummary（带 `providerPlaylist`），内部按 provider 拉详情。
-        MeloXUnifiedPlaylistDetailScreen(
-            playlist = remember(playlist) { MeloXLegacyUiBridge.playlist(playlist) },
+    Box {
+        MeloXPinnedListPage(
+            title = provider?.displayName ?: stringResource(R.string.account_profile_title),
+            onNavigateBack = onBack,
+            bottomPadding = MeloXBottomContentClearance,
+        ) {
+            profile?.let { value ->
+                item(key = "account-hero") { ProviderAccountHero(value, playlists.size) }
+            }
+            if (loading && profile == null) {
+                item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(64.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+            }
+            error?.let { message ->
+                item(key = "error") {
+                    MeloXGlassCard(Modifier.fillMaxWidth()) {
+                        Text(message, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            if (playlists.isNotEmpty()) {
+                item(key = "playlist-title") {
+                    Text(
+                        stringResource(R.string.account_playlists_count, playlists.size),
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 14.dp, start = 4.dp),
+                    )
+                }
+                playlists.forEach { playlist ->
+                    item(key = "playlist-${playlist.id}") {
+                        ProviderPlaylistRow(playlist) { selectedPlaylist = playlist }
+                    }
+                }
+            }
+        }
+        MeloXPlaylistSlidePage(
+            target = selectedPlaylist,
             onBack = { selectedPlaylist = null },
-        )
-        return
-    }
-
-    MeloXPinnedListPage(
-        title = provider?.displayName ?: stringResource(R.string.account_profile_title),
-        onNavigateBack = onBack,
-        bottomPadding = MeloXBottomContentClearance,
-    ) {
-        profile?.let { value ->
-            item(key = "account-hero") { ProviderAccountHero(value, playlists.size) }
-        }
-        if (loading && profile == null) {
-            item(key = "loading") {
-                Box(Modifier.fillMaxWidth().padding(64.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            }
-        }
-        error?.let { message ->
-            item(key = "error") {
-                MeloXGlassCard(Modifier.fillMaxWidth()) {
-                    Text(message, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        }
-        if (playlists.isNotEmpty()) {
-            item(key = "playlist-title") {
-                Text(
-                    stringResource(R.string.account_playlists_count, playlists.size),
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 14.dp, start = 4.dp),
-                )
-            }
-            playlists.forEach { playlist ->
-                item(key = "playlist-${playlist.id}") {
-                    ProviderPlaylistRow(playlist) { selectedPlaylist = playlist }
-                }
-            }
+            pageId = selectedPlaylist?.id,
+        ) { playlist ->
+            // 统一详情页的入参仍是旧展示模型；`MeloXLegacyUiBridge` 会把 provider 歌单
+            // 包成 NeteasePlaylistSummary（带 `providerPlaylist`），内部按 provider 拉详情。
+            MeloXUnifiedPlaylistDetailScreen(
+                playlist = remember(playlist) { MeloXLegacyUiBridge.playlist(playlist) },
+                onBack = { selectedPlaylist = null },
+            )
         }
     }
 }

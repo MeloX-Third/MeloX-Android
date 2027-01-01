@@ -81,7 +81,7 @@ class QishuiProvider(
     private val legacyHome = context?.let { LegacyQishuiHome(it.applicationContext, sessionProvider) }
 
     override suspend fun homeFeed(playlistLimit: Int, newSongLimit: Int, rankingLimit: Int) =
-        legacyHome?.load(playlistLimit) ?: api.home(playlistLimit)
+        if (playlistLimit <= 0) MusicHomeFeed() else legacyHome?.load(playlistLimit) ?: api.home(playlistLimit)
     private val legacyPlaylist = context?.let { LegacyQishuiPlaylist(it.applicationContext, sessionProvider) }
 
     private val legacyCarCatalog = context?.let { LegacyQishuiCarCatalog(it.applicationContext, sessionProvider) }

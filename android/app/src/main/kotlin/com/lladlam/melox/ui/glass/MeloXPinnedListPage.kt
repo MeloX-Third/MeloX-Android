@@ -69,6 +69,7 @@ fun MeloXPinnedListPage(
      *   下载进度 / 汽水登录 / 播客 / 发现详情）统一材质。
      */
     glasmioBackButton: Boolean = true,
+    backgroundDecoration: Modifier = Modifier,
     content: LazyListScope.() -> Unit,
 ) {
     val collapseDistancePx = with(LocalDensity.current) { 56.dp.toPx() }
@@ -119,7 +120,7 @@ fun MeloXPinnedListPage(
             //   **透明** ⇒ 玻璃发黑。⇒ 恒补一层底色（顶栏玻璃带也吃这份录制）。
             //   ⚠ kyant 的 `pageBackdrop` 与它录同一份内容，多这一层底色对工具栏观感
             //     无差别（底色模糊后还是底色）。
-            Box(Modifier.fillMaxSize().background(background))
+            Box(Modifier.fillMaxSize().background(background).then(backgroundDecoration))
             LazyColumn(
                 state = listState,
                 // 触顶/触底橡胶回弹触感：列表到头、手指继续推时给一下轻 tick。

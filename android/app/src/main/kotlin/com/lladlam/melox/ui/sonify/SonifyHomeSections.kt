@@ -11,6 +11,7 @@ import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.recommendation.MeloXHomeRecommendationPool
 import androidx.compose.ui.geometry.Rect
+import com.lladlam.melox.ui.animation.PlaylistArtworkSource
 
 internal sealed interface SonifyHomeSection {
     data class Recommend(
@@ -49,7 +50,7 @@ internal data class SonifyHomeCollection(
      * 2026-12-17：降级收回（封面已滚走按返回）时源卡以整卡矩形当飞行归位终点。
      * 不是展开入口时参数被忽略即可。
      */
-    val onClick: (Rect, Rect) -> Unit,
+    val onClick: (PlaylistArtworkSource?, Rect) -> Unit,
 )
 
 internal data class SonifyHomePodcast(

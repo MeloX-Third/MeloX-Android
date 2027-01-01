@@ -4,6 +4,7 @@ import com.lladlam.melox.core.model.SearchSong
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +20,20 @@ import java.io.File
  * 断言修复后 library 快照在任何情况下都不会被淘汰。
  */
 class NeteaseLibraryCacheTest {
+    @Test
+    fun dailyRecommendationsStayFreshUntilTheLocalDateChanges() {
+        val saved = CachedHomeSection(Unit, 1_000L, "2026-12-22", emptyMap())
+        assertTrue(saved.isFresh(daily = true, today = "2026-12-22", nowMillis = 1_000L + 12 * HomeSectionFreshMillis))
+        assertFalse(saved.isFresh(daily = true, today = "2026-12-23", nowMillis = 1_001L))
+    }
+
+    @Test
+    fun otherHomeSectionsUseThirtyMinutesEvenAcrossMidnight() {
+        val saved = CachedHomeSection(Unit, 1_000L, "2026-12-22", emptyMap())
+        assertTrue(saved.isFresh(daily = false, today = "2026-12-23", nowMillis = 1_000L + HomeSectionFreshMillis - 1))
+        assertFalse(saved.isFresh(daily = false, today = "2026-12-23", nowMillis = 1_000L + HomeSectionFreshMillis))
+        assertFalse(saved.isFresh(daily = false, today = "2026-12-22", nowMillis = 999L))
+    }
 
     @Test
     fun snapshotDoesNotPersistOrRestoreAppOwnedPlaylists() = runBlocking {

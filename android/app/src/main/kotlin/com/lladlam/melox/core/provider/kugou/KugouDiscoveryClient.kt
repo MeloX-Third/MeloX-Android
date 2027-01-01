@@ -49,9 +49,9 @@ class KugouDiscoveryClient(
         newSongLimit: Int = 12,
         rankingLimit: Int = 8,
     ): MusicHomeFeed {
-        val playlists = runCatching { recommendedPlaylists(playlistLimit) }.getOrDefault(emptyList())
-        val newSongs = runCatching { newSongs(newSongLimit) }.getOrDefault(emptyList())
-        val rankings = runCatching { rankings(rankingLimit) }.getOrDefault(emptyList())
+        val playlists = if (playlistLimit <= 0) emptyList() else runCatching { recommendedPlaylists(playlistLimit) }.getOrDefault(emptyList())
+        val newSongs = if (newSongLimit <= 0) emptyList() else runCatching { newSongs(newSongLimit) }.getOrDefault(emptyList())
+        val rankings = if (rankingLimit <= 0) emptyList() else runCatching { rankings(rankingLimit) }.getOrDefault(emptyList())
         return MusicHomeFeed(
             recommendedPlaylists = playlists,
             newSongs = newSongs,

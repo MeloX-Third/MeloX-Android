@@ -3,6 +3,7 @@ package com.lladlam.melox.ui.player.sheet
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import androidx.compose.ui.unit.IntSize
 
 class PlayerSheetCapturesTest {
     private val layers = listOf("miniHost", "miniContent", "fullContent")
@@ -47,6 +48,18 @@ class PlayerSheetCapturesTest {
         val captures = PlayerSheetCaptures<String>()
         layers.forEach { captures.markCaptured(it, sharedArtwork = true) }
         layers.forEach { assertTrue(captures.shouldCapture(it, sharedArtwork = false)) }
+    }
+
+    @Test fun compactingMiniPlayerReplacesTheOldLayoutEvenWithTheSameCoverOwner() {
+        val captures = PlayerSheetCaptures<String>()
+        val expanded = IntSize(376, 48)
+        val compact = IntSize(240, 46)
+        for (layer in listOf("miniHost", "miniContent")) {
+            captures.markCaptured(layer, sharedArtwork = true, layoutSize = expanded)
+            assertTrue(captures.shouldCapture(layer, sharedArtwork = true, layoutSize = compact))
+            captures.markCaptured(layer, sharedArtwork = true, layoutSize = compact)
+            assertFalse(captures.shouldCapture(layer, sharedArtwork = true, layoutSize = compact))
+        }
     }
 
     @Test fun reversalKeepsTheSameCapturesButANewTransitionRefreshesThem() {

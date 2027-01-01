@@ -40,6 +40,14 @@ internal fun CoroutineScope.launchIfActive(
 ): Job? = if (isActive) launch(start = start, block = block) else null
 
 internal const val PlayerSheetStiffness = 300f
+
+// 播放器外壳和歌单共用 0..1 的形变进度。默认 Float 阈值 0.01 会吞掉末段几十像素。
+internal val PlayerSheetMorphSpring = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = PlayerSheetStiffness,
+    visibilityThreshold = 0.0001f,
+)
+
 internal const val PlayerBackgroundHandoffEnd = 0.99f
 internal const val PlayerMiniContentFadeEnd = 0.8f
 internal const val PlayerPressHighlightFadeEnd = PlayerBackgroundHandoffEnd
@@ -63,6 +71,15 @@ internal fun playerPortraitFlightFade(progress: Float): Float =
     sheetBlend((progress - 0.3f) / 0.65f)
 
 internal fun playerArtworkDetailAlpha(progress: Float): Float = sheetBlend((progress - .10f) / .67f)
+
+// Finish before the portrait owner changes at .999 and before a reverse drag
+// can return the cover to the overlay. Both directions use the same curve.
+internal fun playerArtworkShadowHandoff(progress: Float): Float =
+    sheetBlend((progress - .82f) / .15f)
+
+// The player content is already translated and scaled when its layer is replayed.
+internal fun playerArtworkShadowBounds(flight: Rect, container: Rect, host: Rect): Rect =
+    playerUntransformRect(flight, playerFullContentRect(container, host), host)
 
 internal fun miniGlassHandoff(progress: Float): Float = 1f - sheetBlend(progress / .085f)
 
@@ -192,11 +209,13 @@ internal fun playerReleaseFrame(
     returning: Boolean,
     remaining: Float,
     top: Float,
+    liveTarget: Rect = target,
 ): PlayerSheetMotionFrame {
     val fraction = remaining.coerceIn(0f, 1f)
-    val bounds = playerContainerRect(target, start.bounds, fraction)
+    val bounds = playerContainerRect(liveTarget, start.bounds, fraction)
+    val liveTop = top + (liveTarget.top - target.top) * (1f - fraction)
     return PlayerSheetMotionFrame(
-        bounds.translate(Offset(0f, top - bounds.top)),
+        bounds.translate(Offset(0f, liveTop - bounds.top)),
         mix(if (returning) 1f else 0f, start.morphProgress, fraction),
     )
 }
@@ -314,8 +333,10 @@ internal class PlayerSheetRelease {
         private set
     var isRunning by mutableStateOf(false)
         private set
-    val frame: PlayerSheetMotionFrame? get() = start?.let {
-        playerReleaseFrame(it, target, returning, morph.value, top.value)
+    val hasFrame: Boolean get() = start != null
+    fun frame(closingTarget: Rect = target): PlayerSheetMotionFrame? = start?.let {
+        val liveTarget = closingTarget.takeIf { !returning && it.isUsable() } ?: target
+        playerReleaseFrame(it, target, returning, morph.value, top.value, liveTarget)
     }
 
     suspend fun settle(
@@ -336,11 +357,7 @@ internal class PlayerSheetRelease {
         try {
             coroutineScope {
                 launch {
-                    morph.animateTo(0f, spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = PlayerSheetStiffness,
-                        visibilityThreshold = 0.0001f,
-                    ))
+                    morph.animateTo(0f, PlayerSheetMorphSpring)
                 }
                 launch {
                     top.animateTo(target.top, spring(
@@ -638,16 +655,16 @@ internal fun playerContainerAnchoredArtworkRect(
     sourceContainer: Rect,
     targetContainer: Rect,
     progress: Float,
+    movingContainer: Rect = playerContainerRect(sourceContainer, targetContainer, progress),
 ): Rect {
     val p = progress.coerceIn(0f, 1f)
     val artwork = playerArtworkRect(source, target, p)
-    val container = playerContainerRect(sourceContainer, targetContainer, p)
-    val left = container.left + mix(
+    val left = movingContainer.left + mix(
         source.left - sourceContainer.left,
         target.left - targetContainer.left,
         p,
     )
-    val top = container.top + mix(
+    val top = movingContainer.top + mix(
         source.top - sourceContainer.top,
         target.top - targetContainer.top,
         p,
@@ -683,10 +700,13 @@ internal fun playerArtworkOpacity(targetOpacity: Float, progress: Float): Float 
 internal fun playerArtworkClipRect(targetClip: Rect, host: Rect, progress: Float): Rect =
     playerContainerRect(host, targetClip, progress).translate(-host.topLeft)
 
+/** 普通大封面的基准边长始终取自未缩放的布局，避免在暂停的小盒子上再乘一次 0.74。 */
+internal data class PlaybackArtworkSize(val fullEdgePx: Int, val scale: Float)
+
 internal fun playerArtworkTargetGeometry(
     explicitGeometry: PlayerArtworkGeometry?,
     host: Rect,
-    playbackScale: Float? = null,
+    playbackSize: PlaybackArtworkSize? = null,
     measuredGeometry: () -> PlayerArtworkGeometry,
 ): PlayerArtworkGeometry = explicitGeometry?.let {
     // Explicit visual bounds are host-local; logical image size is never visual size.
@@ -695,17 +715,17 @@ internal fun playerArtworkTargetGeometry(
         clipBounds = it.clipBounds?.translate(host.topLeft),
     )
 } ?: measuredGeometry().let { measured ->
-    if (playbackScale == null || !measured.bounds.isUsable() ||
-        measured.layoutSize.width <= 0 || measured.layoutSize.height <= 0
+    // 播放启动和展开可能同帧发生。冻结中心，边长继续跟随播放/暂停弹簧。
+    if (playbackSize == null || !measured.bounds.isUsable() ||
+        playbackSize.fullEdgePx <= 0 || playbackSize.scale <= 0f || !playbackSize.scale.isFinite()
     ) return@let measured
-    // Hidden layer transforms may retain an old playback scale; the center is stable.
-    val halfWidth = measured.layoutSize.width * playbackScale / 2f
-    val halfHeight = measured.layoutSize.height * playbackScale / 2f
+    val edge = playbackSize.fullEdgePx
+    val half = edge * playbackSize.scale / 2f
     val center = measured.bounds.center
-    measured.copy(bounds = Rect(
-        center.x - halfWidth, center.y - halfHeight,
-        center.x + halfWidth, center.y + halfHeight,
-    ))
+    measured.copy(
+        bounds = Rect(center.x - half, center.y - half, center.x + half, center.y + half),
+        layoutSize = IntSize(edge, edge),
+    )
 }
 
 internal fun playerSharesArtwork(

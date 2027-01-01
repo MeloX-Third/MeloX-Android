@@ -122,7 +122,7 @@ class QQMusicApiClient(
         newSongLimit: Int = 12,
         rankingLimit: Int = 8,
     ): MusicHomeFeed = withContext(Dispatchers.IO) {
-        val playlists = runCatching {
+        val playlists = if (playlistLimit <= 0) emptyList() else runCatching {
             val data = postMusicu(
                 module = "music.playlist.PlaylistSquare",
                 method = "GetRecommendFeed",
@@ -133,7 +133,7 @@ class QQMusicApiClient(
             parseRecommendedPlaylists(data, playlistLimit)
         }.getOrDefault(emptyList())
 
-        val newSongs = runCatching {
+        val newSongs = if (newSongLimit <= 0) emptyList() else runCatching {
             val data = postMusicu(
                 module = "newsong.NewSongServer",
                 method = "get_new_song_info",
@@ -149,7 +149,7 @@ class QQMusicApiClient(
             }
         }.getOrDefault(emptyList())
 
-        val rankings = runCatching {
+        val rankings = if (rankingLimit <= 0) emptyList() else runCatching {
             val data = postMusicu(
                 module = "music.musicToplist.Toplist",
                 method = "GetAll",

@@ -21,3 +21,15 @@ data class NeteaseHomeContent(
     val similarSongs: List<SearchSong> = emptyList(),
     val podcasts: List<NeteaseHomePodcast> = emptyList(),
 )
+
+internal data class CachedHomeSection<T>(
+    val value: T,
+    val savedAtMillis: Long,
+    val localDay: String,
+    val palettes: Map<String, String>,
+)
+
+internal const val HomeSectionFreshMillis = 30 * 60 * 1_000L
+
+internal fun CachedHomeSection<*>.isFresh(daily: Boolean, today: String, nowMillis: Long): Boolean =
+    if (daily) localDay == today else nowMillis - savedAtMillis in 0 until HomeSectionFreshMillis
