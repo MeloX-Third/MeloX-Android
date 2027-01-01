@@ -7,6 +7,11 @@ data class QQMusicSession(
     val cookie: String,
     val uin: String,
     val musicKey: String,
+    /**
+     * 服务端下发的 musickey 生成时间（毫秒，0 = 未知）。续期据此判断 key 年龄，
+     * 与 MusicBot-Go 读取 `psrf_musickey_createtime` 的做法一致。
+     */
+    val musicKeyCreatedAtMillis: Long = 0L,
 ) {
     val isLoggedIn: Boolean
         get() = uin.isNotBlank() && musicKey.isNotBlank()
@@ -17,6 +22,7 @@ object QQMusicSessionStore {
     private const val PreferencesName = "melox_qq_music_session"
     private const val PlaybackPreferencesName = "melox_qq_music_playback_session"
     private const val KeyCookie = "cookie"
+    private const val KeyLastCredentialRefreshAt = "last_credential_refresh_at"
 
     private val LoginCookieDomains = listOf(
         "https://y.qq.com/",
@@ -86,6 +92,24 @@ object QQMusicSessionStore {
         if (clearWebCookies) clearProviderWebCookies(session.cookie)
     }
 
+    /** 距上次续期成功的时间戳（0 = 从未续期，例如刚登录或刚清空登录态）。 */
+    fun lastCredentialRefreshAt(context: Context, playback: Boolean = false): Long =
+        context.applicationContext
+            .getSharedPreferences(if (playback) PlaybackPreferencesName else PreferencesName, Context.MODE_PRIVATE)
+            .getLong(KeyLastCredentialRefreshAt, 0L)
+
+    fun markCredentialRefreshed(
+        context: Context,
+        playback: Boolean = false,
+        atMillis: Long = System.currentTimeMillis(),
+    ) {
+        context.applicationContext
+            .getSharedPreferences(if (playback) PlaybackPreferencesName else PreferencesName, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KeyLastCredentialRefreshAt, atMillis)
+            .apply()
+    }
+
     /** Clears only QQ/QQ Music WebView cookies before opening a fresh login flow. */
     fun clearWebLoginCookies() {
         clearProviderWebCookies("")
@@ -108,6 +132,12 @@ object QQMusicSessionStore {
             cookie = cookie.trim(),
             uin = uin,
             musicKey = musicKey,
+            musicKeyCreatedAtMillis = values["psrf_musickey_createtime"]
+                .orEmpty()
+                .toLongOrNull()
+                ?.takeIf { it > 0 }
+                ?.let { it * 1_000 }
+                ?: 0L,
         )
     }
 
