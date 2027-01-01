@@ -89,7 +89,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -2662,7 +2661,7 @@ private fun MeloXLyricInterludeCountdown(
         repeat(3) { index ->
             val brightness = lyricInterludeDotBrightness(progress, index)
             drawCircle(
-                color = lerp(Color(0xFF999999), Color.White, brightness).copy(alpha = opacity),
+                color = Color.White.copy(alpha = lyricInterludeDotAlpha(brightness, opacity)),
                 radius = radius * breathing * (if (!reduceMotion && index == 2) 1f + brightness * .18f else 1f),
                 center = Offset(2f * radius + index * gap, size.height / 2f),
             )

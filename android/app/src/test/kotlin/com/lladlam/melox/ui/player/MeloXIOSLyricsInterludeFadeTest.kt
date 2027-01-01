@@ -9,6 +9,19 @@ import org.junit.Test
 class MeloXIOSLyricsInterludeFadeTest {
     private val source = File("src/main/kotlin/com/lladlam/melox/ui/player/MeloXIOSLyricsPanel.kt").readText()
 
+    @Test
+    fun dotsStartAtUnsungAlphaAndFadeOnlyOnce() {
+        fun alpha(t: Float, i: Int, fade: Float = 1f) =
+            lyricInterludeDotAlpha(lyricInterludeDotBrightness(t, i), fade)
+        for (i in 0..2) {
+            assertEquals(.2f, alpha(0f, i), .001f)
+            assertEquals(.6f, alpha((i + .5f) / 3f, i), .001f)
+            assertEquals(1f, alpha(1f, i), .001f)
+            assertEquals(.1f, alpha(0f, i, .5f), .001f)
+            assertEquals(0f, alpha(1f, i, 0f), .001f)
+        }
+    }
+
     @Test fun glassControlsShareThePlayerVisibilityTransition() {
         val scene = File("src/main/kotlin/com/lladlam/melox/ui/player/MeloXIOSNowPlayingScene.kt").readText()
         assertTrue(scene.contains("controlsMotion = bottomMotion"))

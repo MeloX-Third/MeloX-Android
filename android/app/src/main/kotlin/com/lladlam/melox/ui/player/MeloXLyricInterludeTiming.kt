@@ -26,6 +26,10 @@ internal fun lyricInterludeDotBrightness(progress: Float, index: Int): Float {
     return phase * phase * (3f - 2f * phase)
 }
 
+// Match the unsung lyric mask (51/255). Fade the entire countdown only once.
+internal fun lyricInterludeDotAlpha(brightness: Float, opacity: Float): Float =
+    (.2f + .8f * brightness.coerceIn(0f, 1f)) * opacity.coerceIn(0f, 1f)
+
 internal fun lyricInterludeBreathingScale(elapsedMs: Long, reduceMotion: Boolean): Float {
     if (reduceMotion) return 1f
     val phase = (elapsedMs % BreathPeriodMs).toDouble() / BreathPeriodMs
