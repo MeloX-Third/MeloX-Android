@@ -792,14 +792,35 @@ internal object MeloXProviderLyricsLoader {
             return
         }
         scheduleWordTimingUpgrade(appContext, cacheKey, snapshot, document, onUpgrade)
-        // A cached document may be line-timed simply because the first fetch
-        // arrived before QQ QRC did. Re-resolve once in the background so the
-        // word-by-word timeline can still replace it.
-        if (!hasWordTiming(document) && snapshot.automaticSelection) {
+        // Preload may have returned before the preferred timeline arrived.
+        if (snapshot.automaticSelection && !isBilibiliSource(snapshot.resourceId.sourceId) &&
+            needsProviderTimingUpgrade(document)
+        ) {
             workerScope.launch {
-                runCatching { loadAutomatic(appContext, snapshot, onUpgrade) }
-                    .onFailure { Log.d("MeloXLyricsAuto", "cached word-timing chase failed: ${it.message}") }
+                runCatching {
+                    val fast = loadAutomatic(appContext, snapshot, onUpgrade, persistBinding = false)
+                    publishProviderUpgrade(appContext, snapshot, cacheKey, document, fast, onUpgrade)
+                }.onFailure { Log.d("MeloXLyricsAuto", "cached word-timing chase failed: ${it.message}") }
             }
+        }
+    }
+
+    private suspend fun publishProviderUpgrade(
+        appContext: Context, snapshot: LyricTrackSnapshot, key: String,
+        current: LyricsDocument, candidate: LyricsDocument, onUpgrade: (LyricsDocument) -> Unit,
+    ) {
+        synchronized(lock) { inFlight[key] }?.join()
+        if (!isBetterTiming(current, candidate) || !isUpgradeCompatible(current, candidate)) return
+        val processed = LyricTimelineProcessor.process(
+            LyricTranslationPolicy.mergeAvailableTranslations(candidate, current, snapshot.preference),
+        )
+        if (snapshot.legacyScope != legacyLyricsCacheSuffix(appContext, snapshot.resourceId, snapshot.binding)) return
+        withContext(Dispatchers.Main.immediate) {
+            synchronized(lock) {
+                if (!generation.accepts(key) || !isBetterTiming(cache[key] ?: current, processed)) return@withContext
+                cache[key] = processed
+            }
+            onUpgrade(scripted(processed))
         }
     }
 
@@ -1081,6 +1102,7 @@ internal object MeloXProviderLyricsLoader {
         appContext: Context,
         snapshot: LyricTrackSnapshot,
         onUpgrade: ((LyricsDocument) -> Unit)? = null,
+        persistBinding: Boolean = true,
     ): LyricsDocument {
         val orderedSources = automaticLyricSourcesFor(snapshot.resourceId.sourceId)
         // Every source is started together. The current provider still supplies
@@ -1098,34 +1120,27 @@ internal object MeloXProviderLyricsLoader {
         jobs[LyricAutoSource.Current]?.let { current ->
             val currentResolved = current.await()
             if (currentResolved.document.lines.isNotEmpty()) {
-                // If the current source has only line timing, briefly let all
-                // cross-source candidates finish so QQ QRC / NetEase YRC can
-                // beat it. If it already has word timing, only AMLL can outrank
-                // it. Line-timed AMLL never displaces the current document.
-                val betterTimed = if (hasWordTiming(currentResolved.document)) {
-                    firstWordTimedCandidate(
-                        jobs,
-                        orderedSources.filter { it == LyricAutoSource.AmlL },
-                        windowMs = AmllWordTimingFastWindowMs,
-                    )
-                } else {
-                    firstWordTimedCandidate(
-                        jobs,
-                        orderedSources.filter { it != LyricAutoSource.Current },
-                        windowMs = AmllWordTimingWindowMs,
-                    )
-                }
+                val original = currentResolved.document
+                val contenders = orderedSources.filter { source ->
+                    source != LyricAutoSource.Current && when (source) {
+                        LyricAutoSource.AmlL -> !hasWordTiming(original) || original.source != LyricSource.AmlL
+                        LyricAutoSource.QQMusic -> needsProviderTimingUpgrade(original)
+                        LyricAutoSource.Kugou -> !hasWordTiming(original) || original.source == LyricSource.Netease
+                        else -> !hasWordTiming(original)
+                    }
+                }.sortedBy { if (it == LyricAutoSource.Netease) 1 else 0 }
+                val betterTimed = firstWordTimedCandidate(
+                    jobs, contenders,
+                    windowMs = if (hasWordTiming(original)) AmllWordTimingFastWindowMs else AmllWordTimingWindowMs,
+                )?.takeIf { isBetterTiming(original, it.second.document) }
                 val selectedSource = betterTimed?.first ?: LyricAutoSource.Current
                 val selected = betterTimed?.second ?: AutoLyricCandidate(
                     priority = 0,
                     document = currentResolved.document,
                     binding = currentResolved.binding,
                 )
-                // A line-timed current lyric paints immediately, but a slower
-                // source may still deliver the real word-by-word (QRC) timeline.
-                // Keep those jobs alive and upgrade in place instead of waiting
-                // 2s and then discarding them.
-                val canUpgradeLater = onUpgrade != null && !hasWordTiming(selected.document)
+                // A slower QRC/KRC may still beat a fast YRC.
+                val canUpgradeLater = onUpgrade != null && needsProviderTimingUpgrade(selected.document)
                 if (canUpgradeLater) {
                     scheduleLateWordTimingUpgrade(appContext, snapshot, jobs, selectedSource, selected.document, onUpgrade!!)
                 } else {
@@ -1143,7 +1158,7 @@ internal object MeloXProviderLyricsLoader {
                 return rememberBinding(
                     appContext,
                     snapshot,
-                    selected.binding,
+                    selected.binding.takeIf { persistBinding },
                     combineAvailableTranslations(
                         selected = selected.document,
                         jobs = jobs,
@@ -1172,7 +1187,7 @@ internal object MeloXProviderLyricsLoader {
             rememberBinding(
                 appContext,
                 snapshot,
-                it.binding,
+                it.binding.takeIf { persistBinding },
                 combineAvailableTranslations(
                     selected = it.document,
                     jobs = jobs,
@@ -1200,30 +1215,19 @@ internal object MeloXProviderLyricsLoader {
         val watchers = jobs.filterKeys { it != selectedSource }.values
         if (watchers.isEmpty()) return
         workerScope.launch {
-            val resolved = withTimeoutOrNull(LateWordTimingWindowMs) {
-                // They already run in parallel; awaiting in order waits for the
-                // slowest one, not the sum.
-                watchers.map { job -> runCatching { job.await() }.getOrNull() }
-            }.orEmpty()
+            withTimeoutOrNull(LateWordTimingWindowMs) {
+                watchers.forEach { it.join() }
+            }
+            // A hung provider must not discard already completed candidates.
+            val resolved = watchers.filter { it.isCompleted && !it.isCancelled }.map { it.await() }
             val best = selectAutomaticLyricCandidate(
                 resolved.mapIndexedNotNull { index, value ->
-                    val document = value?.document ?: return@mapIndexedNotNull null
+                    val document = value.document
                     if (document.lines.isEmpty() || !hasWordTiming(document)) return@mapIndexedNotNull null
                     AutoLyricCandidate(index, document, value.binding)
                 },
             ) ?: return@launch
-            if (!hasWordTiming(best.document) || best.document == selected) return@launch
-            val withTranslations = LyricTranslationPolicy.mergeAvailableTranslations(
-                best.document, selected, snapshot.preference,
-            )
-            if (snapshot.legacyScope != legacyLyricsCacheSuffix(appContext, snapshot.resourceId, snapshot.binding)) return@launch
-            remember(snapshot.cacheKey(), withTranslations)
-            Log.i(
-                "MeloXLyricsAuto",
-                "lateWordTimingUpgrade source=${best.document.source} " +
-                    "wordLines=${best.document.lines.count { it.syllables.isNotEmpty() }}",
-            )
-            withContext(Dispatchers.Main.immediate) { onUpgrade(scripted(withTranslations)) }
+            publishProviderUpgrade(appContext, snapshot, snapshot.cacheKey(), selected, best.document, onUpgrade)
         }
     }
 
@@ -1665,22 +1669,9 @@ internal fun selectAutomaticLyricCandidate(candidates: List<AutoLyricCandidate>)
     // Placeholder documents ("此歌曲为没有填词的纯音乐") must never win over real
     // lyrics, and must not be reported as an instrumental claim either.
     val available = candidates.map { it.copy(document = it.document.withoutPlaceholderLyrics()) }
-    // This runs over the cross-platform fallback candidates only: the current
-    // provider is resolved first and short-circuits before reaching here.
-    // AMLL has absolute priority only for authored word timing; line-timed AMLL
-    // must not suppress ordinary provider fallbacks. Within each timing class,
-    // preserve the source order selected by automaticLyricSourcesFor().
-    available.firstOrNull {
-        it.document.source == com.lladlam.melox.core.lyrics.LyricSource.AmlL &&
-            it.document.lines.isNotEmpty() &&
-            hasWordTiming(it.document)
-    }?.let { return it }
-    // Authored AMLL is the highest-quality word-timed source. Other genuine
-    // word-timed provider lyrics outrank any line-only document; among equal
-    // timing classes, preserve the source order selected by the caller.
     available.asSequence()
-        .filter { it.document.lines.isNotEmpty() && hasWordTiming(it.document) }
-        .minByOrNull(AutoLyricCandidate::priority)
+        .filter { hasWordTiming(it.document) }
+        .minWithOrNull(compareBy<AutoLyricCandidate> { timingRank(it.document) }.thenBy { it.priority })
         ?.let { return it }
     return available
         .asSequence()
@@ -1690,6 +1681,22 @@ internal fun selectAutomaticLyricCandidate(candidates: List<AutoLyricCandidate>)
         // before falling back to it, then keep the caller's source order.
         .minWithOrNull(compareBy<AutoLyricCandidate> { it.document.isUnsynchronized }.thenBy { it.priority })
 }
+
+// Only compare provider formats when the document really contains syllable timing.
+// Preserve native/local timelines ahead of cross-provider replacements except AMLL.
+private fun timingRank(document: LyricsDocument): Int = when (document.source) {
+    LyricSource.AmlL -> 0
+    LyricSource.QQMusic -> 2
+    LyricSource.Kugou -> 3
+    LyricSource.Netease -> 4
+    else -> 1
+}
+
+internal fun isBetterTiming(current: LyricsDocument, candidate: LyricsDocument): Boolean =
+    hasWordTiming(candidate) && (!hasWordTiming(current) || timingRank(candidate) < timingRank(current))
+
+private fun needsProviderTimingUpgrade(document: LyricsDocument): Boolean =
+    !hasWordTiming(document) || document.source == LyricSource.Netease || document.source == LyricSource.Kugou
 
 private fun hasWordTiming(document: LyricsDocument): Boolean =
     document.lines.any { line -> line.syllables.isNotEmpty() }

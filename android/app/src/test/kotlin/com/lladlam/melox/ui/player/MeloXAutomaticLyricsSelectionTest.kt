@@ -19,6 +19,23 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
 class MeloXAutomaticLyricsSelectionTest {
+    @Test fun providerTimingBeatsArrivalOrderButNeverDowngrades() {
+        val ordered = listOf(LyricSource.AmlL, LyricSource.QQMusic, LyricSource.Kugou, LyricSource.Netease)
+            .map { document(it.name, true).copy(source = it) } + document("LRC", false).copy(source = LyricSource.QQMusic)
+        for (index in ordered.indices) {
+            val candidates = ordered.drop(index).reversed().mapIndexed { i, d -> AutoLyricCandidate(i, d) }
+            assertEquals(ordered[index], selectAutomaticLyrics(candidates))
+            for (other in ordered.indices) {
+                assertEquals(other < index, isBetterTiming(ordered[index], ordered[other]))
+            }
+        }
+    }
+
+    @Test fun nativeWordTimelineIsNotReplacedByProviderSearch() {
+        val native = document("native", true).copy(source = LyricSource.AppleMusic)
+        assertEquals(false, isBetterTiming(native, document("QRC", true).copy(source = LyricSource.QQMusic)))
+    }
+
     @Test
     fun slowQqWordTimingStillBeatsFastCurrentProvider() = runBlocking {
         val lrc = document("网易逐行", false)
