@@ -67,6 +67,7 @@ import com.kyant.shapes.Capsule
 import com.lladlam.melox.R
 import com.lladlam.melox.ui.glass.LocalMeloXChromeFrosted
 import com.lladlam.melox.ui.glass.MeloXPreferenceGroup
+import com.lladlam.melox.ui.glass.MeloXSettingsDropdown
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.bottomGlassSurfaceColor
@@ -205,6 +206,16 @@ internal fun MaterialSettings(context: Context) {
                         sync = true,
                     )
                 },
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        MeloXPreferenceGroup {
+            MeloXSettingsDropdown(
+                title = stringResource(R.string.settings_glass_refresh_rate),
+                selected = MeloXSettingsRuntime.glassRefreshRate,
+                items = listOf(60 to "60 Hz", 120 to "120 Hz"),
+                onSelected = { MeloXSettingsPreferences.setInt(context, "player_glass_refresh_rate", it) },
+                grouped = true,
             )
         }
         // 🔴 2026-12-13（用户：「统一软件内所有渐进模糊，全部换成首页那种」+

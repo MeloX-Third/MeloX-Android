@@ -2012,4 +2012,5 @@
     <string name="lite_vip_claim">Claim rewards</string>
     <string name="lite_vip_confirm">Claim today’s listening pass and request a Kugou Lite VIP upgrade with this account?</string>
     <string name="lite_vip_error">Could not complete the request. Try again later.</string>
+    <string name="settings_glass_refresh_rate">Glass background refresh rate</string>
 </resources>

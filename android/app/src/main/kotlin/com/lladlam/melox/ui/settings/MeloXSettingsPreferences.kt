@@ -271,6 +271,8 @@ object MeloXSettingsRuntime {
      */
     var glassDiffusion by mutableStateOf(DefaultGlassDiffusion)
         internal set
+    var glassRefreshRate by mutableStateOf(60)
+        internal set
     /** 底栏 / 迷你栏材质档，默认 [MeloXBottomBarMaterial.Ios27]（= port/glasmio 现有观感）。 */
     var bottomBarMaterial by mutableStateOf(MeloXBottomBarMaterial.Ios27)
         internal set
@@ -718,6 +720,9 @@ object MeloXSettingsRuntime {
             MeloXSettingsPreferences.playerTransitionDurationMs(app)
         playerBackgroundIsolationEnabled = MeloXSettingsPreferences.boolean(app, "player_background_isolation", true)
         frostedGlassEnabled = MeloXSettingsPreferences.boolean(app, "player_frosted_glass", false)
+        glassRefreshRate = com.lladlam.melox.ui.glass.glassRate(
+            MeloXSettingsPreferences.int(app, "player_glass_refresh_rate", 60),
+        )
         glassDiffusion = MeloXSettingsPreferences.float(
             app,
             "player_glass_diffusion",
@@ -1200,7 +1205,9 @@ object MeloXSettingsPreferences {
         // ⚠ 时长档位：写盘前就**吸附到合法档位**（而非写原值、只在运行时吸附）——
         //   否则「持久化值」与「运行时值」会不一致，下一次冷启动读取时又会被吸附
         //   （值虽然一样，但写盘值非法 ⇒ 设置页下拉匹配不到 ⇒ 显示空白）。
-        val effective = if (key == KEY_PLAYER_TRANSITION_DURATION_MS) {
+        val effective = if (key == "player_glass_refresh_rate") {
+            com.lladlam.melox.ui.glass.glassRate(value)
+        } else if (key == KEY_PLAYER_TRANSITION_DURATION_MS) {
             MeloXPlayerTransitionDurationTier.snapToNearest(value)
         } else {
             value
@@ -1209,6 +1216,7 @@ object MeloXSettingsPreferences {
         when (key) {
             "lyrics_advance_ms" -> MeloXSettingsRuntime.lyricAdvanceMs = value.coerceIn(-5_000, 5_000)
             "lyrics_follow_delay_ms" -> MeloXSettingsRuntime.lyricFollowDelayMs = value.coerceIn(1_000, 8_000)
+            "player_glass_refresh_rate" -> MeloXSettingsRuntime.glassRefreshRate = effective
             "lyrics_refresh_rate" -> MeloXSettingsRuntime.lyricRefreshRate =
                 value.takeIf { it in setOf(30, 60, 90, 120) } ?: 60
             "lyrics_background_frame_rate" -> MeloXSettingsRuntime.lyricBackgroundFrameRate =
@@ -1438,7 +1446,7 @@ object MeloXSettingsPreferences {
             "player_flowing_backdrop", "player_background_mode", "player_flowing_speed",
             "player_flowing_saturation", "player_flowing_brightness", "player_flowing_mix_boost",
             "player_artwork_motion", "player_background_isolation", "player_frosted_glass",
-            "player_glass_diffusion", "player_keep_screen_on", "player_screen_awake_mode",
+            "player_glass_diffusion", "player_glass_refresh_rate", "player_keep_screen_on", "player_screen_awake_mode",
             "player_portrait_fullscreen_cover", "player_landscape_fullscreen_cover",
             "player_show_quality_tip", "player_flowing_animate", "immersive_playback",
             // Clear the migration marker with the duration so the next read uses the current default.

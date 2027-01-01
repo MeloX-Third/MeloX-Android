@@ -1709,4 +1709,5 @@
     <string name="lite_vip_claim">特典を受け取る</string>
     <string name="lite_vip_confirm">このアカウントで本日の聴き放題と Kugou Lite VIP へのアップグレードを申請しますか？</string>
     <string name="lite_vip_error">失敗しました。後でもう一度お試しください。</string>
+    <string name="settings_glass_refresh_rate">ガラス背景のリフレッシュレート</string>
 </resources>

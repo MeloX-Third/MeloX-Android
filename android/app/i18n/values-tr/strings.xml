@@ -366,4 +366,5 @@
     <string name="lite_vip_claim">Ödülleri al</string>
     <string name="lite_vip_confirm">Bu hesapla bugünkü dinleme hakkı ve Kugou Lite VIP yükseltmesi istensin mi?</string>
     <string name="lite_vip_error">İşlem başarısız. Daha sonra tekrar deneyin.</string>
+    <string name="settings_glass_refresh_rate">Cam arka plan yenileme hızı</string>
 </resources>

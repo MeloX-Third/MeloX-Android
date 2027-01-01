@@ -178,6 +178,29 @@ fun MeloXTheme(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val view = LocalView.current
+    // Same-window liquid glass is recorded as part of the app window draw.
+    val glassHz = MeloXSettingsRuntime.glassRefreshRate
+    androidx.compose.runtime.DisposableEffect(view, glassHz) {
+        val window = context.findActivity()?.window
+        val previous = window?.attributes?.preferredRefreshRate ?: 0f
+        val display = view.display ?: window?.windowManager?.defaultDisplay
+        val target = if (glassHz == 60) 0f else display?.let { screen ->
+            val mode = screen.mode
+            com.lladlam.melox.ui.glass.glassRefreshTarget(screen.supportedModes
+                .filter { it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight }
+                .map { it.refreshRate }, glassHz)
+        } ?: 0f
+        val requested = window != null && target > previous && target > 60f &&
+            window.attributes.preferredDisplayModeId == 0
+        if (window != null && requested) {
+            window.attributes = window.attributes.apply { preferredRefreshRate = target }
+        }
+        onDispose {
+            if (requested && window != null && window.attributes.preferredRefreshRate == target) {
+                window.attributes = window.attributes.apply { preferredRefreshRate = previous }
+            }
+        }
+    }
     val fontFamily = rememberMeloXFontFamily(context)
     val hotColors by MeloXHotStyles.colors.collectAsState()
     val baseScheme = if (darkTheme) DarkColors else LightColors

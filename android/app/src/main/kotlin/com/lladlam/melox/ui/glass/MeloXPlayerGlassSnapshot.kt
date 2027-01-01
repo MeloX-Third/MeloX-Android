@@ -12,6 +12,8 @@ import android.view.Window
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.channels.Channel
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
@@ -77,18 +79,39 @@ internal fun rememberPlayerGlassFeed(active: Boolean): PlayerGlassFeed {
     val view = LocalView.current
     val feed = remember(view) { PlayerGlassFeed() }
     val foreground = com.lladlam.melox.MeloXAppVisibility.isForeground
-    LaunchedEffect(feed, active, foreground) {
+    val refreshRate = com.lladlam.melox.ui.settings.MeloXSettingsRuntime.glassRefreshRate
+    LaunchedEffect(feed, active, foreground, refreshRate) {
         if (!foreground || android.os.Build.VERSION.SDK_INT < 26) {
             feed.publish(null)
             return@LaunchedEffect
         }
         if (active) {
-            // Only actual glass popups may trigger a readback; ordinary taps and swipes never do.
-            val started = android.os.SystemClock.uptimeMillis()
-            while (true) {
-                capturePlayerGlassSnapshot(view)?.let(feed::publish)
-                // Keep the morph responsive, then reduce readback traffic on a stationary menu.
-                delay(if (android.os.SystemClock.uptimeMillis() - started < 700L) 64L else 200L)
+            // Capture only new source draws. A slow copy drops stale signals rather
+            // than queuing work or blocking the renderer. Popup draws are separate.
+            val source = view.findWindow()?.decorView ?: return@LaunchedEffect
+            val observer = source.viewTreeObserver
+            val dirty = Channel<Unit>(Channel.CONFLATED)
+            val listener = android.view.ViewTreeObserver.OnDrawListener { dirty.trySend(Unit) }
+            val buffers = GlassBuffers()
+            val cadence = GlassCadence(refreshRate)
+            observer.addOnDrawListener(listener)
+            dirty.trySend(Unit)
+            try {
+                while (true) {
+                    dirty.receive()
+                    while (!cadence.accept(withFrameNanos { it })) { /* wait for the next vsync */ }
+                    dirty.tryReceive()
+                    val frame = capturePlayerGlassSnapshot(view, buffers)
+                    if (frame != null) {
+                        feed.publish(frame)
+                    } else {
+                        delay(80L)
+                        dirty.trySend(Unit)
+                    }
+                }
+            } finally {
+                if (observer.isAlive) observer.removeOnDrawListener(listener)
+                dirty.close()
             }
         } else if (feed.available) {
             delay(480L) // Keep the last good frame through the closing morph.
@@ -132,8 +155,37 @@ private class MeloXSnapshotBackdrop(private val feed: PlayerGlassFeed) : Backdro
     }
 }
 
+internal fun glassRate(hz: Int): Int = if (hz == 120) 120 else 60
+
+internal fun glassRefreshTarget(rates: List<Float>, requestedHz: Int = 60): Float =
+    rates.filter { it.isFinite() && it > 0f }.maxOrNull()?.coerceAtMost(glassRate(requestedHz).toFloat()) ?: 0f
+
+internal class GlassCadence(rateHz: Int = 60) {
+    private val interval = 1_000_000_000L / glassRate(rateHz)
+    private var next = Long.MIN_VALUE
+    fun accept(now: Long): Boolean {
+        // Tolerate fractional refresh rates and avoid halving 119.88/120 Hz.
+        if (now + 250_000L < next) return false
+        next = if (next == Long.MIN_VALUE || now - next >= interval) now + interval else next + interval
+        return true
+    }
+}
+
+// Rotate only successful copies. Never write the currently published buffer,
+// even if a window detaches or PixelCopy fails repeatedly.
+private class GlassBuffers {
+    private val slots = arrayOfNulls<Bitmap>(3)
+    private var index = 0
+    fun writable(w: Int, h: Int): Bitmap {
+        val cached = slots[index]
+        if (cached != null && cached.width == w && cached.height == h) return cached
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { slots[index] = it }
+    }
+    fun advance() { index = (index + 1) % slots.size }
+}
+
 @androidx.annotation.RequiresApi(26)
-private suspend fun capturePlayerGlassSnapshot(view: View): GlassFrame? {
+private suspend fun capturePlayerGlassSnapshot(view: View, buffers: GlassBuffers): GlassFrame? {
     val window = view.findWindow() ?: return null
     val source = window.decorView
     val width = source.width
@@ -142,8 +194,8 @@ private suspend fun capturePlayerGlassSnapshot(view: View): GlassFrame? {
     val location = IntArray(2).also(source::getLocationOnScreen)
     // Blur/refraction does not need a full-resolution screen readback. Bound either orientation.
     val scale = minOf(1f, 768f / maxOf(width, height))
-    val bitmap = Bitmap.createBitmap((width * scale).roundToInt().coerceAtLeast(1),
-        (height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+    val bitmap = buffers.writable((width * scale).roundToInt().coerceAtLeast(1),
+        (height * scale).roundToInt().coerceAtLeast(1))
     val ok = suspendCancellableCoroutine { cont ->
         try {
             PixelCopy.request(window, bitmap, { result ->
@@ -153,7 +205,8 @@ private suspend fun capturePlayerGlassSnapshot(view: View): GlassFrame? {
             cont.resume(false) // Detached or not yet drawn.
         }
     }
-    if (!ok) { bitmap.recycle(); return null }
+    if (!ok) return null
+    buffers.advance()
     return GlassFrame(bitmap.asImageBitmap(), IntSize(width, height), Offset(location[0].toFloat(), location[1].toFloat()))
 }
 
