@@ -30,16 +30,16 @@ The **Windows** and **Linux** editions are in their final verification stage. Th
 
 > MeloX Android is an unofficial open-source project. It is not affiliated with, partnered with, or authorized by NetEase Cloud Music, Xiaomi, Apple, or their related companies.
 
-## Current version: 0.8.2
+## Current version: 0.8.2 v2
 
-2026-12-31 · `versionCode 34` · [Download signed APKs](https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.2) for Android 7.0 and later. Choose `arm64-v8a` for most phones or `armeabi-v7a` for 32-bit ARM devices. The official release can update 0.8.1 in place.
+2026-12-31 · `versionCode 35` · [Download signed APKs](https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.2-v2) for Android 7.0 and later. Choose `arm64-v8a` for most phones or `armeabi-v7a` for 32-bit ARM devices. The official release can update 0.8.1 in place.
 
-- **Music plugins**: Search the market, review permissions and install a source. New music sources start enabled; updates respect your previous choice. Login methods depend on the plugin.
-- **Lyrics and stems**: Follow a continuous sweep across wrapped lines and long notes in mixed scripts. Hold the microphone to select vocals or accompaniment, then slide to adjust. The AI model is optional.
-- **AutoMix**: Compare transitions to reduce vocal clashes and volume dips. Artwork, lyrics and progress follow the dominant track.
-- **Playback and downloads**: Improved queue reordering, duplicate-track restoration and casting. Download records survive temporary storage outages.
+- **AutoMix**: Enable Transition animation for an in-place cover dissolve and fading track details. A short glowing segment replaces progress during the mix, then returns to the playhead.
+- **Playback controls**: Pause keeps both positions. Next continues the incoming track without restarting it; Previous stops it and restarts the outgoing track.
+- **Lyrics**: Improved word timing selection and cache upgrades. Lines no longer dim at the first syllable, and interlude dots light up in sequence.
+- **Compatibility**: Material settings are hidden below Android 12. On supported devices, choose 60 Hz (default) or 120 Hz for glass backdrop sampling.
 
-[Release notes and SHA-256 checksums](docs/releases/0.8.2.md) · [Changelog](CHANGELOG.md)
+[Release notes and SHA-256 checksums](docs/releases/0.8.2-v2.md) · [Changelog](CHANGELOG.md)
 
 > [!WARNING]
 > Third-party music sources are imported by the user and depend on external services. Sources used for testing before release have failed because of dead endpoints, rate limits, DNS or certificate errors, or unplayable URLs. MeloX cannot guarantee that any third-party source works. If you hit a problem, open Settings → About, scroll to the bottom, export all MeloX logs, and send them to `lladlam114@gmail.com`. Logs may contain account state, song metadata, request URLs, or other private data. Review them before sending.
