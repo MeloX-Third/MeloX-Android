@@ -427,6 +427,9 @@ internal fun SceneProgressControl(
     // ★ 2026-10-25 同步上游 0.7.0：上游新增的开关（USB/音频输出面板里传 false）。
     showQuality: Boolean = true,
 ) {
+    val mixing = com.lladlam.melox.playback.MeloXAutoMixTransitionRuntime.active &&
+        !com.lladlam.melox.playback.MeloXAutoMixTransitionRuntime.handedOff && MeloXSettingsRuntime.transitionUiEnabled
+    val mixLight = rememberMixLight(mixing, state.isPlaying)
     val displayedDurationMs = if (state.isInTransition && state.incomingDurationMs > 0L) {
         state.incomingDurationMs
     } else state.durationMs
@@ -568,20 +571,7 @@ internal fun SceneProgressControl(
                 .meloXRelativeSliderPress(sliderGesture, enabled = !state.isInTransition),
             thumb = { Spacer(Modifier.size(0.dp)) },
             track = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(trackHeight)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.20f)),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(localProgress)
-                            .fillMaxHeight()
-                            .background(Color.White.copy(alpha = 0.96f)),
-                    )
-                }
+                Box(Modifier.fillMaxWidth().height(trackHeight).mixLightTrack(mixLight, localProgress))
             },
         )
 
@@ -604,12 +594,17 @@ internal fun SceneProgressControl(
                 fontWeight = FontWeight.Medium,
             )
 
-            if (showQuality && MeloXSettingsRuntime.showPlayerQualityTip) {
+            if (showQuality && MeloXSettingsRuntime.showPlayerQualityTip && mixLight.showQuality.value) {
                 SceneQualityChip(
                     state = state,
                     onShowQuality = onShowQuality,
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier.align(Alignment.Center).graphicsLayer {
+                        alpha = (1f - 2f * mixLight.amount.value).coerceIn(0f, 1f)
+                    },
                 )
+            }
+            if (mixLight.visible.value) {
+                MixLightLabel(mixLight, Modifier.align(Alignment.Center))
             }
 
             Text(

@@ -1831,4 +1831,5 @@
     <string name="lite_vip_confirm">使用目前帳號領取今日暢聽 VIP 並申請概念版 VIP 升級？</string>
     <string name="lite_vip_error">操作失敗，請稍後再試</string>
     <string name="settings_glass_refresh_rate">玻璃背景更新率</string>
+    <string name="player_mixing">混音</string>
 </resources>
