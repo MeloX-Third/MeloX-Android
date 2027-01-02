@@ -18,7 +18,16 @@ internal enum class MeloXAutoMixTransportAction {
     RestartOutgoing,
 }
 
+internal enum class MixClockAction { Hold, Freeze, RePause, Resume }
+
 internal object MeloXAutoMixTransportPolicy {
+    fun reconcile(ready: Boolean, playing: Boolean, frozen: Boolean, incomingReady: Boolean): MixClockAction = when {
+        ready && playing -> if (frozen) MixClockAction.Resume else MixClockAction.Hold
+        !frozen -> MixClockAction.Freeze
+        incomingReady -> MixClockAction.RePause
+        else -> MixClockAction.Hold
+    }
+
     fun action(
         command: Int,
         hasPreparedMix: Boolean,

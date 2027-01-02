@@ -627,6 +627,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!cancellingMix && mixStartedAt > 0L) syncMixTransport("ready=$playWhenReady reason=$reason")
             if (playWhenReady) {
                 if (player?.playbackState == Player.STATE_BUFFERING || (screenInteractive && !sleepingForOffload)) {
                     scheduleStallWatchdog()
@@ -639,7 +640,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 player?.let { lanPlayback = buildLanPlayback(it) }
                 MeloXLanRuntime.onTogetherTrackEnded()
             }
-            if (!cancellingMix && mixStartedAt > 0L) syncMixTransport("ready=$playWhenReady reason=$reason")
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -950,6 +950,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         override fun run() {
             val active = player
             if (active != null) {
+                if (mixStartedAt > 0L) syncMixTransport("monitor")
                 applyAudioFocusPolicy(active)
                 val uiTransitionActive = MeloXPlayerTransitionState.isActive
                 runCatching {
@@ -1034,7 +1035,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         override fun run() {
             val active = player
             val incoming = incomingPlayer
-            if (mixFrozen || mixStartedAt == 0L || active == null || incoming == null) return
+            if (cancellingMix || mixStartedAt == 0L || active == null || incoming == null) return
+            // A missed callback must not leave the incoming deck playing at a fixed gain.
+            if (mixFrozen || !active.playWhenReady || !active.isPlaying) {
+                syncMixTransport("envelope")
+                return // Resume schedules its own tick.
+            }
             val updated = runCatching { updateAutoMixEnvelope(active, incoming) }
                 .onFailure { error ->
                     Log.e(TAG, "AutoMix envelope failed; restoring normal playback", error)
@@ -1090,7 +1096,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 ),
             )
 
-        val active = buildPlayer(managesAudioFocus = shouldManageAudioFocus())
+        val active = buildPlayer(managesAudioFocus = shouldManageAudioFocus(), observesSession = true)
         player = active
         val sessionActivityIntent = Intent(this, MainActivity::class.java).apply {
             action = MainActivity.ACTION_OPEN_NOW_PLAYING
@@ -1396,7 +1402,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     private fun buildPlayer(
         managesAudioFocus: Boolean,
-        observesSession: Boolean = managesAudioFocus,
+        observesSession: Boolean,
     ): ExoPlayer {
         val mixEqualizer = MeloXAutoMixEqualizerProcessor()
         val owner = java.util.concurrent.atomic.AtomicReference<ExoPlayer>()
@@ -1506,6 +1512,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     override fun onPlayerError(error: PlaybackException) {
                         if (deck === incomingPlayer && hasPreparedMix() && !cancellingMix)
                             cancelPreparedMix(reason = "incoming-error")
+                    }
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        if (playWhenReady && deck === incomingPlayer && mixFrozen) {
+                            syncMixTransport("incoming-ready reason=$reason")
+                        }
                     }
                     override fun onVolumeChanged(volume: Float) {
                         // Mirror volume only from the current session owner.
@@ -3425,21 +3436,32 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     // The first deck owns focus until both the session and queue are handed off.
     private fun syncMixTransport(reason: String) {
+        if (mixStartedAt <= 0L || cancellingMix) return
         val out = player ?: return
         val next = incomingPlayer ?: return
         if (out.playbackState == Player.STATE_IDLE) {
             cancelPreparedMix(reason = "idle")
             return
         }
-        if ((!out.playWhenReady || !out.isPlaying) && !mixFrozen) {
+        val action = MeloXAutoMixTransportPolicy.reconcile(
+            out.playWhenReady, out.isPlaying, mixFrozen, next.playWhenReady,
+        )
+        if (action == MixClockAction.Hold) return
+        fun record(event: String) = AutoMixHistory.record(
+            "$event $reason progress=$mixLastProgress outMs=${out.currentPosition} inMs=${next.currentPosition}",
+        )
+        if (action == MixClockAction.RePause) {
+            next.pause()
+            record("pause-retry")
+        } else if (action == MixClockAction.Freeze) {
             mixFrozen = true
             handler.removeCallbacks(mixEnvelope)
             next.pause()
             MeloXAutoMixTransitionRuntime.frozen = true
             MeloXAutoMixTransitionRuntime.update(mixLastProgress, next.currentPosition, next.duration)
             mixMeter?.discontinuity()
-            AutoMixHistory.record("pause $reason progress=$mixLastProgress")
-        } else if (out.playWhenReady && out.isPlaying && mixFrozen) {
+            record("pause")
+        } else if (action == MixClockAction.Resume) {
             val idx = out.currentMediaItemIndex + 1
             if (out.currentMediaItem?.mediaId != preparedMixSourceId || idx !in 0 until out.mediaItemCount ||
                 out.mediaItemCount != next.mediaItemCount || next.currentMediaItemIndex != idx ||
@@ -3456,7 +3478,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             MeloXAutoMixTransitionRuntime.frozen = false
             handler.removeCallbacks(mixEnvelope)
             handler.post(mixEnvelope)
-            AutoMixHistory.record("resume $reason progress=$mixLastProgress")
+            record("resume")
         }
     }
 
