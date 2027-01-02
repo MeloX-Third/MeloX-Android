@@ -27,10 +27,10 @@ internal class MixVoices(private val out: MeloXAutoMixTrackAnalysis, private val
             return sqrt((f.energy*5.0).coerceIn(0.0,1.0)*(f.midRatio*2.5).coerceIn(0.0,1.0))
         }
         fun gains(p: Double) = profile?.gains(p,curve) ?: MeloXAutoMixEnvelope.gains(p,curve)
-        val first = b.firstOrNull()?.first?.takeIf { it >= entry && it-entry < MeloXAutoMixEnvelope.contentDuration(duration,inRate,1f) }
+        val first = b.firstOrNull()?.first?.takeIf { it >= entry && it-entry < MeloXAutoMixEnvelope.contentDuration(duration,inRate,1f,common=profile?.commonTempo==true) }
         val last = a.lastOrNull()?.last?.takeIf { it > start }
-        val r = first?.let { gains(MeloXAutoMixEnvelope.progress(it-entry,duration,inRate,1f)).incoming.toDouble() }
-        val l = last?.let { gains(MeloXAutoMixEnvelope.progress(it-start,duration,1f,outRate)).outgoing.toDouble() }
+        val r = first?.let { gains(MeloXAutoMixEnvelope.progress(it-entry,duration,inRate,1f,common=profile?.commonTempo==true)).incoming.toDouble() }
+        val l = last?.let { gains(MeloXAutoMixEnvelope.progress(it-start,duration,1f,outRate,common=profile?.commonTempo==true)).outgoing.toDouble() }
         return MixEdges(r ?: -1.0,l ?: -1.0,
             // A zero-time onset always starts at zero gain. Its audible pickup
             // is scored by the opening/body windows, not a constant penalty.
@@ -55,8 +55,8 @@ internal class MixVoices(private val out: MeloXAutoMixTrackAnalysis, private val
             val dt = min(if (step <= 100 && t < 850) 50L else step, duration - t)
             val p = (t + dt * .5) / duration
             t += dt
-            val x = start + MeloXAutoMixEnvelope.contentDuration(duration, 1f, outRate, p).toLong()
-            val y = entry + MeloXAutoMixEnvelope.contentDuration(duration, inRate, 1f, p).toLong()
+            val x = start + MeloXAutoMixEnvelope.contentDuration(duration, 1f, outRate, p,common=profile?.commonTempo==true).toLong()
+            val y = entry + MeloXAutoMixEnvelope.contentDuration(duration, inRate, 1f, p,common=profile?.commonTempo==true).toLong()
             val leftVoice = a.singing(x)
             val rightVoice = b.singing(y)
             if (!leftVoice && !rightVoice) continue

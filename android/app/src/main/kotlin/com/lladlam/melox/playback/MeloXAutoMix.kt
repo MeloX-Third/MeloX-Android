@@ -253,27 +253,37 @@ object MeloXAutoMixEnvelope {
         }
     }
 
-    fun contentDuration(durationMs: Long, start: Float, end: Float, progress: Double = 1.0): Double {
+    // In seamless mode reach the shared tempo in the first 20%, release it in the last 20%.
+    private fun ramp(p: Double, start: Float, common: Boolean): Double = when {
+        !common -> p
+        start == 1f -> (p*5).coerceAtMost(1.0)
+        else -> ((p-.8)*5).coerceAtLeast(0.0)
+    }
+
+    fun contentDuration(durationMs: Long, start: Float, end: Float, progress: Double = 1.0, common: Boolean=false): Double {
         val p = progress.coerceIn(0.0, 1.0)
-        val integral = p * p * p * (1 - p / 2)
+        val t = ramp(p,start,common)
+        val smoothArea = t*t*t*(1-t/2)
+        val integral = if (!common) smoothArea else .2*smoothArea +
+            (if (start==1f) (p-.2).coerceAtLeast(0.0) else 0.0)
         return durationMs * (start * p + (end - start) * integral)
     }
 
-    fun progress(contentMs: Long, durationMs: Long, start: Float, end: Float): Double {
+    fun progress(contentMs: Long, durationMs: Long, start: Float, end: Float, common: Boolean=false): Double {
         if (contentMs <= 0) return 0.0
-        if (contentMs >= contentDuration(durationMs, start, end)) return 1.0
+        if (contentMs >= contentDuration(durationMs, start, end, common=common)) return 1.0
         if (start == end) return contentMs / (durationMs.toDouble() * start)
         var low = 0.0
         var high = 1.0
         repeat(18) {
             val middle = (low + high) / 2
-            if (contentDuration(durationMs, start, end, middle) < contentMs) low = middle else high = middle
+            if (contentDuration(durationMs, start, end, middle,common) < contentMs) low = middle else high = middle
         }
         return (low + high) / 2
     }
 
-    fun rate(start: Float, end: Float, progress: Double): Float {
-        val p = progress.coerceIn(0.0, 1.0)
+    fun rate(start: Float, end: Float, progress: Double, common: Boolean=false): Float {
+        val p = ramp(progress.coerceIn(0.0, 1.0),start,common)
         val smooth = p * p * (3.0 - 2.0 * p)
         return (start.toDouble() + (end - start).toDouble() * smooth).toFloat()
     }

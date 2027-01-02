@@ -2306,7 +2306,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             val actualDuration = minOf(
                 candidate.durationMs,
                 ((remaining - candidate.outgoingEndOffsetMs) /
-                    ((candidate.outgoingStartRate + candidate.outgoingEndRate) / 2.0)).toLong(),
+                    (MeloXAutoMixEnvelope.contentDuration(1,candidate.outgoingStartRate,candidate.outgoingEndRate,common=candidate.profile?.commonTempo==true))).toLong(),
             )
             if (actualDuration < MeloXAutoMixPlanner.MIN_DURATION_MS) {
                 Log.d(TAG, "AutoMix actual duration too small: $actualDuration")
@@ -2325,7 +2325,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     mixFirstLogged = false
                     mixLastLogged = false
                     mixFirst = mixEvidence?.nextLines?.firstOrNull { it.last >= candidate.incomingStartMs }?.first
-                    val endAt = active.currentPosition + MeloXAutoMixEnvelope.contentDuration(actualDuration,1f,candidate.outgoingEndRate).toLong()
+                    val endAt = active.currentPosition + MeloXAutoMixEnvelope.contentDuration(actualDuration,1f,candidate.outgoingEndRate,common=candidate.profile?.commonTempo==true).toLong()
                     mixLast = mixEvidence?.outLines?.lastOrNull { candidate.analysisMode!="seamless" || it.last<=endAt }?.last
                     mixSettings = settings
                     mixPlan = candidate.copy(durationMs = actualDuration)
@@ -2774,9 +2774,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         // upstream MeloX. This prevents the fade from running ahead while the
         // incoming decoder is technically READY but has not advanced audio yet.
         val outgoingProgress = MeloXAutoMixEnvelope.progress(active.currentPosition - mixOutgoingStartPositionMs,
-            durationMs, mixPlan.outgoingStartRate, mixPlan.outgoingEndRate)
+            durationMs, mixPlan.outgoingStartRate, mixPlan.outgoingEndRate,common=mixPlan.profile?.commonTempo==true)
         val incomingProgress = MeloXAutoMixEnvelope.progress(incoming.currentPosition - mixIncomingStartPositionMs,
-            durationMs, mixPlan.incomingStartRate, mixPlan.incomingEndRate)
+            durationMs, mixPlan.incomingStartRate, mixPlan.incomingEndRate,common=mixPlan.profile?.commonTempo==true)
         if (incomingProgress > 0.0 && mixPickupMs < 0L) {
             mixPickupMs = active.currentPosition - mixOutgoingStartPositionMs
         }
@@ -2834,8 +2834,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         mixMeter?.update(now,inTime - mixIncomingStartPositionMs,progress,gains)
         if (now - mixLastSpeedUpdateAt >= AUTOMIX_SPEED_UPDATE_INTERVAL_MS) {
             mixLastSpeedUpdateAt = now
-            val outgoingRate = MeloXAutoMixEnvelope.rate(mixPlan.outgoingStartRate, mixPlan.outgoingEndRate, progress)
-            val incomingRate = MeloXAutoMixEnvelope.rate(mixPlan.incomingStartRate, mixPlan.incomingEndRate, progress)
+            val outgoingRate = MeloXAutoMixEnvelope.rate(mixPlan.outgoingStartRate, mixPlan.outgoingEndRate, progress,common=mixPlan.profile?.commonTempo==true)
+            val incomingRate = MeloXAutoMixEnvelope.rate(mixPlan.incomingStartRate, mixPlan.incomingEndRate, progress,common=mixPlan.profile?.commonTempo==true)
             if (kotlin.math.abs(outgoingRate - active.playbackParameters.speed) >= AUTOMIX_MIN_SPEED_CHANGE) {
                 active.setPlaybackSpeed(outgoingRate)
             }
@@ -3049,7 +3049,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private fun completeAutoMix(old: ExoPlayer, incoming: ExoPlayer) {
         handler.removeCallbacks(mixEnvelope)
         mixMeter?.let { AutoMixHistory.record("meter ${it.summary(mixPlan.estimatedOverlapMs)}") }
-        AutoMixHistory.record("handoff strategy=${mixPlan.strategy} progress=$mixLastProgress planned=$mixDurationMs pickupOutMs=$mixPickupMs expectedInMs=${MeloXAutoMixEnvelope.contentDuration(mixDurationMs,mixPlan.incomingStartRate,1f).toLong()} incomingAdvanced=${incoming.currentPosition - mixIncomingStartPositionMs}")
+        AutoMixHistory.record("handoff strategy=${mixPlan.strategy} progress=$mixLastProgress planned=$mixDurationMs pickupOutMs=$mixPickupMs expectedInMs=${MeloXAutoMixEnvelope.contentDuration(mixDurationMs,mixPlan.incomingStartRate,1f,common=mixPlan.profile?.commonTempo==true).toLong()} incomingAdvanced=${incoming.currentPosition - mixIncomingStartPositionMs}")
         Log.i(TAG, "AutoMix handoff: entryMs=$mixIncomingStartPositionMs, overlapMs=$mixDurationMs, " +
             "positionMs=${incoming.currentPosition}, profile=${mixPlan.profile}")
         resetAutoMixEqualizers()

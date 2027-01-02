@@ -66,8 +66,8 @@ internal class MixContinuity(private val a: MeloXAutoMixTrackAnalysis, private v
             }
             slope = max(slope,1000.0*max(abs(g.incoming-prev.incoming),abs(g.outgoing-prev.outgoing))/dt)
             prev=g
-            val x=start+MeloXAutoMixEnvelope.contentDuration(duration,1f,outRate,p).toLong()
-            val y=entry+MeloXAutoMixEnvelope.contentDuration(duration,inRate,1f,p).toLong()
+            val x=start+MeloXAutoMixEnvelope.contentDuration(duration,1f,outRate,p,common=profile?.commonTempo==true).toLong()
+            val y=entry+MeloXAutoMixEnvelope.contentDuration(duration,inRate,1f,p,common=profile?.commonTempo==true).toLong()
             val l=a.frameAt(x)
             val r=b.frameAt(y)
             val rawL=power(a,x,l)

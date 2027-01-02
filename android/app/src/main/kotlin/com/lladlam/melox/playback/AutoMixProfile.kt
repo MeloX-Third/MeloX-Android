@@ -19,6 +19,7 @@ data class AutoMixProfile(
     val lastMs: Long = -1,
     val protectWords: Boolean = false,
     val bassSwap: Double? = null,
+    val commonTempo: Boolean = false,
 ) {
     fun time(progress: Double): Double = warp(progress, center)
 
