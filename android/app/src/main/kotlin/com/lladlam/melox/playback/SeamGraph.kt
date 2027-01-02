@@ -9,7 +9,9 @@ internal class SeamGraph(private val file: File?) {
     }
     private var dirty=false
     init {
-        if (file!=null && file.isFile) runCatching { AnalysisBinary.readEdges(file) }.getOrNull()?.let { scores.putAll(it) }
+        file?.takeIf { it.isFile }?.let { source ->
+            runCatching { AnalysisBinary.readEdges(source) }.getOrNull()?.let { scores.putAll(it) }
+        }
     }
     fun score(from: Long,to: Long,compute: ()->Double?): Double? {
         val key=from to to
