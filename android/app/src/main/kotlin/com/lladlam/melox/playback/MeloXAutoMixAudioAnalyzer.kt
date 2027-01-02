@@ -484,7 +484,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
 
     companion object {
         private val inFlight = AnalysisFlight<String, MeloXAutoMixTrackAnalysis>()
-        private val decodePermits = Semaphore(3)
+        private val decodePermits = Semaphore(4)
         private const val CODEC_TIMEOUT_US = 10_000L
         private const val MIN_ANALYSIS_FRAMES = 32
         private const val MAX_CACHE_ENTRIES = 1

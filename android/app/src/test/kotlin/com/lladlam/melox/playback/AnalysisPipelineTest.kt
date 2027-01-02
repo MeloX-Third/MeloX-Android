@@ -15,9 +15,9 @@ class AnalysisPipelineTest {
         fun budget(thermal: Int = 0, saver: Boolean = false, low: Boolean = false, playing: Boolean = false,
                    metered: Boolean = false, charging: Boolean = true) =
             analysisBudget(8,charging,saver,thermal,low,playing,metered)
-        assertEquals(AnalysisBudget(2,3),budget())
-        assertEquals(AnalysisBudget(2,2),budget(charging=false))
-        assertEquals(1,budget(playing=true).decoders)
+        assertEquals(AnalysisBudget(2,4),budget())
+        assertEquals(AnalysisBudget(2,3),budget(charging=false))
+        assertEquals(2,budget(playing=true).decoders)
         assertEquals(1,budget(metered=true).downloads)
         assertEquals(AnalysisBudget(1,1),budget(thermal=2))
         assertEquals(AnalysisBudget(1,1),budget(low=true))

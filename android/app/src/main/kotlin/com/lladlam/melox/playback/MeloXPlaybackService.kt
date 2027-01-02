@@ -408,6 +408,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var preparedMixSeekMs = 0L
     private var autoMixRetrySourceId: String? = null
     private var autoMixRetryAfterRealtimeMs = 0L
+    private var lastAnalysisBackoff=0L
     private var mixStartedAt = 0L
     private val seamStartup=SeamStartup()
     private var seamRoute=-1
@@ -1495,7 +1496,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 addAnalyticsListener(object : AnalyticsListener {
                     override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime,
                                                  bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
-                        if (deck === player || deck === incomingPlayer) mixMeter?.underrun(elapsedSinceLastFeedMs)
+                        if (deck === player || deck === incomingPlayer) {
+                            lastAnalysisBackoff=SystemClock.elapsedRealtime()+30000L
+                            mixMeter?.underrun(elapsedSinceLastFeedMs)
+                        }
                     }
                 })
                 addListener(object : Player.Listener {
@@ -4013,6 +4017,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             List(active.mediaItemCount) { active.getMediaItemAt(it) }
         }.orEmpty()
 
+        internal fun analysisMixing()=playbackOwner.current?.let { it.mixStartedAt>0L } == true
+        internal fun analysisBackoff()=playbackOwner.current?.let { it.lastAnalysisBackoff>SystemClock.elapsedRealtime() } == true
         internal fun analysisPlaybackActive() = playbackOwner.current?.isPlaybackActive() == true
         internal fun analysisBatchFinished() { playbackOwner.current?.let { it.queueRevision++ } }
 

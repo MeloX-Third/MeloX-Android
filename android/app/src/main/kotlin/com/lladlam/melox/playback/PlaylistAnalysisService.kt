@@ -25,6 +25,11 @@ class PlaylistAnalysisService : Service() {
     private var worker: Job? = null
     private var lastUpdate = 0L
     private val hits = AtomicInteger()
+    private val upgrades = AtomicInteger()
+    private val full = AtomicInteger()
+    private val busyMs = java.util.concurrent.atomic.AtomicLong()
+    private var startedAt=0L
+    private val throttle=AnalysisThrottle()
     @Volatile private var limits = AnalysisBudget(1,1)
     private var wake: PowerManager.WakeLock? = null
     @Volatile private var stopping = false
@@ -40,7 +45,7 @@ class PlaylistAnalysisService : Service() {
         val load = PlaylistAnalysisRequest.take()
         if (load == null) { stopSelf(); return START_NOT_STICKY }
         MeloXAudioAnalysisRuntime.start(0)
-        hits.set(0)
+        hits.set(0); upgrades.set(0); full.set(0); busyMs.set(0); startedAt=SystemClock.elapsedRealtime()
         try {
             if (Build.VERSION.SDK_INT >= 26) notifications.createNotificationChannel(
                 NotificationChannel(CHANNEL,"歌曲分析",NotificationManager.IMPORTANCE_LOW).apply {
@@ -60,7 +65,9 @@ class PlaylistAnalysisService : Service() {
             val started = SystemClock.elapsedRealtime()
             val monitor = launch {
                 while (isActive) {
-                    limits = measureBudget()
+                    val budget=measureBudget()
+                    limits=throttle.adjust(budget,SystemClock.elapsedRealtime(),full.get()+upgrades.get())
+                    if (limits!=budget) Log.d(TAG,"Throughput backoff $limits")
                     delay(3000)
                 }
             }
@@ -86,7 +93,7 @@ class PlaylistAnalysisService : Service() {
                     MeloXPlaybackService.analysisBatchFinished()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     runCatching { notifications.notify(ID,notice(result)) }
-                    Log.i(TAG,"Finished ${MeloXAudioAnalysisRuntime.progress.value} hits=${hits.get()} elapsedMs=${SystemClock.elapsedRealtime()-started}")
+                    Log.i(TAG,"Finished ${MeloXAudioAnalysisRuntime.progress.value} hits=${hits.get()} upgrades=${upgrades.get()} full=${full.get()} computeMs=${busyMs.get()} elapsedMs=${SystemClock.elapsedRealtime()-started}")
                     worker = null
                     stopSelf()
                 }
@@ -95,7 +102,7 @@ class PlaylistAnalysisService : Service() {
         return START_NOT_STICKY
     }
 
-    private class Source(val uri: Uri, val lease: AnalysisFile? = null) : Closeable {
+    private class Source(val uri: Uri?, val lease: AnalysisFile? = null, val upgrade: Boolean=false) : Closeable {
         override fun close() { lease?.close() }
     }
 
@@ -104,18 +111,34 @@ class PlaylistAnalysisService : Service() {
         val inputs by lazy { applicationContext.createMediaInputs(manual = true) }
         fun MediaItem.key() = mediaId.toLongOrNull() ?: mediaId.hashCode().toLong()
         val seamless = MeloXAutoMixSettings.read(this).seamless
+        val pending=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         analysisPipeline(items, budget = { limits }, cached = { item ->
             check(MeloXAudioAnalysisPreferences.persistentEnabled(this)) { "Analysis cache disabled" }
-            if (seamless) analyzer.segments(item.key())?.hasSpectrum == true
+            if (seamless) {
+                val mask=analyzer.spectrumMask(item.key())
+                if (mask!=null && mask!=SpectrumUpgrade.COMPLETE) pending.add(item.mediaId)
+                mask==SpectrumUpgrade.COMPLETE
+            }
             else analyzer.hasPersistentFullAnalysis(item.key())
         }, fetch = { item ->
-            inputs.local(item)?.let { Source(it) } ?: inputs.prefetcher.materialize(item).let { lease ->
+            val upgrade=pending.remove(item.mediaId)
+            val local=inputs.local(item)
+            if (local!=null || upgrade) Source(local,upgrade=upgrade)
+            else inputs.prefetcher.materialize(item).let { lease ->
                 Source(Uri.fromFile(lease.file),lease)
             }
         }, decode = { item, source ->
             MeloXAudioAnalysisLoad.begin()
-            try { analyzer.analyze(item.key(),source.uri,manual = true,requireSpectrum = seamless) }
-            finally { MeloXAudioAnalysisLoad.end() }
+            val start=SystemClock.elapsedRealtime()
+            try {
+                if (source.uri==null) {
+                    val base=analyzer.persistentFullAnalysis(item.key()) ?: error("Cache changed during upgrade")
+                    inputs.prefetcher.upgrade(item,analyzer,item.key(),true,base.durationMs)
+                } else analyzer.analyze(item.key(),source.uri,manual=true,requireSpectrum=seamless)
+                busyMs.addAndGet(SystemClock.elapsedRealtime()-start)
+                if (source.upgrade) upgrades.incrementAndGet() else full.incrementAndGet()
+            } finally { MeloXAudioAnalysisLoad.end() }
+        }, networkDuringDecode = { it.uri==null
         }) { _, error, cached ->
             if (cached) hits.incrementAndGet()
             if (error != null) Log.w(TAG,"Item failed: ${error.javaClass.simpleName}")
@@ -132,7 +155,8 @@ class PlaylistAnalysisService : Service() {
             if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else 0,
             mem.lowMemory || getSystemService(ActivityManager::class.java)?.isLowRamDevice == true,
             MeloXPlaybackService.analysisPlaybackActive(),
-            getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false)
+            getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false,
+            MeloXPlaybackService.analysisMixing(),MeloXPlaybackService.analysisBackoff())
     }
 
     @Synchronized private fun update(force: Boolean) {
@@ -148,7 +172,14 @@ class PlaylistAnalysisService : Service() {
         val open = PendingIntent.getActivity(this,ID,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
         val detail = if (progress.total == 0 && result == null) "正在读取歌曲列表…" else
             "已处理 ${progress.completed}/${progress.total} · 缓存 ${hits.get()} · 失败 ${progress.failed}"
-        return NotificationCompat.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_popup_sync)
+        val count=full.get()+upgrades.get()
+        val elapsed=(SystemClock.elapsedRealtime()-startedAt).coerceAtLeast(1L)
+        val remaining=(progress.total-progress.completed).coerceAtLeast(0)
+        val eta=if (count>=3 && result==null) " · 预计剩余约 ${((elapsed*remaining/progress.completed.coerceAtLeast(1)+59999)/60000).coerceAtLeast(1)} 分钟" else ""
+        val stats="增量 ${upgrades.get()} · 整曲 ${full.get()} · 并发上限 网络 ${limits.downloads} / 计算 ${limits.decoders}"
+        val average=if (count>0) "平均任务耗时 ${busyMs.get()/count} ms$eta" else ""
+        return NotificationCompat.Builder(this,CHANNEL)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$detail\n$stats\n$average")).setSmallIcon(android.R.drawable.ic_popup_sync)
             .setContentTitle(result ?: "正在提前分析歌曲").setContentText(detail).setContentIntent(open)
             .setOnlyAlertOnce(true).setSilent(true).setOngoing(result == null).setAutoCancel(result != null)
             .apply {
