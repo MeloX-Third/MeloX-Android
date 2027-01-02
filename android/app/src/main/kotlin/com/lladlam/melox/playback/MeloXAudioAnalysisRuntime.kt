@@ -26,6 +26,10 @@ object MeloXAudioAnalysisRuntime {
         }
     }
 
+    fun stop() = synchronized(lock) {
+        _progress.value = _progress.value.copy(running = false)
+    }
+
     fun advance(failed: Boolean) {
         synchronized(lock) {
             val current = _progress.value
