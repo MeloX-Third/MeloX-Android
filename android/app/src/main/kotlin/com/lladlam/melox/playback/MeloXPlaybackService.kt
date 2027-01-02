@@ -2228,10 +2228,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             refreshMixLyrics(settings, sourceId, nextId)
         }
         if (preparedMixSourceId == null && remaining <= settings.effectivePreloadMs) {
-            // Give cached queue planning a bounded chance before locking the standby deck.
-            if (settings.seamless && smartQueueJob?.isActive == true &&
-                SystemClock.elapsedRealtime() < queuePrepareDeadline &&
-                SeamSearch.earliest(duration)-active.currentPosition > 12000L) return
             Log.i(TAG, "AutoMix preparing incoming: source=$sourceId, remaining=$remaining")
             PlaybackCommands.prioritizeManualQueue(active)
             prepareIncoming(active, sourceId)
@@ -2936,7 +2932,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     private fun scoreMix(settings: MeloXAutoMixSettings, evidence: MixEvidence, source: String, target: String, after: Long): MeloXAutoMixPlan? {
         if (settings.seamless) {
-            val result=seamQueue.decision(settings,source,target,evidence.out,evidence.next,evidence.outLines,evidence.nextLines,after)
+            val result=seamQueue.decision(settings,source,target,evidence.out,evidence.next,evidence.outLines,evidence.nextLines,after) { AutoMixHistory.record("Seamless rejected: $it") }
             val message="Seamless pair=${mixId(source)}->${mixId(target)} after=$after spectra=${evidence.out.localSpectrum.size}/${evidence.next.localSpectrum.size} ${result?.diagnostic ?: "fallback=standard"}"
             AutoMixHistory.record(message)
             Log.i(TAG,message)

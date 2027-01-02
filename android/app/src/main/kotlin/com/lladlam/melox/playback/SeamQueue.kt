@@ -18,12 +18,12 @@ internal class SeamQueue {
     fun decision(settings: MeloXAutoMixSettings, source: String, target: String,
                  a: MeloXAutoMixTrackAnalysis,b: MeloXAutoMixTrackAnalysis,
                  outLines: List<LongRange>, inLines: List<LongRange>,after: Long,
-                 cues: List<SeamCue>?=null): SeamDecision? {
+                 cues: List<SeamCue>?=null, report: (String)->Unit={}): SeamDecision? {
         val key=Key(source,target,settings,stamp(a),stamp(b),outLines.hashCode(),inLines.hashCode())
         synchronized(plans) { plans[key] }?.takeIf { it.plan.outgoingStartMs>=after }?.let { return it.copy(diagnostic="cache=hit ${it.diagnostic}") }
         val extra=if (outLines.isEmpty() && inLines.isEmpty()) emptyList() else
             SeamSearch.vocalCues(a.seamMap(),b.seamMap(),after,outLines,inLines)
-        val result=SeamPlanner.choose(settings,a,b,outLines,inLines,after,cues,extra) ?: return null
+        val result=SeamPlanner.choose(settings,a,b,outLines,inLines,after,cues,extra,report) ?: return null
         synchronized(plans) { plans[key]=result }
         return result
     }

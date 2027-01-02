@@ -48,7 +48,7 @@ internal object SeamPlanner {
 
     fun choose(settings: MeloXAutoMixSettings, out: MeloXAutoMixTrackAnalysis, next: MeloXAutoMixTrackAnalysis,
                outLines: List<LongRange>, inLines: List<LongRange>, after: Long=0,
-               cues: List<SeamCue>?=null, extra: List<SeamCue> = emptyList()): SeamDecision? {
+               cues: List<SeamCue>?=null, extra: List<SeamCue> = emptyList(), report: (String)->Unit = {}): SeamDecision? {
         if (!settings.seamless || out.frames.isEmpty() || next.frames.isEmpty()) return null
         val ranked=cues ?: SeamSearch.shortlist(out.seamMap(),next.seamMap(),after)
         val continuity=MixContinuity(out,next)
@@ -56,6 +56,8 @@ internal object SeamPlanner {
         val last=out.durationMs-MeloXAutoMixPlanner.HANDOFF_GUARD_MS
         var winner: SeamDecision?=null
         var tested=0; var rejected=0
+        val reasons=mutableMapOf<String,Int>()
+        fun reject(key: String) { reasons[key]=(reasons[key] ?: 0)+1 }
         for (cue in (ranked.take(16)+extra).distinct()) {
             val initial=cue.entry
             if (initial !in 0..SeamSearch.latestEntry(next.durationMs)) continue
@@ -70,7 +72,7 @@ internal object SeamPlanner {
                 val incomingLength=MeloXAutoMixEnvelope.contentDuration(span,newRate,1f,common=true)
                 fun safe(ms: Long)=ms in 0..SeamSearch.latestEntry(next.durationMs) &&
                     ms+incomingLength<=next.durationMs-500 && cutAllowed(ms,inLines)
-                if (!safe(initial)) continue
+                if (!safe(initial)) { reject("entry"); continue }
                 val offsets=if(reliable) -120L..120L step 20 else -40L..40L step 20
                 val choice=offsets.mapNotNull { delta ->
                     val start=cue.start+delta
@@ -78,7 +80,8 @@ internal object SeamPlanner {
                     if(start<earliest || end>last || !cutAllowed(end,outLines)) return@mapNotNull null
                     val drift=if(reliable) phase(out,next,start,initial,span,oldRate,newRate) else null
                     Triple(start,end,drift)
-                }.minByOrNull { (start,_,drift) -> (drift ?: 0.0)+abs(start-cue.start)*.015 } ?: continue
+                }.minByOrNull { (start,_,drift) -> (drift ?: 0.0)+abs(start-cue.start)*.015 }
+                if (choice==null) { reject("exit"); continue }
                 val (start,end,initialDrift)=choice
                 var entry=initial
                 var drift=initialDrift
@@ -87,9 +90,9 @@ internal object SeamPlanner {
                     val error=phase(out,next,start,initial+delta,span,oldRate,newRate) ?: continue
                     if (error+abs(delta)*.015 < (drift ?: initialDrift)) { drift=error; entry=initial+delta }
                 }
-                if (shift!=0.0 && (drift==null || drift>35)) continue
+                if (shift!=0.0 && (drift==null || drift>35)) { reject("tempo"); continue }
                 val incoming=inLines.filter { it.first>=entry }
-                if (cue.pulse>.60 && drift!=null && drift>65) continue
+                if (cue.pulse>.60 && drift!=null && drift>65) { reject("drift"); continue }
                 val outgoing=outLines.filter { it.last<=end }
                 val voices=MixVoices(out,next,outgoing,incoming,settings.fadeCurve)
                 fun clock(delta: Long, from: Float,to: Float): Long = when {
@@ -117,22 +120,32 @@ internal object SeamPlanner {
                     val risk=voices.risk(start,entry,span,oldRate,newRate,profile)
                     val edge=voices.edges(start,entry,span,oldRate,newRate,profile)
                     val q=continuity.evaluate(start,entry,span,oldRate,newRate,profile,settings.fadeCurve)
-                    if (risk.veto(span)!=null || q.reject(span,edge,risk.supportedMs>120)!=null ||
+                    val veto=risk.veto(span) ?: q.reject(span,edge,risk.supportedMs>120)
+                    if (veto!=null ||
                         q.hole>400 || q.dip>7 || q.overlap<min(700L,span/4) || risk.exposedMs>600) {
-                        rejected++; continue
+                        reject(veto ?: if (risk.exposedMs>600) "voice" else "continuity"); rejected++; continue
                     }
                     val score=cue.score-.32*(q.cost+edge.penalty+risk.cost+option.penalty+q.blendCost(span,risk))-
                         .035*max(0.0,q.dip-3)-.09*cue.pulse*off-.8*abs(shift)-.05*abs(span-16000)/16000
-                    if (!score.isFinite() || score<.42 || score<=(winner?.quality ?: 0.0)) continue
+                    if (!score.isFinite() || score<.42) { reject("score"); continue }
+                    if (score<=(winner?.quality ?: 0.0)) continue
+                    val phaseEvidence=when {
+                        min(out.confidence,next.confidence)<settings.minimumConfidence -> "confidence"
+                        cue.pulse<=.30 -> "pulse"
+                        drift==null -> "grid"
+                        else -> "measured"
+                    }
                     val plan=MeloXAutoMixPlan(span,entry,outgoingStartMs=start,
                         outgoingEndOffsetMs=last-end,outgoingEndRate=oldRate,incomingStartRate=newRate,
                         usedSmartAnalysis=true,profile=profile,analysisMode="seamless",strategy=option.strategy,
                         estimatedOverlapMs=q.overlap)
                     winner=SeamDecision(plan,score,"start=$start end=$end entry=$entry duration=$span strategy=${option.strategy} "+
-                        "driftMs=$drift color=${cue.color} harmony=${cue.harmony} harmonicSlices=${cue.harmonicSlices}/5 pulse=${cue.pulse} ratio=${cue.ratio} swap=$swap exposedMs=${risk.exposedMs} $q")
+                        "driftMs=$drift phase=$phaseEvidence color=${cue.color} harmony=${cue.harmony} harmonicSlices=${cue.harmonicSlices}/5 pulse=${cue.pulse} ratio=${cue.ratio} swap=$swap exposedMs=${risk.exposedMs} $q")
                 }
             }
         }
-        return winner?.let { it.copy(diagnostic="cues=${ranked.size} breaths=${extra.size} tested=$tested veto=$rejected score=${it.quality} ${it.diagnostic}") }
+        val stats="cues=${ranked.size} breaths=${extra.size} tested=$tested veto=$rejected reasons=$reasons"
+        if (winner==null) report(stats)
+        return winner?.let { it.copy(diagnostic="$stats score=${it.quality} ${it.diagnostic}") }
     }
 }
