@@ -1316,9 +1316,15 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 }
             }
             scan(candidates.take(SMART_QUEUE_ANALYSIS_WINDOW+1))
-            val load = window.filter { it.mediaId !in summaries }.map { item -> async {
+            // Upgrade only the current pair, within the existing generation's fetch permission.
+            val upgrades = if (settings.seamless) items.take(2).filter { item ->
+                item in window && item.mediaId in summaries &&
+                    (autoMixLocalSource(item) || MeloXNetworkAvailability.isOnline(this@MeloXPlaybackService)) &&
+                    autoMixAnalyzer.segments(item.analysisSongId())?.hasSpectrum != true
+            } else emptyList()
+            val load = window.filter { it.mediaId !in summaries || it in upgrades }.map { item -> async {
                 try {
-                    val analysis = analyzeSmartQueueItem(item)
+                    val analysis = analyzeSmartQueueItem(item, item in upgrades)
                     MeloXSmartQueueBuilder.recordAnalysis(generation,item.mediaId,analysis)
                     analysis.queueTrack(item.mediaId)
                 }
@@ -1336,10 +1342,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         }
     }
 
-    private suspend fun analyzeSmartQueueItem(item: MediaItem): MeloXAutoMixTrackAnalysis {
+    private suspend fun analyzeSmartQueueItem(item: MediaItem, upgrade: Boolean): MeloXAutoMixTrackAnalysis {
         MeloXAudioAnalysisLoad.begin()
         return try {
-            analyzeFullTrack(item, item.analysisSongId())
+            analyzeFullTrack(item, item.analysisSongId(), upgrade)
         } finally {
             MeloXAudioAnalysisLoad.end()
         }
@@ -1349,17 +1355,17 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
      * 整曲分析（0..MAX 窗口）：已持久化的结果直接复用——不下载、不解码；缺失时才按
      * 标准音质落盘分析一次。已分析过的曲目重复播放/换歌单不会再产生下载请求。
      */
-    private suspend fun analyzeFullTrack(item: MediaItem, songId: Long): MeloXAutoMixTrackAnalysis =
-        fullAnalysisFlight.run(item.mediaId) {
-            fullAnalysisSlots.withPermit { loadFullTrack(item, songId) }
+    private suspend fun analyzeFullTrack(item: MediaItem, songId: Long, upgrade: Boolean=false): MeloXAutoMixTrackAnalysis =
+        fullAnalysisFlight.run(if (upgrade) "spectrum:${item.mediaId}" else item.mediaId) {
+            fullAnalysisSlots.withPermit { loadFullTrack(item, songId, upgrade) }
         }
 
-    private suspend fun loadFullTrack(item: MediaItem, songId: Long): MeloXAutoMixTrackAnalysis {
-        autoMixAnalyzer.persistentFullAnalysis(songId)?.let { return it }
+    private suspend fun loadFullTrack(item: MediaItem, songId: Long, upgrade: Boolean): MeloXAutoMixTrackAnalysis {
+        autoMixAnalyzer.persistentFullAnalysis(songId)?.takeIf { !upgrade || it.localSpectrum.isNotEmpty() }?.let { return it }
         val directUri = autoMixLocalUri(item)
-        if (directUri != null) return autoMixAnalyzer.analyze(songId, directUri, 0L, Long.MAX_VALUE)
+        if (directUri != null) return autoMixAnalyzer.analyze(songId, directUri, 0L, Long.MAX_VALUE, requireSpectrum=upgrade)
         return mediaPrefetcher.materialize(item).use { lease ->
-            autoMixAnalyzer.analyze(songId, android.net.Uri.fromFile(lease.file), 0L, Long.MAX_VALUE)
+            autoMixAnalyzer.analyze(songId, android.net.Uri.fromFile(lease.file), 0L, Long.MAX_VALUE, requireSpectrum=upgrade)
         }
     }
 

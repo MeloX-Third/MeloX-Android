@@ -52,6 +52,7 @@ internal data class SeamPoint(val ms: Long, val energy: Float, val db: Float, va
     val voice: Float, val anchor: Int, val spectrum: FloatArray?)
 
 internal data class SeamMap(val duration: Long, val points: List<SeamPoint>) {
+    val hasSpectrum get() = points.any { it.spectrum != null }
     fun at(ms: Long): SeamPoint {
         val idx = points.binarySearchBy(ms) { it.ms }
         if (idx>=0) return points[idx]

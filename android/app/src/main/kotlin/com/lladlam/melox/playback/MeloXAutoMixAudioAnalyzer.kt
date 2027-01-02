@@ -118,12 +118,13 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         windowStartMs: Long = 0L,
         windowDurationMs: Long = Long.MAX_VALUE,
         manual: Boolean = false,
+        requireSpectrum: Boolean = false,
     ): MeloXAutoMixTrackAnalysis =
         withContext(Dispatchers.IO) {
-            val key = "$songId|$uri|$windowStartMs|$windowDurationMs"
+            val key = "$songId|$uri|$windowStartMs|$windowDurationMs|$requireSpectrum"
             val persistentKey = "$ANALYSIS_VERSION|$songId|$windowStartMs|$windowDurationMs"
             if (MeloXAudioAnalysisPreferences.persistentEnabled(context)) {
-                persistentStore.get(persistentKey)?.let {
+                persistentStore.get(persistentKey)?.takeIf { !requireSpectrum || it.localSpectrum.isNotEmpty() }?.let {
                     MeloXAutoMixDiagnostics.cacheHit(songId, cacheSize())
                     return@withContext it
                 }
@@ -137,6 +138,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                 try {
                     val result = decodePermits.withPermit {
                         cached(key) ?: decode(uri, windowStartMs, windowDurationMs, manual).also {
+                            check(!requireSpectrum || it.localSpectrum.isNotEmpty())
                             putCached(key, it)
                             if (MeloXAudioAnalysisPreferences.persistentEnabled(context)) {
                                 persistentStore.put(persistentKey, it)

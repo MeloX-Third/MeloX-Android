@@ -103,16 +103,18 @@ class PlaylistAnalysisService : Service() {
         val analyzer = MeloXAutoMixAudioAnalyzer(applicationContext)
         val inputs by lazy { applicationContext.createMediaInputs(manual = true) }
         fun MediaItem.key() = mediaId.toLongOrNull() ?: mediaId.hashCode().toLong()
+        val seamless = MeloXAutoMixSettings.read(this).seamless
         analysisPipeline(items, budget = { limits }, cached = { item ->
             check(MeloXAudioAnalysisPreferences.persistentEnabled(this)) { "Analysis cache disabled" }
-            analyzer.hasPersistentFullAnalysis(item.key())
+            if (seamless) analyzer.segments(item.key())?.hasSpectrum == true
+            else analyzer.hasPersistentFullAnalysis(item.key())
         }, fetch = { item ->
             inputs.local(item)?.let { Source(it) } ?: inputs.prefetcher.materialize(item).let { lease ->
                 Source(Uri.fromFile(lease.file),lease)
             }
         }, decode = { item, source ->
             MeloXAudioAnalysisLoad.begin()
-            try { analyzer.analyze(item.key(),source.uri,manual = true) }
+            try { analyzer.analyze(item.key(),source.uri,manual = true,requireSpectrum = seamless) }
             finally { MeloXAudioAnalysisLoad.end() }
         }) { _, error, cached ->
             if (cached) hits.incrementAndGet()
