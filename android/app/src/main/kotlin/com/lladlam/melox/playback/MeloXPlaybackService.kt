@@ -1576,7 +1576,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 for (item in batch) {
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     if (!checked.add(item.mediaId) || item.mediaId in summaries) continue
-                    autoMixAnalyzer.persistentFullAnalysis(item.analysisSongId())?.let { summaries[item.mediaId] = it.queueTrack(item.mediaId) }
+                    autoMixAnalyzer.summary(item.analysisSongId(),item.mediaId)?.let { summaries[item.mediaId] = it }
                 }
             }
             scan(candidates.take(SMART_QUEUE_ANALYSIS_WINDOW+1))

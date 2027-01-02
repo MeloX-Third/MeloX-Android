@@ -155,11 +155,16 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
 
     fun hasPersistentAnalysis(songId: Long): Boolean {
         if (!MeloXAudioAnalysisPreferences.persistentEnabled(context)) return false
-        return persistentStore.get("$ANALYSIS_VERSION|$songId|0|30000") != null &&
-            persistentStore.get("$ANALYSIS_VERSION|$songId|-30000|30000") != null
+        return persistentStore.summary("$ANALYSIS_VERSION|$songId|0|30000", "") != null &&
+            persistentStore.summary("$ANALYSIS_VERSION|$songId|-30000|30000", "") != null
     }
 
-    fun hasPersistentFullAnalysis(songId: Long): Boolean = persistentFullAnalysis(songId) != null
+    fun hasPersistentFullAnalysis(songId: Long): Boolean = summary(songId, "") != null
+
+    internal fun summary(songId: Long, mediaId: String): QueueTrack? {
+        if (!MeloXAudioAnalysisPreferences.persistentEnabled(context)) return null
+        return persistentStore.summary("$ANALYSIS_VERSION|$songId|0|${Long.MAX_VALUE}",mediaId)
+    }
 
     /**
      * 已持久化的整曲分析（0..MAX 窗口）。返回非空时调用方无需再下载/解码音源，

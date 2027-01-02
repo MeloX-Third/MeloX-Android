@@ -1,7 +1,6 @@
 package com.lladlam.melox.playback
 
 import android.content.Context
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -27,60 +26,74 @@ object MeloXAudioAnalysisPreferences {
 class MeloXAudioAnalysisStore(context: Context) {
     private val legacyFile = File(context.applicationContext.filesDir, "automix_analysis_index.json")
     private val directory = File(context.applicationContext.filesDir, "automix_analysis").apply { mkdirs() }
-    private val lock = Any()
-
-    fun get(key: String): MeloXAutoMixTrackAnalysis? = synchronized(lock) {
-        val id = digest(key)
-        val entry = File(directory, "$id.json")
-        runCatching { if (entry.isFile) JSONObject(entry.readText()).toAnalysis() else null }.getOrNull()
+    private companion object {
+        val stripes = Array(32) { Any() }
     }
+    private fun lock(key: String) = stripes[key.hashCode() and 31]
 
-    fun put(key: String, analysis: MeloXAutoMixTrackAnalysis) = synchronized(lock) {
+    private fun publish(file: File, write: (File) -> Unit) {
         directory.mkdirs()
-        val entry = File(directory, "${digest(key)}.json")
-        val temporary = File(directory, "${entry.name}.part")
-        temporary.writeText(analysis.toJson().toString())
-        if (!temporary.renameTo(entry)) {
-            entry.delete()
-            check(temporary.renameTo(entry)) { "Unable to publish audio analysis entry" }
-        }
+        val temp = File.createTempFile("mx-", ".part", directory)
+        try {
+            write(temp)
+            check(temp.renameTo(file)) { "Unable to publish analysis" }
+        } finally { temp.delete() }
     }
 
-    fun clear() = synchronized(lock) {
+    internal fun summary(key: String, mediaId: String): QueueTrack? = synchronized(lock(key)) {
+        val id = digest(key)
+        val data = File(directory, "$id.bin")
+        val index = File(directory, "$id.idx")
+        if (index.isFile) {
+            try { return AnalysisBinary.readIndex(index,data,mediaId) } catch (_: Exception) { index.delete() }
+        }
+        if (!data.isFile && !File(directory, "$id.json").isFile) return null
+        val track = get(key)?.queueTrack(mediaId) ?: return null
+        if (data.isFile && !index.isFile) runCatching { publish(index) { AnalysisBinary.writeIndex(it,data,track) } }
+        track
+    }
+
+    fun get(key: String): MeloXAutoMixTrackAnalysis? = synchronized(lock(key)) {
+        val id = digest(key)
+        val data = File(directory, "$id.bin")
+        if (data.isFile) {
+            try { return AnalysisBinary.readTrack(data) } catch (_: Exception) {
+                File(directory, "$id.idx").delete()
+                data.delete()
+            }
+        }
+        val legacy = File(directory, "$id.json")
+        if (!legacy.isFile) return null
+        val track = runCatching { JSONObject(legacy.readText()).toAnalysis() }.getOrNull() ?: return null
+        // Keep usable old data even when storage is full during migration.
+        runCatching { put(key,track) }
+        track
+    }
+
+    fun put(key: String, analysis: MeloXAutoMixTrackAnalysis) = synchronized(lock(key)) {
+        val id = digest(key)
+        val data = File(directory, "$id.bin")
+        val index = File(directory, "$id.idx")
+        index.delete()
+        publish(data) { AnalysisBinary.writeTrack(it,analysis) }
+        runCatching { publish(index) { AnalysisBinary.writeIndex(it,data,analysis.queueTrack("")) } }
+        File(directory, "$id.json").delete()
+        Unit
+    }
+
+    fun clear() {
         legacyFile.delete()
         directory.deleteRecursively()
     }
 
-    private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray())
-        .joinToString("") { "%02x".format(it) }
-}
-
-private fun MeloXAutoMixTrackAnalysis.toJson(): JSONObject = JSONObject().apply {
-    tonalKey?.let { put("tonalKey", it) }
-    put("durationMs", durationMs)
-    // Optional extension: keep v3 keys so upgrades never force another full stream fetch.
-    put("silentLeadMs", silentLeadMs)
-    if (blockPowers.isNotEmpty()) put("kPower100ms", JSONArray(blockPowers.toList()))
-    put("bpm", bpm)
-    put("confidence", confidence)
-    put("firstAudibleMs", firstAudibleMs)
-    put("lastAudibleMs", lastAudibleMs)
-    put("beatTimesMs", JSONArray(beatTimesMs.toList()))
-    put("downbeatTimesMs", JSONArray(downbeatTimesMs.toList()))
-    put("phraseBoundariesMs", JSONArray(phraseBoundariesMs.toList()))
-    put("frames", JSONArray(frames.map { frame ->
-        JSONObject().apply {
-            put("timeMs", frame.timeMs)
-            put("energy", frame.energy)
-            put("lowRatio", frame.lowRatio)
-            put("midRatio", frame.midRatio)
-            put("highRatio", frame.highRatio)
-            put("novelty", frame.novelty)
-            put("onset", frame.onset)
-            put("loudnessDb", frame.loudnessDb)
+    private fun digest(value: String): String {
+        val hex = "0123456789abcdef"
+        return buildString(64) {
+            for (byte in MessageDigest.getInstance("SHA-256").digest(value.toByteArray())) {
+                append(hex[(byte.toInt() ushr 4) and 15]); append(hex[byte.toInt() and 15])
+            }
         }
-    }))
+    }
 }
 
 private fun JSONObject.toAnalysis(): MeloXAutoMixTrackAnalysis {

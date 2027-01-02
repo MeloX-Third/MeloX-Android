@@ -1,0 +1,82 @@
+package com.lladlam.melox.playback
+
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.util.zip.CheckedInputStream
+import java.util.zip.CheckedOutputStream
+import java.util.zip.CRC32
+
+/** Big-endian v1: no floating point quantization. The last word covers the preceding bytes. */
+internal object AnalysisBinary {
+    private const val DATA = 0x4d584101
+    private const val INDEX = 0x4d584901
+
+    private fun write(file: File, magic: Int, body: DataOutputStream.() -> Unit) {
+        val crc = CRC32()
+        DataOutputStream(CheckedOutputStream(file.outputStream().buffered(65536), crc)).use {
+            it.writeInt(magic)
+            it.body()
+            it.writeInt(crc.value.toInt())
+        }
+    }
+
+    private fun <T> read(file: File, magic: Int, body: DataInputStream.() -> T): T {
+        val crc = CRC32()
+        return DataInputStream(CheckedInputStream(file.inputStream().buffered(), crc)).use {
+            require(it.readInt() == magic)
+            val value = it.body()
+            val expected = crc.value.toInt()
+            require(it.readInt() == expected && it.read() == -1)
+            value
+        }
+    }
+
+    fun writeTrack(file: File, a: MeloXAutoMixTrackAnalysis) = write(file, DATA) {
+        writeDouble(a.bpm); writeDouble(a.confidence)
+        writeLong(a.firstAudibleMs); writeLong(a.lastAudibleMs); writeLong(a.durationMs)
+        writeLong(a.silentLeadMs); writeInt(a.tonalKey ?: -1)
+        for (array in listOf(a.beatTimesMs, a.downbeatTimesMs, a.phraseBoundariesMs)) {
+            writeInt(array.size); array.forEach(::writeLong)
+        }
+        writeInt(a.blockPowers.size); a.blockPowers.forEach(::writeFloat)
+        writeInt(a.frames.size)
+        for (f in a.frames) {
+            writeLong(f.timeMs); writeFloat(f.energy); writeFloat(f.lowRatio); writeFloat(f.midRatio)
+            writeFloat(f.highRatio); writeFloat(f.novelty); writeFloat(f.onset); writeFloat(f.loudnessDb)
+        }
+    }
+
+    fun readTrack(file: File) = read(file, DATA) {
+        fun count(stride: Int) = readInt().also { require(it in 0..1_500_000 && it <= available()/stride) }
+        fun times() = LongArray(count(8)) { readLong() }
+        val bpm = readDouble(); val confidence = readDouble()
+        val first = readLong(); val last = readLong(); val duration = readLong()
+        val silent = readLong(); val key = readInt().takeIf { it in 0..23 }
+        val beats = times(); val downbeats = times(); val phrases = times()
+        val powers = FloatArray(count(4)) { readFloat() }
+        val frames = List(count(36)) {
+            MeloXAutoMixFrame(readLong(),readFloat(),readFloat(),readFloat(),readFloat(),readFloat(),readFloat(),readFloat())
+        }
+        MeloXAutoMixTrackAnalysis(bpm,confidence,first,last,beats,downbeats,phrases,frames,duration,powers,silent,key)
+    }
+
+    // One tiny independently replaceable record per key, never rewrite a global playlist index.
+    fun writeIndex(file: File, data: File, track: QueueTrack) = write(file, INDEX) {
+        writeLong(data.length()); writeLong(data.lastModified())
+        writeDouble(track.bpm); writeDouble(track.confidence); writeDouble(track.energy)
+        writeInt(track.key ?: -1); writeLong(track.start); writeLong(track.end)
+        for (edge in listOf(track.head,track.tail)) {
+            writeDouble(edge.energy); writeDouble(edge.low); writeDouble(edge.mid); writeDouble(edge.high)
+            writeDouble(edge.pulse); writeDouble(edge.slope); writeBoolean(edge.phrase)
+        }
+    }
+
+    fun readIndex(file: File, data: File, id: String) = read(file, INDEX) {
+        require(data.isFile && readLong() == data.length() && readLong() == data.lastModified())
+        val bpm = readDouble(); val confidence = readDouble(); val energy = readDouble()
+        val key = readInt().takeIf { it in 0..23 }; val start = readLong(); val end = readLong()
+        fun edge() = QueueEdge(readDouble(),readDouble(),readDouble(),readDouble(),readDouble(),readDouble(),readBoolean())
+        QueueTrack(id,bpm,confidence,energy,edge(),edge(),key,start,end)
+    }
+}
