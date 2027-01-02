@@ -426,6 +426,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private val autoMixStateLock = Any()
     private var backgroundAnalysisJob: Job? = null
     private var backgroundAnalysisScheduledId: String? = null
+    private var queuePrepareDeadline = 0L
     private var smartQueueJob: Job? = null
     private var prefetchJob: Job? = null
     private val notificationArtworkRefresh = Runnable {
@@ -1213,6 +1214,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     private data class QueueRun(val generation: Long, val id: String, val index: Int, val count: Int,
         val settings: MeloXAutoMixSettings, val revision: Long)
+    private val seamQueue = SeamQueue()
     private var queueRun: QueueRun? = null
     private var queueRevision = 0L
     private var movingQueue = false
@@ -1242,6 +1244,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         smartQueueJob?.cancel()
         queueRun = request
         val items = (index until request.count).map(active::getMediaItemAt)
+        if (items.drop(1).any { it.mediaMetadata.extras?.getString(PlaybackCommands.QUEUE_ORIGIN_KEY) == PlaybackCommands.QUEUE_ORIGIN_MANUAL }) {
+            PlaybackCommands.prioritizeManualQueue(active)
+            return
+        }
+        val notBefore = active.currentPosition+1200L
+        queuePrepareDeadline = SystemClock.elapsedRealtime()+2500L
         if (old?.generation != generation || old.settings.smartQueueAnalysisLimit != settings.smartQueueAnalysisLimit ||
             old.count != request.count || old.revision != queueRevision) {
             queueOrigin = index
@@ -1270,7 +1278,15 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                         outro=bounds?.let { maxOf(0L,track.end-it.second) })
                 }
                 val path = if (tracks.firstOrNull()?.id == sourceId) withContext(Dispatchers.Default) {
-                    SmartQueuePlanner.plan(tracks.first(),tracks.drop(1),settings,offset,seed)
+                    if (!settings.seamless) SmartQueuePlanner.plan(tracks.first(),tracks.drop(1),settings,offset,seed)
+                    else withContext(Dispatchers.IO) {
+                        val ids=candidates.associate { it.mediaId to it.analysisSongId() }
+                        seamQueue.path(tracks,settings,offset,seed,notBefore,
+                            segments={ autoMixAnalyzer.segments(ids.getValue(it)) },
+                            full={ autoMixAnalyzer.persistentFullAnalysis(ids.getValue(it)) },
+                            lyrics={ MeloXProviderLyricsLoader.mixDocument(it)?.mixIntervals().orEmpty() },
+                            log={ AutoMixHistory.record("Seamless queue $it") })
+                    }
                 } else emptyList()
                 withContext(Dispatchers.Main.immediate) {
                     if (queueRun != request || generation != MeloXSmartQueueBuilder.generation() || player !== active ||
@@ -1983,7 +1999,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val duration = active.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: return
         val remaining = duration - active.currentPosition
         val preloadMs = if (MeloXPlaybackModePreferences.autoMix(this)) {
-            maxOf(AUTOPLAY_PRELOAD_MS, currentAutoMixSettings().preloadLeadMs)
+            maxOf(AUTOPLAY_PRELOAD_MS, currentAutoMixSettings().effectivePreloadMs)
         } else {
             AUTOPLAY_PRELOAD_MS
         }
@@ -2174,7 +2190,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             mixEvidence = null
             mixRefresh?.cancel()
         }
-        Log.d(TAG, "AutoMix evaluate: source=$sourceId, remaining=$remaining, preload=${settings.preloadLeadMs}, prepared=$preparedMixSourceId")
+        Log.d(TAG, "AutoMix evaluate: source=$sourceId, remaining=$remaining, preload=${settings.effectivePreloadMs}, prepared=$preparedMixSourceId")
         if (settings.mode == MeloXAutoMixMode.Smart &&
             mixAnalysisSourceId != sourceId &&
             mixAnalysisJob?.isActive != true
@@ -2185,7 +2201,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         if (mixStartedAt == 0L && nextId != null && remaining > 3000L && settings.mode == MeloXAutoMixMode.Smart) {
             refreshMixLyrics(settings, sourceId, nextId)
         }
-        if (preparedMixSourceId == null && remaining <= settings.preloadLeadMs) {
+        if (preparedMixSourceId == null && remaining <= settings.effectivePreloadMs) {
+            // Give cached queue planning a bounded chance before locking the standby deck.
+            if (settings.seamless && smartQueueJob?.isActive == true &&
+                SystemClock.elapsedRealtime() < queuePrepareDeadline &&
+                SeamSearch.earliest(duration)-active.currentPosition > 12000L) return
             Log.i(TAG, "AutoMix preparing incoming: source=$sourceId, remaining=$remaining")
             PlaybackCommands.prioritizeManualQueue(active)
             prepareIncoming(active, sourceId)
@@ -2213,7 +2233,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 // If the analysis job has already finished without a usable
                 // plan, switch to fallback immediately instead of waiting until
                 // the last second. Otherwise wait until the transition window.
-                val analysisFinished = mixAnalysisJob?.isActive != true
+                val analysisFinished = mixAnalysisJob?.isActive != true && mixRefresh?.isActive != true
                 if (analysisFinished || remaining <= fallback.durationMs + ANALYSIS_FALLBACK_GUARD_MS) {
                     fallback
                 } else {
@@ -2223,6 +2243,29 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         }
         if (!candidate.performsTransition) {
             Log.d(TAG, "AutoMix candidate performs no transition")
+            return
+        }
+        if (mixStartedAt == 0L && settings.seamless && mixRefresh?.isActive == true && remaining > 3000L) return
+        val durationMismatch = candidate.analysisMode == "seamless" && (
+            kotlin.math.abs((mixEvidence?.out?.durationMs ?: duration)-duration)>800L ||
+            (incoming.duration > 0 && kotlin.math.abs((mixEvidence?.next?.durationMs ?: incoming.duration)-incoming.duration)>800L) ||
+            candidate.outgoingStartMs < SeamSearch.earliest(duration) ||
+            (incoming.duration > 0 && candidate.incomingStartMs > SeamSearch.latestEntry(incoming.duration)))
+        // Never start an old segment after a seek, late analysis or a buffer stall.
+        if (mixStartedAt==0L && candidate.analysisMode=="seamless" &&
+            (active.currentPosition>candidate.outgoingStartMs+180L ||
+             durationMismatch)) {
+            AutoMixHistory.record("Seamless expired: durationMismatch=$durationMismatch now=${active.currentPosition} start=${candidate.outgoingStartMs}")
+            analyzedMixPlan=null
+            val evidence=mixEvidence
+            if (remaining>5000 && evidence!=null && nextId!=null && mixRefresh?.isActive!=true) {
+                val after=active.currentPosition+1400L
+                val revised=if (durationMismatch) settings.copy(queueActive=false) else settings
+                mixRefresh=serviceScope.launch {
+                    val result=withContext(Dispatchers.Default) { runCatching { scoreMix(revised,evidence,sourceId,nextId,after) }.getOrNull() }
+                    if (mixStartedAt==0L && evidence===mixEvidence && analysisSettings==settings) analyzedMixPlan=result
+                }
+            }
             return
         }
         // Seek while muted and wait for the seek buffer before fading either deck.
@@ -2275,8 +2318,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     }
                     mixFirstLogged = false
                     mixLastLogged = false
-                    mixFirst = mixEvidence?.nextLines?.firstOrNull()?.first
-                    mixLast = mixEvidence?.outLines?.lastOrNull()?.last
+                    mixFirst = mixEvidence?.nextLines?.firstOrNull { it.last >= candidate.incomingStartMs }?.first
+                    val endAt = active.currentPosition + MeloXAutoMixEnvelope.contentDuration(actualDuration,1f,candidate.outgoingEndRate).toLong()
+                    mixLast = mixEvidence?.outLines?.lastOrNull { candidate.analysisMode!="seamless" || it.last<=endAt }?.last
                     mixSettings = settings
                     mixPlan = candidate.copy(durationMs = actualDuration)
                     mixDurationMs = actualDuration
@@ -2821,14 +2865,16 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         incoming.setAudioAttributes(audioAttributes, false)
         incoming.setHandleAudioBecomingNoisy(false)
         val items = List(active.mediaItemCount) { active.getMediaItemAt(it) }
-        incoming.setMediaItems(items, nextIndex, 0L)
+        val initialEntry=analyzedMixPlan?.takeIf { it.analysisMode=="seamless" && mixAnalysisTargetId==items[nextIndex].mediaId }
+            ?.incomingStartMs ?: 0L
+        incoming.setMediaItems(items, nextIndex, initialEntry)
         incoming.setDeckGain(0f)
         incoming.volume = active.volume
         incoming.prepare()
         incomingPlayer = incoming
         preparedMixSourceId = sourceId
         preparedMixTargetId = active.getMediaItemAt(nextIndex).mediaId
-        preparedMixSeekMs = 0L
+        preparedMixSeekMs = initialEntry
         mixStartedAt = 0L
         mixPickupMs = -1L
         Log.i(TAG, "AutoMix prepareIncoming done: nextIndex=$nextIndex, nextId=${preparedMixTargetId}")
@@ -2858,7 +2904,14 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     private fun mixId(id: String?) = id?.toLongOrNull()?.toString() ?: "item-${id.hashCode()}"
 
-    private fun scoreMix(settings: MeloXAutoMixSettings, evidence: MixEvidence, source: String, target: String): MeloXAutoMixPlan? {
+    private fun scoreMix(settings: MeloXAutoMixSettings, evidence: MixEvidence, source: String, target: String, after: Long): MeloXAutoMixPlan? {
+        if (settings.seamless) {
+            val result=seamQueue.decision(settings,source,target,evidence.out,evidence.next,evidence.outLines,evidence.nextLines,after)
+            val message="Seamless pair=${mixId(source)}->${mixId(target)} after=$after ${result?.diagnostic ?: "fallback=standard"}"
+            AutoMixHistory.record(message)
+            Log.i(TAG,message)
+            if (result!=null) return result.plan
+        }
         val first = evidence.nextLines.firstOrNull()?.first
         val last = evidence.outLines.lastOrNull()?.last
         return MeloXAutoMixTransitionScorer.plan(settings, evidence.out, evidence.next, first, last,
@@ -2877,12 +2930,14 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val next = MeloXProviderLyricsLoader.mixDocument(target)
         if (previous.outLyrics === out && previous.nextLyrics === next) return
         val updated = previous.copy(outLyrics = out, nextLyrics = next)
+        if (settings.seamless) analyzedMixPlan = null
+        val after=(player?.currentPosition ?: 0L)+500L
         mixRefresh = serviceScope.launch {
-            val plan = withContext(Dispatchers.Default) { runCatching { scoreMix(settings, updated, source, target) }.getOrNull() }
+            val plan = withContext(Dispatchers.Default) { runCatching { scoreMix(settings, updated, source, target, after) }.getOrNull() }
             if (mixEvidence === previous && mixStartedAt == 0L && mixAnalysisSourceId == source &&
                 mixAnalysisTargetId == target && settings == analysisSettings) {
                 mixEvidence = updated
-                if (plan != null) analyzedMixPlan = plan
+                if (plan != null || settings.seamless) analyzedMixPlan = plan
             }
         }
     }
@@ -2904,23 +2959,25 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val targetId = incomingItem.mediaId
         mixAnalysisTargetId = targetId
         analyzedMixPlan = null
-        if ((!settings.analyzeStreaming || !MeloXNetworkAvailability.isOnline(this)) &&
-            (!autoMixLocalSource(outgoingItem) || !autoMixLocalSource(incomingItem))) {
-            Log.i(TAG, "AutoMix streaming analysis disabled for $sourceId -> $targetId")
-            return
-        }
+        val localOnly = !settings.analyzeStreaming || !MeloXNetworkAvailability.isOnline(this)
+        val cacheOut = localOnly && !autoMixLocalSource(outgoingItem)
+        val cacheIn = localOnly && !autoMixLocalSource(incomingItem)
+        suspend fun obtain(item: MediaItem, id: Long, cacheOnly: Boolean): MeloXAutoMixTrackAnalysis =
+            if (cacheOnly) autoMixAnalyzer.persistentFullAnalysis(id) ?: error("streaming disabled; no cached analysis")
+            else analyzeFullTrack(item, id)
         mixAnalysisJob = serviceScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    withTimeout(settings.preloadLeadMs) {
+                    withTimeout(settings.effectivePreloadMs) {
                         val (outgoing, incomingAnalysis) = coroutineScope {
-                            val outgoingDeferred = async { analyzeFullTrack(outgoingItem, outgoingId) }
-                            val incomingDeferred = async { analyzeFullTrack(incomingItem, incomingId) }
+                            val outgoingDeferred = async { obtain(outgoingItem, outgoingId, cacheOut) }
+                            val incomingDeferred = async { obtain(incomingItem, incomingId, cacheIn) }
                             outgoingDeferred.await() to incomingDeferred.await()
                         }
                         val evidence = MixEvidence(outgoing, incomingAnalysis,
                             MeloXProviderLyricsLoader.mixDocument(sourceId), MeloXProviderLyricsLoader.mixDocument(targetId))
-                        val plan = scoreMix(settings, evidence, sourceId, targetId)
+                        val after=withContext(Dispatchers.Main.immediate) { active.currentPosition+800L }
+                        val plan = scoreMix(settings, evidence, sourceId, targetId, after)
                             ?: error(
                                 "analysis rejected: outgoing=${"%.3f".format(outgoing.confidence)}/" +
                                     "${"%.1f".format(outgoing.bpm)} BPM, incoming=" +
