@@ -30,9 +30,16 @@ internal class SeamQueue {
 
     suspend fun path(tracks: List<QueueTrack>,settings: MeloXAutoMixSettings,offset: Int,seed: Int,after: Long,
                      segments: (String)->SeamMap?, full: (String)->MeloXAutoMixTrackAnalysis?,
-                     lyrics: (String)->List<LongRange>, log: (String)->Unit): List<String> {
+                     lyrics: (String)->List<LongRange>, log: (String)->Unit, constrained: Boolean=false): List<String> {
         val a=tracks.first()
-        val pool=tracks.drop(1).sortedByDescending { SmartQueuePlanner.predict(a,it,settings).quality }.take(10)
+        val context=currentCoroutineContext()
+        val budget=when {
+            constrained || a.end-after<30000 -> 12
+            a.end-after<90000 -> 32
+            else -> 48
+        }
+        val scores=tracks.drop(1).associate { context.ensureActive(); it.id to SmartQueuePlanner.predict(a,it,settings) }
+        val pool=tracks.drop(1).sortedByDescending { scores.getValue(it.id).quality }.take(budget)
         val maps=mutableMapOf<String,SeamMap>()
         for (t in listOf(a)+pool) {
             currentCoroutineContext().ensureActive()
@@ -48,14 +55,15 @@ internal class SeamQueue {
         }
         val refined=mutableMapOf<String,SeamDecision>()
         val out=if (cues.isEmpty()) null else full(a.id)
-        if (out!=null) for ((id,options) in cues.entries.sortedByDescending { it.value.first().score }.take(3)) {
+        if (out!=null) for ((id,options) in cues.entries.sortedByDescending { it.value.first().score }.take(budget/4)) {
             currentCoroutineContext().ensureActive()
             val next=full(id) ?: continue
             decision(settings,a.id,id,out,next,lyrics(a.id).mixWithin(out),lyrics(id).mixWithin(next),after,options)
                 ?.let { refined[id]=it }
         }
         val path=SmartQueuePlanner.plan(a,pool,settings,offset,seed) { x,y ->
-            val base=SmartQueuePlanner.predict(x,y,settings)
+            context.ensureActive()
+            val base=if (x.id==a.id) scores.getValue(y.id) else SmartQueuePlanner.predict(x,y,settings)
             val detailed=if (x.id==a.id) refined[y.id] else null
             val sourceMap=maps[x.id]; val destMap=maps[y.id]
             when {
@@ -64,12 +72,12 @@ internal class SeamQueue {
                 sourceMap==null || destMap==null -> base
                 else -> {
                     val cue=if (x.id==a.id) cues[y.id]?.firstOrNull()
-                        else SeamSearch.shortlist(sourceMap,destMap).firstOrNull()
+                        else SeamSearch.preview(sourceMap,destMap)
                     base.copy(quality=if(cue==null) base.quality*.72 else .25*base.quality+.75*cue.score)
                 }
             }
         }
-        log("pool=${tracks.size} shortlist=${pool.size} maps=${maps.size} viable=${refined.size} first=${refined[path.firstOrNull()]?.diagnostic}")
+        log("pool=${tracks.size} shortlist=${pool.size} maps=${maps.size} spectra=${maps.values.count { it.hasSpectrum }} refinedLimit=${budget/4} viable=${refined.size} first=${refined[path.firstOrNull()]?.diagnostic}")
         return path
     }
 }

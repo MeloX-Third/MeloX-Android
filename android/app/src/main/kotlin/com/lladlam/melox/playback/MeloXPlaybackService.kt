@@ -1216,6 +1216,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val settings: MeloXAutoMixSettings, val revision: Long)
     private val seamQueue = SeamQueue()
     private var queueRun: QueueRun? = null
+    private var lyricRetry: Pair<Long,String>? = null
     private var queueRevision = 0L
     private var movingQueue = false
     private var queueOrigin = 0
@@ -1285,7 +1286,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                             segments={ autoMixAnalyzer.segments(ids.getValue(it)) },
                             full={ autoMixAnalyzer.persistentFullAnalysis(ids.getValue(it)) },
                             lyrics={ MeloXProviderLyricsLoader.mixDocument(it)?.mixIntervals().orEmpty() },
-                            log={ AutoMixHistory.record("Seamless queue $it") })
+                            log={ AutoMixHistory.record("Seamless queue $it") },
+                            constrained=Runtime.getRuntime().maxMemory()<256L*1024*1024 ||
+                                (android.os.Build.VERSION.SDK_INT>=29 &&
+                                    (getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0)>=2))
                     }
                 } else emptyList()
                 withContext(Dispatchers.Main.immediate) {
@@ -2196,6 +2200,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             mixEvidence = null
             mixRefresh?.cancel()
         }
+        // Do not decode and score a stale neighbour while the first queue batch is still choosing it.
+        if (settings.seamless && !hasPreparedMix() && smartQueueJob?.isActive==true &&
+            SystemClock.elapsedRealtime()<queuePrepareDeadline &&
+            SeamSearch.earliest(duration)-active.currentPosition>12000L) return
         Log.d(TAG, "AutoMix evaluate: source=$sourceId, remaining=$remaining, preload=${settings.effectivePreloadMs}, prepared=$preparedMixSourceId")
         if (settings.mode == MeloXAutoMixMode.Smart &&
             mixAnalysisSourceId != sourceId &&
@@ -2938,6 +2946,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val next = MeloXProviderLyricsLoader.mixDocument(target)
         if (previous.outLyrics === out && previous.nextLyrics === next) return
         val updated = previous.copy(outLyrics = out, nextLyrics = next)
+        val wasSeamless=analyzedMixPlan?.analysisMode=="seamless"
         if (settings.seamless) analyzedMixPlan = null
         val after=(player?.currentPosition ?: 0L)+500L
         mixRefresh = serviceScope.launch {
@@ -2946,6 +2955,15 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 mixAnalysisTargetId == target && settings == analysisSettings) {
                 mixEvidence = updated
                 if (plan != null || settings.seamless) analyzedMixPlan = plan
+                val retry=MeloXSmartQueueBuilder.generation() to source
+                if (settings.seamless && wasSeamless && plan?.analysisMode!="seamless" &&
+                    !hasPreparedMix() && lyricRetry!=retry && smartQueueJob?.isActive!=true &&
+                    SeamSearch.earliest(updated.out.durationMs)-after>12000L) {
+                    lyricRetry=retry
+                    queueRun=null
+                    AutoMixHistory.record("Seamless retry: lyrics changed before standby lock")
+                    scheduleSmartQueueNext(source)
+                }
             }
         }
     }

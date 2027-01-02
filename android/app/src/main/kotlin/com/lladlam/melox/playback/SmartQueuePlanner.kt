@@ -101,6 +101,7 @@ internal object SmartQueuePlanner {
         data class Path(val tracks: List<QueueTrack>, val score: Double)
         val candidates = pool.distinctBy { it.id }.filter { it.id != source.id }
         val cache = HashMap<Pair<String,String>,QueueFit>()
+        val width = if (settings.seamless && candidates.size>=32) 8 else 6
         var beam = listOf(Path(listOf(source),0.0))
         repeat(min(4,candidates.size)) { depth ->
             val next = mutableListOf<Path>()
@@ -119,10 +120,10 @@ internal object SmartQueuePlanner {
                         QueueStyle.Shuffle -> .16*kotlin.random.Random(seed xor a.id.hashCode()*31 xor b.id.hashCode()).nextDouble()
                     }
                     val score = path.score + (fit.quality+bonus)*.80.pow(depth)
-                    if (next.size == 6 && score <= next.last().score) continue
+                    if (next.size == width && score <= next.last().score) continue
                     val index = next.indexOfFirst { score > it.score }
                     next.add(if (index < 0) next.size else index,Path(path.tracks+b,score))
-                    if (next.size > 6) next.removeAt(6)
+                    if (next.size > width) next.removeAt(width)
                 }
             }
             beam = next

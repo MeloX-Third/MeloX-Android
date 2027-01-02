@@ -85,6 +85,23 @@ internal object SeamSearch {
         return (ranked.take(3)+ranked.distinctBy { it.entry }+ranked.distinctBy { it.start+it.span }).distinct().take(12)
     }
 
+    // Bound work on future beam edges. Only the imminent transition warrants a full grid.
+    fun preview(a: SeamMap,b: SeamMap): SeamCue? {
+        if (min(a.duration,b.duration)<12000 || a.points.isEmpty() || b.points.isEmpty()) return null
+        var best: SeamCue?=null
+        for (i in 1..3) {
+            val x=a.at(max(earliest(a.duration),a.duration-i*14000L))
+            for (j in 0..2) {
+                val y=b.at(min(latestEntry(b.duration),j*10000L))
+                val span=minOf(12000L,a.duration-x.ms-700,b.duration/2-y.ms)
+                if (span<1500 || x.ms<earliest(a.duration) || y.ms>latestEntry(b.duration)) continue
+                val cue=match(a,b,x,y,span) ?: continue
+                if (cue.score>(best?.score ?: Double.NEGATIVE_INFINITY)) best=cue
+            }
+        }
+        return best
+    }
+
     fun shortlist(a: SeamMap,b: SeamMap,after: Long=0, floorMs: Long=1500L): List<SeamCue> {
         if (a.duration<12_000 || b.duration<12_000 || a.points.isEmpty() || b.points.isEmpty()) return emptyList()
         val starts=a.anchors(false).filter { it.ms>=after }
