@@ -46,6 +46,7 @@ internal class MixPcmMeter {
 
 /** Per-transition summaries. Eight buckets keep the history bounded irrespective of duration. */
 internal class MixRunMeter {
+    val clocks=SeamClockSamples()
     val old = MixPcmMeter()
     val fresh = MixPcmMeter()
     private val weight = LongArray(8)
@@ -129,12 +130,40 @@ internal class MixRunMeter {
 
 /** Estimate decoder startup, not speaker latency. Never seek or correct a running handoff. */
 internal class SeamStartup {
-    private val estimates=mutableMapOf<Int,Long>()
-    fun lead(route: Int)=estimates[route] ?: 0L
-    fun observe(route: Int, early: Long, residual: Long, clean: Boolean) {
+    private class History {
+        var lead=0L
+        var last=Long.MIN_VALUE
+        var matches=0
+    }
+    private val estimates=mutableMapOf<Int,History>()
+    fun lead(route: Int)=estimates[route]?.lead ?: 0L
+    fun observe(route: Int, early: Long, residual: Long, clean: Boolean, middle: Long?=null) {
         val lag=early+residual
-        if (!clean || route<0 || lag !in -30L..350L) return
-        val previous=lead(route)
-        estimates[route]=(previous+(lag-previous).coerceIn(-100L,100L)*3/4).coerceIn(0L,160L)
+        if (!clean || route<0 || lag !in -30L..400L) return
+        val state=estimates.getOrPut(route) { History() }
+        val confirmed=middle!=null && abs(middle-residual)<=45L
+        val target=if (confirmed) (lag+early+requireNotNull(middle))/2 else lag
+        state.matches=when {
+            !confirmed -> 0
+            state.matches>0 && abs(state.last-target)<=40 -> state.matches+1
+            else -> 1
+        }
+        state.last=target
+        // A single late deadline must not trigger a long silent skip on the next song.
+        val limit=if (state.matches>=3) 320L else 160L
+        val delta=target.coerceIn(0L,limit)-state.lead
+        state.lead+=if (abs(delta)<4) delta else delta.coerceIn(-100L,100L)*3/4
+    }
+}
+
+internal class SeamClockSamples {
+    private val values=LongArray(3)
+    private var count=0
+    fun sample(progress: Double, delta: Long) {
+        if (count<3 && progress>=.22+.25*count && progress<.32+.25*count) values[count++]=delta
+    }
+    fun stable(): Long? {
+        if (count!=3 || values.max()-values.min()>60L) return null
+        return values.sum()-values.max()-values.min()
     }
 }

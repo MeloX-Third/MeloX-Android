@@ -2293,6 +2293,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             return
         }
         val reachedTransitionPoint = if (candidate.usedSmartAnalysis || candidate.beatIndependent) {
+            if (mixStartedAt==0L && preRoll(candidate)>0 && active.currentPosition>=candidate.outgoingStartMs-350L) {
+                seamRoute=routeBucket()
+            }
             active.currentPosition >= candidate.outgoingStartMs-preRoll(candidate)
         } else {
             remaining <= candidate.durationMs + candidate.outgoingEndOffsetMs
@@ -2844,6 +2847,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         // Each software speed change drains and reconfigures Media3's PCM
         // processing chain. Sample the tempo curve separately from the fade.
         val now = SystemClock.elapsedRealtime()
+        if (mixPlan.analysisMode=="seamless" && mixPlan.profile?.commonTempo!=true) {
+            mixMeter?.clocks?.sample(progress,(outTime-mixOutgoingStartPositionMs)-(inTime-mixIncomingStartPositionMs))
+        }
         mixMeter?.update(now,inTime - mixIncomingStartPositionMs,progress,gains)
         if (now - mixLastSpeedUpdateAt >= AUTOMIX_SPEED_UPDATE_INTERVAL_MS) {
             mixLastSpeedUpdateAt = now
@@ -3135,8 +3141,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             val residual=MeloXAutoMixEnvelope.contentDuration(mixDurationMs,mixPlan.incomingStartRate,1f,common=mixPlan.profile?.commonTempo==true).toLong()-(incoming.currentPosition-mixIncomingStartPositionMs)
             val clean=mixMeter?.cleanClock==true && mixPlan.profile?.commonTempo!=true &&
                 mixDurationMs>=5000 && seamRoute==routeBucket() && mixPickupMs in 0L..350L
-            seamStartup.observe(seamRoute,earlyStart,residual,clean)
-            AutoMixHistory.record("Seamless clock route=$seamRoute earlyMs=$earlyStart residualMs=$residual clean=$clean nextMs=${seamStartup.lead(seamRoute)}")
+            val middle=mixMeter?.clocks?.stable()
+            seamStartup.observe(seamRoute,earlyStart,residual,clean,middle)
+            AutoMixHistory.record("Seamless clock route=$seamRoute earlyMs=$earlyStart residualMs=$residual middleMs=$middle clean=$clean nextMs=${seamStartup.lead(seamRoute)}")
         }
         mixMeter?.let { AutoMixHistory.record("meter ${it.summary(mixPlan.estimatedOverlapMs)}") }
         AutoMixHistory.record("handoff strategy=${mixPlan.strategy} progress=$mixLastProgress planned=$mixDurationMs pickupOutMs=$mixPickupMs expectedInMs=${MeloXAutoMixEnvelope.contentDuration(mixDurationMs,mixPlan.incomingStartRate,1f,common=mixPlan.profile?.commonTempo==true).toLong()} incomingAdvanced=${incoming.currentPosition - mixIncomingStartPositionMs}")
