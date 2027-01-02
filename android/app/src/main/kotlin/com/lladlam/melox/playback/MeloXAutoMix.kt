@@ -70,6 +70,7 @@ data class MeloXAutoMixSettings(
     val minimumConfidence: Double = DEFAULT_MINIMUM_CONFIDENCE,
     val analyzeStreaming: Boolean = true,
     val smartQueueAnalysisLimit: Int = 60,
+    val queueStyle: QueueStyle = QueueStyle.Natural,
     val fallback: MeloXAutoMixFallback = MeloXAutoMixFallback.Crossfade,
 ) {
     companion object {
@@ -105,6 +106,7 @@ data class MeloXAutoMixSettings(
                 skipQuietOpening = prefs.getBoolean("automix_skip_quiet_opening", true),
                 minimumConfidence = readConfidence(prefs::getFloat),
                 analyzeStreaming = prefs.getBoolean("automix_analyze_streaming", true),
+                queueStyle = enumValue("automix_queue_style", QueueStyle.Natural, QueueStyle.entries.toTypedArray()),
                 smartQueueAnalysisLimit = analysisLimit(prefs.getInt("automix_smart_queue_analysis_limit", 60)),
                 fallback = enumValue("automix_fallback", MeloXAutoMixFallback.Crossfade, MeloXAutoMixFallback.entries.toTypedArray()),
             )

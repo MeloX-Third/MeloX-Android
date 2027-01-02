@@ -57,6 +57,7 @@ class MeloXAudioAnalysisStore(context: Context) {
 }
 
 private fun MeloXAutoMixTrackAnalysis.toJson(): JSONObject = JSONObject().apply {
+    tonalKey?.let { put("tonalKey", it) }
     put("durationMs", durationMs)
     // Optional extension: keep v3 keys so upgrades never force another full stream fetch.
     put("silentLeadMs", silentLeadMs)
@@ -102,6 +103,7 @@ private fun JSONObject.toAnalysis(): MeloXAutoMixTrackAnalysis {
     }
     val powers = optJSONArray("kPower100ms")
     return MeloXAutoMixTrackAnalysis(
+        tonalKey = optInt("tonalKey", -1).takeIf { it in 0..23 },
         silentLeadMs = optLong("silentLeadMs", 0L).coerceIn(0L, 2_000L),
         blockPowers = FloatArray(powers?.length() ?: 0) { i -> powers?.optDouble(i, 0.0)?.toFloat() ?: 0f },
         bpm = optDouble("bpm"),

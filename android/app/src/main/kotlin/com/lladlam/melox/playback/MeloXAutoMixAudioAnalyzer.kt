@@ -48,6 +48,7 @@ data class MeloXAutoMixTrackAnalysis(
     val durationMs: Long = lastAudibleMs,
     val blockPowers: FloatArray = floatArrayOf(),
     val silentLeadMs: Long = 0L,
+    val tonalKey: Int? = null,
 ) {
     fun frameAt(timeMs: Long): MeloXAutoMixFrame? {
         if (frames.isEmpty()) return null
@@ -398,6 +399,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
             val last = frames.lastOrNull { it.energy >= .035f }?.let { min(it.timeMs + 20, durationMs) } ?: durationMs
             val bpmWeight = segments.sumOf { it.frames.size * (.25 + it.confidence * .75) }
             return MeloXAutoMixTrackAnalysis(
+                tonalKey = estimateQueueKey(DoubleArray(12) { i -> segments.sumOf { it.chroma[i] } }),
                 bpm = segments.sumOf { it.bpm * it.frames.size * (.25 + it.confidence * .75) } / bpmWeight,
                 confidence = segments.sumOf { it.confidence * it.frames.size } / frames.size,
                 firstAudibleMs = first,
