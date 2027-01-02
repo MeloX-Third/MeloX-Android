@@ -502,7 +502,7 @@ class PyncmdPlaybackResolver(
          */
         private const val FAILURE_COOLDOWN_MS = 120_000L
 
-        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder().apply { com.lladlam.melox.core.network.MeloXProxy.configure(this) }
             .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)

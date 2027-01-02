@@ -59,7 +59,17 @@ class SpotifyLibrespotPlayback private constructor(
                 check(!credentialsFile.exists() || credentialsFile.delete())
                 runCatching { playbackCacheDir.listFiles()?.forEach(File::deleteRecursively) }
             }
-            val config = Session.Configuration.Builder()
+            val routing = com.lladlam.melox.core.network.MeloXProxy
+            routing.checkBinding()
+            val route = routing.policy
+            val config = Session.Configuration.Builder().apply {
+                if (route.custom && route.routed("spotify.com")) {
+                    setProxyEnabled(true)
+                    setProxyType(route.type)
+                    setProxyAddress(route.host)
+                    setProxyPort(route.port)
+                }
+            }
                 .setCacheEnabled(true).setCacheDir(credentialsDir)
                 .setStoreCredentials(true).setStoredCredentialsFile(credentialsFile).build()
             val builder = Session.Builder(config).setDeviceType(Connect.DeviceType.SMARTPHONE)

@@ -82,7 +82,7 @@ internal class PluginCatalogHttps(
         check(active()) { "CANCELLED" }
         val request = plan(query, body, identity)
         val sent = java.util.concurrent.atomic.AtomicBoolean(false)
-        val client = OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+        val client = OkHttpClient.Builder().apply { com.lladlam.melox.core.network.MeloXProxy.configure(this, guarded = true) }.proxy(Proxy.NO_PROXY)
             .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
             .callTimeout(5, TimeUnit.SECONDS).dns(PluginPublicDns(setOf(target.host)))
             .addNetworkInterceptor { chain ->

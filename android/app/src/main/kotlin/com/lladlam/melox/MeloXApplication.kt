@@ -28,6 +28,7 @@ class MeloXApplication : Application() {
         //    缺方法定义。需要小米适配时再连同 b67a94c 一起合。
         MeloXCrashStore.install(this)
         MusicQualityRuntime.selected = MeloXNetworkQualityPolicy.effectiveQuality(this)
+        com.lladlam.melox.core.network.MeloXProxy.install(this)
         MeloXHttpClient.initialize(this)
         // ★ 网易云设备档案：全 App 唯一、持久、自洽的客户端指纹。
         //   修复前各网络客户端各自 randomHex(26) 生成 deviceId，每次启动全部重随机

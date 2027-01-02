@@ -10,7 +10,7 @@ import okhttp3.Dns
 internal class PluginPublicDns(
     private val domains: Set<String>,
     private val suffixes: Set<String> = emptySet(),
-    private val resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
+    private val resolve: (String) -> List<InetAddress> = { com.lladlam.melox.core.network.MeloXProxy.resolve(it) },
 ) : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
         require(matches(hostname, domains, suffixes)) { "PERMISSION_DENIED" }

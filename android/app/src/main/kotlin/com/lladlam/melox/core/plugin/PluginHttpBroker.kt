@@ -49,7 +49,7 @@ class PluginHttpBroker internal constructor(
     private val requests = AtomicInteger()
     private val calls = java.util.concurrent.ConcurrentHashMap.newKeySet<Call>()
     @Volatile private var closed = false
-    private val baseClient = OkHttpClient.Builder()
+    private val baseClient = OkHttpClient.Builder().apply { com.lladlam.melox.core.network.MeloXProxy.configure(this, guarded = true) }
         .proxy(Proxy.NO_PROXY)
         .followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false)

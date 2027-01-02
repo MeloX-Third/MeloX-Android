@@ -43,7 +43,7 @@ object MeloXSharedLyrics {
      * 歌词是长尾请求，不能走 [com.lladlam.melox.core.network.MeloXHttpClient.shared]——
      * 那里 20 秒 callTimeout 会连累别的请求；这里独立、超时更短，失败就当没有。
      */
-    private val client = OkHttpClient.Builder()
+    private val client = OkHttpClient.Builder().apply { com.lladlam.melox.core.network.MeloXProxy.configure(this) }
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
         .callTimeout(8, TimeUnit.SECONDS)

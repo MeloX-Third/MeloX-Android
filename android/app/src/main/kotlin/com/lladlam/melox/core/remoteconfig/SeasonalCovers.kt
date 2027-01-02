@@ -67,7 +67,7 @@ internal object SeasonalCovers {
     private const val MaxBytes = 3 * 1024 * 1024
     private val writer = Mutex()
     private val http by lazy {
-        OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        OkHttpClient.Builder().apply { com.lladlam.melox.core.network.MeloXProxy.configure(this) }.followRedirects(false).followSslRedirects(false)
             .callTimeout(15, TimeUnit.SECONDS).build()
     }
 

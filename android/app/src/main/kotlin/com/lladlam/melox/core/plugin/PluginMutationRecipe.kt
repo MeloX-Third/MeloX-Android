@@ -89,7 +89,7 @@ internal object PluginMutationRecipe {
     }
     private fun exchange(request:Request,current:()->Boolean):JSONObject {
         val guard=ExchangeGuard(request)
-        val client=OkHttpClient.Builder().proxy(Proxy.NO_PROXY).dns(PluginPublicDns(setOf(request.url.host)))
+        val client=OkHttpClient.Builder().apply { com.lladlam.melox.core.network.MeloXProxy.configure(this, guarded = true) }.proxy(Proxy.NO_PROXY).dns(PluginPublicDns(setOf(request.url.host)))
             .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).callTimeout(5,TimeUnit.SECONDS)
             .addNetworkInterceptor {chain ->
                 guard.checkWire(chain.request(),current)

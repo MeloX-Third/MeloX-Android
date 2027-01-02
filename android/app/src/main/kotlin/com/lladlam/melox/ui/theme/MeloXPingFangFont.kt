@@ -81,7 +81,7 @@ internal object MeloXPingFangFont {
      * 字体是单个 11 MB 的长下载，绝不能走 [com.lladlam.melox.core.network.MeloXHttpClient.shared]
      * —— 那个 client 有 20 秒 callTimeout，弱网下必然在读到一半时被判超时。
      */
-    private val client = OkHttpClient.Builder()
+    private val client = OkHttpClient.Builder().apply { com.lladlam.melox.core.network.MeloXProxy.configure(this) }
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)

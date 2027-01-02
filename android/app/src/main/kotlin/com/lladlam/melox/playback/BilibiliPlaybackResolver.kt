@@ -751,7 +751,7 @@ class BilibiliPlaybackResolver(
         internal fun primaryArtist(value: String): String =
             value.split(Regex("\\s*(?:/|、|，|,|&)\\s*")).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
 
-        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder().apply { com.lladlam.melox.core.network.MeloXProxy.configure(this) }
             .connectTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
