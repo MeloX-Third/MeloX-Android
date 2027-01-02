@@ -1,0 +1,4 @@
+<resources>
+    <string name="floating_single">单句歌词页</string>
+    <string name="floating_single_note">只显示当前一句，沿用歌词页的逐字高亮、封面背景、翻译和音译设置。</string>
+</resources>

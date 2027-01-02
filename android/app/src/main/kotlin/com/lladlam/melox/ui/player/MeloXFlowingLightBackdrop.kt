@@ -197,9 +197,10 @@ internal fun MeloXLyricsArtworkBackdrop(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
     planeOverride: Int? = null,
+    overlayVisible: Boolean = false,
 ) {
     val context = LocalContext.current
-    val appInForeground = MeloXAppVisibility.isForeground
+    val appInForeground = overlayVisible || MeloXAppVisibility.isForeground
     val quality = MeloXSettingsRuntime.lyricRenderingQuality
     val basePlaneCount = when (quality) {
         MeloXLyricsRenderingQuality.Low -> 1
@@ -389,9 +390,10 @@ internal fun MeloXFlowingLightBackdrop(
      * the real transition instead of a fixed timer.
      */
     mixProgress: () -> Float = { 0f },
+    overlayVisible: Boolean = false,
 ) {
     val context = LocalContext.current
-    val appInForeground = MeloXAppVisibility.isForeground
+    val appInForeground = overlayVisible || MeloXAppVisibility.isForeground
     var targetPalette by remember { mutableStateOf(ArtworkDynamicPalette.Fallback) }
     // AutoMix transition: both covers are on screen, so the background can be
     // pushed to its most saturated / fastest state. The weight follows the real
@@ -744,7 +746,7 @@ internal fun MeloXFlowingLightBackdrop(
             if (!backdropAnimated) {
                 val fadingNow = paletteFadeStartNanos != 0L &&
                     System.nanoTime() - paletteFadeStartNanos < PaletteFadeNanos
-                if (hasRendered && (!fadingNow || !MeloXAppVisibility.isForeground)) {
+                if (hasRendered && (!fadingNow || !overlayVisible && !MeloXAppVisibility.isForeground)) {
                     delay(250L)
                     continue
                 }
@@ -759,7 +761,7 @@ internal fun MeloXFlowingLightBackdrop(
             if (frameNanos - dLastLog > 1_000_000_000L) {
                 dLastLog = frameNanos
             }
-            if (!MeloXAppVisibility.isForeground) { dForeground++; continue }
+            if (!overlayVisible && !MeloXAppVisibility.isForeground) { dForeground++; continue }
             // ★★ 2026-11-10 用户定案：动画期间背景**完全静止**（不是降频）。
             //   卡片展开 / 迷你栏开合 / 页切 / 转屏期间，位图一帧都不写 ——
             //   把整条渲染预算让给 morph（此前降频到 12fps 仍每 84ms 重写一次，

@@ -1800,7 +1800,13 @@ private fun FloatingLyricsSettings(context: android.content.Context) {
                 )
             }
         }
-        MeloXSettingsDropdown(
+        var single by remember { mutableStateOf(MeloXSettingsPreferences.boolean(context, "floating_single_line", false)) }
+        SettingsExternalToggleRow(title = stringResource(R.string.floating_single), value = single,
+            note = stringResource(R.string.floating_single_note), grouped = true) {
+            single = it
+            MeloXSettingsPreferences.setBoolean(context, "floating_single_line", it)
+        }
+        if (!single) MeloXSettingsDropdown(
             title = stringResource(R.string.settings_floating_secondary),
             selected = MeloXSettingsRuntime.floatingSecondaryMode,
             items = listOf(
@@ -1821,7 +1827,7 @@ private fun FloatingLyricsSettings(context: android.content.Context) {
             listOf(14, 16, 18, 20, 24, 28),
             grouped = true,
         ) { "$it sp" }
-        SettingsToggleRow(context, stringResource(R.string.settings_floating_contrast), "floating_lyrics_high_contrast", true, stringResource(R.string.settings_floating_contrast_note), grouped = true)
+        if (!single) SettingsToggleRow(context, stringResource(R.string.settings_floating_contrast), "floating_lyrics_high_contrast", true, stringResource(R.string.settings_floating_contrast_note), grouped = true)
     }
 }
 

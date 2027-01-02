@@ -2004,7 +2004,7 @@ internal fun lyricHaloGain(glow: Float, strength: Float, setting: Float): Float 
     (glow * strength * setting).coerceIn(0f, 1f) * .75f
 
 @Composable
-private fun MeloXUpstreamLyricLine(
+internal fun MeloXUpstreamLyricLine(
     line: LyricLine,
     playbackTimeProvider: () -> Long,
     sungColor: Color = Color.White,

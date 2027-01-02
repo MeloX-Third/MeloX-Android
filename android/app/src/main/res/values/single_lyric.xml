@@ -1,0 +1,4 @@
+<resources>
+    <string name="floating_single">Single-line lyrics page</string>
+    <string name="floating_single_note">Show only the current lyric with the player’s word highlighting, artwork, translation and romanization settings.</string>
+</resources>

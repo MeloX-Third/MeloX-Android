@@ -1,5 +1,8 @@
 package com.lladlam.melox.platform.floating
 
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.ComposeView
+import com.lladlam.melox.ui.player.MeloXSingleLineLyrics
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -53,7 +56,21 @@ class MeloXFloatingLyricsService : Service() {
     private var overlay: View? = null
     private var primaryText: TextView? = null
     private var secondaryText: TextView? = null
-    private var lyrics: LyricsDocument? = null
+    private var lyrics by mutableStateOf<LyricsDocument?>(null)
+    private var singleOwner: SingleLineOverlay? = null
+    private var cardTitle by mutableStateOf("")
+    private var cardArtwork by mutableStateOf<String?>(null)
+    private var cardPlaying by mutableStateOf(false)
+    private val cardPosition = mutableLongStateOf(0L)
+    private val readCardPosition: () -> Long = { cardPosition.longValue }
+    private val styleListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if ((key == "floating_single_line" || key == "floating_lyrics_font_size") && overlay != null) {
+            val old = overlay?.layoutParams as? WindowManager.LayoutParams
+            removeOverlay()
+            if (Settings.canDrawOverlays(this)) createOverlay(old) else stopSelf()
+            lastIndex = Int.MIN_VALUE
+        }
+    }
     private var lyricsMediaId: String? = null
     private var lyricsJob: Job? = null
     private var lastIndex = Int.MIN_VALUE
@@ -97,9 +114,11 @@ class MeloXFloatingLyricsService : Service() {
             stopSelf()
             return
         }
+        MeloXSettingsPreferences.initialize(this)
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
         createOverlay()
+        MeloXSettingsPreferences.registerChangeListener(this, styleListener)
         connectPlayer()
         handler.post(ticker)
     }
@@ -149,6 +168,10 @@ class MeloXFloatingLyricsService : Service() {
         secondaryText?.text = ""
         lyricsJob?.cancel()
         val metadata = item.mediaMetadata
+        cardTitle = metadata.extras?.getString("melox.system.original_title") ?: metadata.title?.toString().orEmpty()
+        cardArtwork = metadata.artworkUri?.toString() ?: metadata.extras?.getString(PlaybackTrackIdentity.ArtworkExtra)
+        cardPosition.longValue = controller?.currentPosition ?: 0L
+        val songTitle = cardTitle
         val durationMs = metadata.durationMs?.takeIf { it > 0L }
             ?: controller?.duration?.takeIf { it != androidx.media3.common.C.TIME_UNSET && it > 0L }
             ?: 0L
@@ -161,15 +184,21 @@ class MeloXFloatingLyricsService : Service() {
                     MeloXProviderLyricsLoader.load(
                         context = this@MeloXFloatingLyricsService,
                         mediaId = mediaId,
-                        title = metadata.title?.toString().orEmpty(),
+                        title = songTitle,
                         artist = metadata.artist?.toString().orEmpty(),
                         album = metadata.albumTitle?.toString().orEmpty(),
                         artworkUrl = metadata.artworkUri?.toString(),
                         durationMs = durationMs,
+                        onUpgrade = { upgraded ->
+                            if (lyricsMediaId == mediaId && overlay != null) {
+                                lyrics = upgraded
+                                lastIndex = Int.MIN_VALUE
+                            }
+                        },
                     )
                 }.getOrNull()
             }
-            if (lyricsMediaId == mediaId) lyrics = document
+            if (lyricsMediaId == mediaId && lyrics == null) lyrics = document
         }
     }
 
@@ -177,6 +206,7 @@ class MeloXFloatingLyricsService : Service() {
         lyricsJob?.cancel()
         lyricsJob = null
         lyricsMediaId = null
+        cardArtwork = null; cardTitle = ""; cardPlaying = false
         lyrics = null
         lastIndex = Int.MIN_VALUE
         primaryText?.text = ""
@@ -185,6 +215,11 @@ class MeloXFloatingLyricsService : Service() {
 
     private fun updateText(): Long {
         val player = controller ?: return 250L
+        if (singleOwner != null) {
+            cardPlaying = player.isPlaying
+            cardPosition.longValue = player.currentPosition
+            return if (cardPlaying && lyrics != null) 16L else 250L
+        }
         val document = lyrics ?: return 250L
         val advance = MeloXSettingsPreferences.int(this, "lyrics_advance_ms", 0).toLong()
         if (player.isPlaying) {
@@ -228,7 +263,13 @@ class MeloXFloatingLyricsService : Service() {
         return nextEvent?.minus(safePosition)?.coerceIn(16L, 500L) ?: 250L
     }
 
-    private fun createOverlay() {
+    private fun removeOverlay() {
+        overlay?.let { runCatching { windowManager?.removeView(it) } }
+        singleOwner?.dispose(); singleOwner = null
+        overlay = null; primaryText = null; secondaryText = null
+    }
+
+    private fun createOverlay(previous: WindowManager.LayoutParams? = null) {
         val manager = getSystemService(WindowManager::class.java)
         windowManager = manager
         val density = resources.displayMetrics.density
@@ -243,7 +284,9 @@ class MeloXFloatingLyricsService : Service() {
         // "No background" mode: render bare lyric text with no rounded box or border —
         // the QQ-Music-style status-bar look (lyrics-only, overlaid directly on the bar).
         val noBackground = MeloXSettingsPreferences.boolean(this, "floating_lyrics_no_background", false)
-        val container = LinearLayout(this).apply {
+        val container = object : LinearLayout(this@MeloXFloatingLyricsService) {
+            override fun onInterceptTouchEvent(event: MotionEvent): Boolean = singleOwner != null
+        }.apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             if (noBackground) {
@@ -277,6 +320,15 @@ class MeloXFloatingLyricsService : Service() {
         }
         container.addView(primaryText, LinearLayout.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT))
         container.addView(secondaryText, LinearLayout.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply { topMargin = (3 * density).toInt() })
+        if (MeloXSettingsPreferences.boolean(this, "floating_single_line", false)) {
+            container.removeAllViews()
+            primaryText = null; secondaryText = null
+            container.setPadding(0, 0, 0, 0); container.background = null
+            singleOwner = SingleLineOverlay().also { it.attach(container) }
+            container.addView(ComposeView(this).apply {
+                setContent { MeloXSingleLineLyrics(lyrics, cardArtwork, cardTitle, fontSize, cardPlaying, readCardPosition) }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
         val clickPause = MeloXSettingsPreferences.boolean(this, "floating_lyrics_click_pause", false)
         if (clickPause) {
             // Tap the lyric bar to toggle play/pause. Drag still works: makeDraggable only
@@ -299,6 +351,11 @@ class MeloXFloatingLyricsService : Service() {
             // Docking height below the status bar; user can still drag from here.
             y = (MeloXSettingsPreferences.float(this@MeloXFloatingLyricsService, "floating_lyrics_y_offset", 110f).coerceIn(0f, 400f).toInt() * density).toInt()
         }
+        if (singleOwner != null) {
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+            params.width = minOf(params.width, (resources.displayMetrics.widthPixels - 36 * density).toInt().coerceAtLeast(1))
+        }
+        previous?.let { params.x = it.x; params.y = it.y }
         makeDraggable(container, params)
         manager.addView(container, params)
         overlay = container
@@ -337,9 +394,12 @@ class MeloXFloatingLyricsService : Service() {
         var startY = 0
         var touchX = 0f
         var touchY = 0f
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var dragged = false
         view.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    dragged = false
                     startX = params.x
                     startY = params.y
                     touchX = event.rawX
@@ -347,13 +407,15 @@ class MeloXFloatingLyricsService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (!dragged && kotlin.math.hypot(event.rawX - touchX, event.rawY - touchY) < slop) return@setOnTouchListener true
+                    dragged = true
                     params.x = startX + (event.rawX - touchX).toInt()
                     params.y = startY + (event.rawY - touchY).toInt()
                     windowManager?.updateViewLayout(view, params)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    view.performClick()
+                    if (!dragged) view.performClick()
                     true
                 }
                 else -> false
@@ -406,8 +468,8 @@ class MeloXFloatingLyricsService : Service() {
         controller?.removeListener(listener)
         controller?.release()
         controller = null
-        overlay?.let { runCatching { windowManager?.removeView(it) } }
-        overlay = null
+        MeloXSettingsPreferences.unregisterChangeListener(this, styleListener)
+        removeOverlay()
         scope.cancel()
         super.onDestroy()
     }
