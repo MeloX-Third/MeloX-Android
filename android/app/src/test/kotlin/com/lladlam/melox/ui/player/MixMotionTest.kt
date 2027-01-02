@@ -38,3 +38,12 @@ class MixMotionTest {
         }
     }
 }
+
+class TransitionAnimationPolicyTest {
+    @Test fun transitionUiIsForcedOnEvenWithoutUserPreference() {
+        assertTrue(com.lladlam.melox.ui.settings.MeloXSettingsRuntime.transitionUiEnabled)
+        val source = java.io.File("src/main/kotlin/com/lladlam/melox/ui/settings/MeloXSettingsPreferences.kt").readText()
+        assertTrue(source.contains("val transitionUiEnabled: Boolean get() = true"))
+        assertTrue(!source.contains("transition_ui_enabled"))
+    }
+}

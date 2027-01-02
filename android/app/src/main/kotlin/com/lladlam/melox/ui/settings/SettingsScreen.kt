@@ -2325,14 +2325,6 @@ private fun AutoMixSettings(context: android.content.Context) {
             autoMixEnabled = it
             MeloXPlaybackModePreferences.setAutoMix(context, it)
         }
-        SettingsExternalToggleRow(
-            title = stringResource(R.string.settings_transition_animation),
-            value = MeloXSettingsRuntime.transitionUiEnabled,
-            grouped = true,
-        ) { enabled ->
-            MeloXSettingsPreferences.setBoolean(context, "transition_ui_enabled", enabled)
-            MeloXSettingsRuntime.transitionUiEnabled = enabled
-        }
     }
     if (autoMixEnabled) {
         Spacer(Modifier.height(10.dp))

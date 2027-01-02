@@ -607,8 +607,8 @@ object MeloXSettingsRuntime {
     val lyricSystemFontEnabled: Boolean get() = MeloXFontPolicy.usesSystemLyricFont(systemFontScope)
     var smartQueueEnabled by mutableStateOf(false)
         internal set
-    var transitionUiEnabled by mutableStateOf(false)
-        internal set
+    /** AutoMix and artwork transitions are always enabled. */
+    val transitionUiEnabled: Boolean get() = true
     var playlistSearchBarHidden by mutableStateOf(false)
         internal set
     var playlistShowArtwork by mutableStateOf(false)
@@ -767,7 +767,6 @@ object MeloXSettingsRuntime {
         showPlayerQualityTip = MeloXSettingsPreferences.boolean(app, "player_show_quality_tip", true)
         systemFontScope = readFontScope(app)
         smartQueueEnabled = MeloXPlaybackModePreferences.smartQueue(app)
-        transitionUiEnabled = MeloXSettingsPreferences.boolean(app, "transition_ui_enabled", false)
         playlistSearchBarHidden = MeloXSettingsPreferences.boolean(app, "library_playlist_search_hidden", false)
         playlistShowArtwork = MeloXSettingsPreferences.boolean(app, "library_playlist_show_artwork", false)
         showLyricTranslation = MeloXSettingsPreferences.boolean(app, "lyrics_translation", true)
