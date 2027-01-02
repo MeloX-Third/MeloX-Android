@@ -707,6 +707,44 @@ class MeloXAutoMixTest {
         assertTrue(latch.update(3000,.95,g,true,false))
     }
 
+    @Test fun mixClockMissedPauseStopsIncomingBeforeNextTick() {
+        val policy = MeloXAutoMixTransportPolicy
+        // Either signal can arrive first, including suppression with playWhenReady still true.
+        for ((ready, playing) in listOf(false to true, false to false, true to false)) {
+            assertEquals(MixClockAction.Freeze, policy.reconcile(ready, playing, false, true))
+            assertEquals(MixClockAction.Hold, policy.reconcile(ready, playing, true, false))
+        }
+    }
+
+    @Test fun mixClockIncomingRestartWhileFrozenIsStoppedAgain() {
+        val policy = MeloXAutoMixTransportPolicy
+        assertEquals(MixClockAction.RePause, policy.reconcile(false, false, true, true))
+        assertEquals(MixClockAction.RePause, policy.reconcile(true, false, true, true))
+        assertEquals(MixClockAction.Hold, policy.reconcile(false, false, true, false))
+    }
+
+    @Test fun mixClockFifteenSecondPauseAndBufferingResumeOnlyOnce() {
+        var incomingMs = 7920L + 4108L
+        var running = true
+        var frozen = false
+        var resumes = 0
+        fun tick(ready: Boolean, playing: Boolean) {
+            when (MeloXAutoMixTransportPolicy.reconcile(ready, playing, frozen, running)) {
+                MixClockAction.Freeze -> { frozen = true; running = false }
+                MixClockAction.RePause -> running = false
+                MixClockAction.Resume -> { frozen = false; running = true; resumes++ }
+                MixClockAction.Hold -> Unit
+            }
+            if (running) incomingMs += 20
+        }
+        repeat(750) { tick(false, false) }
+        tick(true, false)
+        assertEquals(12028L, incomingMs)
+        repeat(2) { tick(true, true) }
+        assertEquals(1, resumes)
+        assertEquals(12068L, incomingMs)
+    }
+
     @Test fun overlapSkipsHaveTheSameMeaningWhilePausedAndPlaying() {
         for (playing in listOf(false, true)) {
             fun action(command: Int, started: Boolean = true) =
