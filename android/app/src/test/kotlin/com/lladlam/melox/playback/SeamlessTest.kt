@@ -167,4 +167,72 @@ class SeamlessTest {
         assertEquals(0,SeamSearch.shortlist(a,legacy).first().harmonicSlices)
         assertEquals(5,SeamSearch.shortlist(a,a).first().harmonicSlices)
     }
+    @Test fun stableThreeWindowCalibration() {
+        val s=SeamStartup()
+        s.observe(3,0,312,true,310)
+        assertEquals(75L,s.lead(3))
+        s.observe(3,72,238,true,239)
+        assertEquals(138L,s.lead(3))
+        repeat(8) {
+            val advance=s.lead(3)
+            s.observe(3,advance,310-advance,true,311-advance)
+        }
+        assertTrue(s.lead(3) in 305L..315L)
+        assertEquals(0L,s.lead(1))
+        val unsteady=SeamStartup()
+        repeat(10) { unsteady.observe(2,0,310,true,80) }
+        assertTrue(unsteady.lead(2)<=160L)
+    }
+    @Test fun clockSamplesRejectDriftAndMissingWindows() {
+        val samples=SeamClockSamples()
+        samples.sample(.23,309);samples.sample(.51,320)
+        assertNull(samples.stable())
+        samples.sample(.74,311)
+        assertEquals(311L,samples.stable())
+        val stalled=SeamClockSamples()
+        stalled.sample(.23,70);stalled.sample(.5,178);stalled.sample(.75,310)
+        assertNull(stalled.stable())
+    }
+    @Test fun boundedPcmFeedback() {
+        val balance=SeamBalance()
+        val g=MeloXAutoMixEnvelope.Gains(.6f,.6f)
+        repeat(80) {
+            val result=balance.apply(it*20L,.5,g,.01,.01)
+            assertTrue(result.incoming in .6f.. .655f)
+            assertTrue(result.incoming*result.incoming+result.outgoing*result.outgoing<=1.00001f)
+        }
+        assertTrue(balance.peak in 70..75)
+        assertEquals(g,balance.apply(1700,1.0,g,.02,.01))
+        assertEquals(g,balance.apply(1800,.5,g,null,null))
+        assertEquals(g,balance.apply(1900,.5,g,0.0,0.0))
+        assertFalse(sharedPower(.01,.01,.0001,.009))
+        assertTrue(sharedPower(.01,.01,.0002,.009))
+    }
+    @Test fun directedPreviewSurvivesReloadButNotCorruption() {
+        val dir=Files.createTempDirectory("edges").toFile()
+        try {
+            val file=dir.resolve("preview.edges")
+            val g=SeamGraph(file)
+            val a=SeamGraph.fingerprint(track().seamMap())
+            val b=SeamGraph.fingerprint(track().copy(localSpectrum=emptyList()).seamMap())
+            assertNotEquals(a,b)
+            g.score(a,b) { .87 };g.score(b,a) { .21 };g.flush()
+            val reopened=SeamGraph(file)
+            assertEquals(.87,reopened.score(a,b) { error("miss") }!!,.0001)
+            assertEquals(.21,reopened.score(b,a) { error("miss") }!!,.0001)
+            file.writeBytes(file.readBytes().apply { this[12]=(this[12]+1).toByte() })
+            assertEquals(0,SeamGraph(file).size)
+            repeat(5000) { g.score(it.toLong(),b) { .5 } }
+            assertEquals(4096,g.size)
+        } finally { dir.deleteRecursively() }
+    }
+    @Test fun deepPlanningOnlyWithBudget() = runBlocking {
+        val a=track(); val map=a.seamMap()
+        val tracks=(0..70).map { a.queueTrack(it.toString()) }
+        val q=SeamQueue()
+        suspend fun run(constrained: Boolean): List<String> = q.path(tracks,settings,0,32,1000,
+            { map },{ a },{ emptyList() },{ println(it) },constrained)
+        assertEquals(6,run(false).distinct().size)
+        assertEquals(4,run(true).distinct().size)
+    }
 }
