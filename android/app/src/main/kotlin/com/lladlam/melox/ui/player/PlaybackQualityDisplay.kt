@@ -27,7 +27,12 @@ internal data class PlaybackTrackAudio(
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun Player.selectedAudio(): PlaybackTrackAudio? {
     if (!isCommandAvailable(Player.COMMAND_GET_TRACKS)) return null
-    for (group in currentTracks.groups) {
+    return currentTracks.selectedAudio()
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun androidx.media3.common.Tracks.selectedAudio(): PlaybackTrackAudio? {
+    for (group in groups) {
         if (group.type != C.TRACK_TYPE_AUDIO) continue
         for (index in 0 until group.length) {
             if (!group.isTrackSelected(index)) continue

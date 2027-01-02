@@ -458,12 +458,9 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
-            // Media3 会先于 AutoMix 视觉交接切换当前条目，收到切歌事件时立即更新封面。
-            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) &&
-                MeloXAutoMixTransitionRuntime.active && !MeloXAutoMixTransitionRuntime.handedOff
-            ) {
-                MeloXAutoMixTransitionRuntime.handoff()
-            }
+            // Only the service can commit a deck handoff. A timeline event can
+            // still describe the outgoing player, or even an unrelated seek.
+            if (player !== controller) return
             val queueDirty = events.contains(Player.EVENT_TIMELINE_CHANGED) ||
                 events.contains(Player.EVENT_MEDIA_METADATA_CHANGED)
             // ⚠⚠⚠ 2026-10-16 修「队列页点模式键后立刻退出会卡住」：随机播放的一次开关会
@@ -477,8 +474,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
             refresh(rebuildQueue = false)
             if (queueDirty) scheduleQueueRebuild(player)
             // 🔴 2026-12-09：Player 事件直驱迷你栏可见性（对齐 meilox EVENT_MEDIA_ITEM_TRANSITION）。
-            //   用 player.currentMediaItem 真值，不走 hasMedia 重组链。
-            onPlaybackVisibilityChanged?.invoke(player.currentMediaItem != null)
+            onPlaybackVisibilityChanged?.invoke(hasMedia)
         }
     }
 
@@ -493,7 +489,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         controllerReady = true
         // 🔴 2026-12-09：controller 绑定首帧即同步一次（对齐 meilox DisposableEffect 里的
         //   syncPlayerVisibility() 立即调用），让冷启动时已恢复的队列在最早时机弹出。
-        onPlaybackVisibilityChanged?.invoke(newController.currentMediaItem != null)
+        onPlaybackVisibilityChanged?.invoke(hasMedia)
     }
 
     internal fun unbind(releaseController: Boolean = true) {
@@ -522,9 +518,13 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
                 ?.takeIf(String::isNotBlank)
     }
 
+    private fun promotedSnapshot(player: Player) = if (DlnaSession.active) null else
+        MeloXPlaybackService.promotedSnapshot(player.currentMediaItem?.mediaId, player.currentMediaItemIndex)
+
     internal fun refresh(rebuildQueue: Boolean = false) {
         val player = controller ?: return
-        val item = player.currentMediaItem
+        val promoted = promotedSnapshot(player)
+        val item = promoted?.item ?: player.currentMediaItem
         if (item == null) {
             // MediaSession.setPlayer() briefly exposes an empty controller while
             // AutoMix promotes the already-playing incoming deck. Clearing the UI
@@ -554,13 +554,13 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         //   ⇒ 修法：**以当前 media item 自己的 metadata 为准**（同一拍内自洽），
         //     只在它为空时才回退到 player 级。稳态下两者本就相同 ⇒ 行为不变。
         val metadata = item.mediaMetadata.takeUnless { it == MediaMetadata.EMPTY }
-            ?: player.mediaMetadata
+            ?: if (promoted != null) item.mediaMetadata else player.mediaMetadata
         val itemExtras = item.mediaMetadata.extras
         val extras = metadata.extras ?: itemExtras
         val providerSource = PlaybackTrackIdentity.fromMediaItem(item)?.sourceId?.builtIn
 
         originalQueueIndex = itemExtras?.getInt(PlaybackCommands.QUEUE_ORIGINAL_INDEX_KEY, -1) ?: -1
-        val sameTrack = mediaId == item.mediaId
+        val sameTrack = mediaId == item.mediaId && (promoted == null || currentIndex == promoted.index)
         if (!sameTrack) {
             coverVideo = CoverVideoSession()
             pendingSeek = null
@@ -568,7 +568,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
             clockMismatchLogged = false
         }
         qualityEntryId = itemExtras?.getString(PlaybackCommands.QUEUE_ENTRY_ID_KEY)
-        trackAudio = player.selectedAudio()
+        trackAudio = if (promoted != null) promoted.tracks.selectedAudio() else player.selectedAudio()
         mediaId = item.mediaId
         val originalTitle = extras?.getString("melox.system.original_title")
         val originalArtist = extras?.getString("melox.system.original_artist")
@@ -589,14 +589,14 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         // A transient metadata refresh can omit artwork. Never carry it across a track boundary.
         artworkUrl = artworkUrlOf(item, metadata) ?: artworkUrl?.takeIf { sameTrack }
         // ★ 2026-10-26：下一首封面（仅供播放页预取，见 [nextArtworkUrl] 的 kdoc）。
-        val nextIndex = player.currentMediaItemIndex + 1
+        val nextIndex = (promoted?.index ?: player.currentMediaItemIndex) + 1
         nextArtworkUrl = if (nextIndex < player.mediaItemCount) {
             artworkUrlOf(player.getMediaItemAt(nextIndex))
         } else {
             null
         }
-        isPlaying = player.isPlaybackActiveForUi()
-        updateClock(player, item)
+        isPlaying = promoted?.playing ?: player.isPlaybackActiveForUi()
+        updateClock(player, item, promoted)
         // ⚠ 本地推荐记录**不在**这里落库了（2026-09-28 修「无音源的歌被记进历史」）：
         //   `refresh()` 在 `onMediaItemTransition` 的同批事件里就被调用，此时只说明
         //   「切过去了」，数据源还没打开 —— 一首无音源的 VIP 歌同样会走到这里，于是
@@ -605,9 +605,9 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         if (recordedMediaId != item.mediaId) {
             recordedCompletion = false
         }
-        hasPrevious = player.hasPreviousMediaItem()
-        hasNext = player.hasNextMediaItem()
-        currentIndex = player.currentMediaItemIndex
+        hasPrevious = promoted?.hasPrevious ?: player.hasPreviousMediaItem()
+        hasNext = promoted?.hasNext ?: player.hasNextMediaItem()
+        currentIndex = promoted?.index ?: player.currentMediaItemIndex
         repeatMode = player.repeatMode
         shuffleEnabled = MeloXPlaybackModePreferences.shuffle(appContext)
         autoplayEnabled = MeloXPlaybackModePreferences.autoplay(appContext)
@@ -663,7 +663,13 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
     }
 
     private var clockMismatchLogged = false
-    private fun updateClock(player: MediaController, item: androidx.media3.common.MediaItem) {
+    private fun updateClock(player: MediaController, item: MediaItem, promoted: MeloXPlaybackService.Companion.PromotedSnapshot?) {
+        if (promoted != null) {
+            positionMs = reconcilePosition(item.mediaId, promoted.position)
+            durationMs = stableSongDuration(promoted.duration, 0L, durationMs,
+                item.mediaMetadata.extras?.getLong(PlaybackTrackIdentity.DurationMsExtra, 0L) ?: 0L)
+            return
+        }
         val deck = if (DlnaSession.active) null else MeloXPlaybackService.deckClock(item.mediaId, player.currentMediaItemIndex)
         val reported = player.currentPosition
         if (!clockMismatchLogged && deck != null && pendingSeek == null && kotlin.math.abs(deck.position - reported) > 1200L) {
@@ -683,20 +689,21 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
      */
     internal fun refreshProgress() {
         val player = controller ?: return
-        val item = player.currentMediaItem ?: return
-        if (item.mediaId != mediaId) {
+        val promoted = promotedSnapshot(player)
+        val item = promoted?.item ?: player.currentMediaItem ?: return
+        if (item.mediaId != mediaId || (promoted?.index ?: player.currentMediaItemIndex) != currentIndex) {
             refresh()
             return
         }
-        isPlaying = player.isPlaybackActiveForUi()
-        updateClock(player, item)
+        isPlaying = promoted?.playing ?: player.isPlaybackActiveForUi()
+        updateClock(player, item, promoted)
         applyDlnaState()
         // 「播过这首」的落库点：**只在真的在播时**才记（无音源的歌 `isPlaying`
         // 恒 false，永远进不来 ⇒ 不会被算进本地推荐记录）。
         // recordPlayback() 内部会 readFeatures()（最多 2000 条 JSON 反序列化）→ 改 →
         // writeFeatures()（重新序列化 + prefs apply 全量重写 local_recommendation.xml），
         // 整段跑在主线程会卡 100~250ms ⇒ 一律挪到 IO 线程。
-        val currentMediaId = player.currentMediaItem?.mediaId
+        val currentMediaId: String? = item.mediaId
         if (isPlaying && recordedMediaId != currentMediaId) {
             recordedMediaId = currentMediaId
             val recordTitle = title
@@ -744,7 +751,7 @@ class MeloXPlaybackUiState internal constructor(private val appContext: Context)
         val runnable = Runnable {
             pendingMediaClearRunnable = null
             val active = controller
-            if (active === player && active.currentMediaItem == null) {
+            if (active === player && active.currentMediaItem == null && promotedSnapshot(active) == null) {
                 clearMediaState(active)
             } else {
                 refresh(rebuildQueue = true)
@@ -1590,6 +1597,9 @@ fun rememberMeloXPlaybackUiState(
         mixIncomingPosition,
         mixIncomingDuration,
     ) {
+        // Commit the actual song before dropping the visual preview, including
+        // when Compose skipped the entire exit animation in the background.
+        if (mixHandedOff || (!mixActive && state.isInTransition)) state.refresh()
         state.isInTransition = mixActive
         state.transitionProgress = mixProgress
         state.transitionHandedOff = mixHandedOff

@@ -69,7 +69,8 @@ object MeloXAutoMixTransitionRuntime {
         incomingDurationMs = durationMs.coerceAtLeast(0L)
     }
 
-    fun handoff() {
+    internal fun handoff(targetId: String?) {
+        leadId = targetId
         progress = 1f
         lyricLeadId = leadId
         frozen = false

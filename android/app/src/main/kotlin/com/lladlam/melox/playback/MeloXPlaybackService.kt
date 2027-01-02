@@ -128,6 +128,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     @Volatile private var player: ExoPlayer? = null
     private var incomingPlayer: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
+    private var promotedEntry: AutoMixHandoff? = null
     private lateinit var mediaSourceFactory: DefaultMediaSourceFactory
     private lateinit var mediaPrefetcher: MeloXMediaPrefetcher
     private lateinit var downloadStore: MeloXDownloadStore
@@ -676,6 +677,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             Separation.trackChanged(mediaItem?.mediaId)
             val activeDeck = player
+            promotedEntry?.let { entry ->
+                if (activeDeck?.currentMediaItemIndex != entry.targetIndex || mediaItem?.mediaId != entry.targetId) {
+                    promotedEntry = null
+                }
+            }
             if (PlaybackCommands.queueRequests.onQueueTransition(
                     playlistChanged = reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED,
                     missingItem = mediaItem == null,
@@ -3290,12 +3296,18 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         appliedAudioFocusPolicy = managesAudioFocus
         incoming.addListener(playerListener)
         val session = mediaSession ?: error("MediaSession unavailable during AutoMix handoff")
+        val handoff = preparedMixSourceId?.let { source ->
+            incoming.currentMediaItem?.let { target ->
+                AutoMixHandoff(source, incoming.currentMediaItemIndex - 1, target.mediaId, incoming.currentMediaItemIndex)
+            }
+        }
         if (session.player !== incoming) session.setPlayer(incoming)
         // Publish both deck references together. After this point cleanup must
         // not throw, otherwise recovery could mistake the promoted deck for the
         // standby player and stop the song that is already audible.
         synchronized(autoMixStateLock) {
             player = incoming
+            promotedEntry = handoff
             incomingPlayer = old
             mixFrozen = false
             autoMixRetrySourceId = null
@@ -3318,7 +3330,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         }
         audioOffloadAllowed = null
         syncAudioOffloadPolicy(incoming)
-        MeloXAutoMixTransitionRuntime.handoff()
+        MeloXAutoMixTransitionRuntime.handoff(incoming.currentMediaItem?.mediaId)
         runCatching { old.removeListener(playerListener) }
         runCatching { old.pause() }
         runCatching { old.stop() }
@@ -3327,7 +3339,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         runCatching { old.setHandleAudioBecomingNoisy(false) }
         runCatching { old.setPlaybackSpeed(1f) }
         runCatching { old.setDeckGain(0f) }
+        // The incoming deck selected its item before the playback listener was attached.
+        // There need not be a second onMediaItemTransition when the session adopts it.
         runCatching { applyLocalArtworkMetadata(incoming) }
+        runCatching { resetSystemLyrics(incoming.currentMediaItem) }
+            .onFailure { Log.w(TAG, "Unable to switch system lyrics at handoff", it) }
+        requestQueuePersist(force = true)
         incoming.currentMediaItem?.mediaId?.let(::scheduleSmartQueueNext)
     }
 
@@ -4119,6 +4136,26 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     companion object {
         private val playbackOwner = PlaybackServiceOwner(MeloXPlaybackService::releasePlayback)
+        internal data class PromotedSnapshot(
+            val item: MediaItem, val index: Int, val position: Long, val duration: Long,
+            val playing: Boolean, val hasPrevious: Boolean, val hasNext: Boolean,
+            val tracks: androidx.media3.common.Tracks,
+        )
+
+        internal fun promotedSnapshot(controllerId: String?, controllerIndex: Int): PromotedSnapshot? {
+            val service = playbackOwner.current ?: return null
+            val entry = service.promotedEntry ?: return null
+            val deck = service.player ?: return null
+            if (Looper.myLooper() != deck.applicationLooper || service.mediaSession?.player !== deck) return null
+            val item = deck.currentMediaItem ?: return null
+            val index = deck.currentMediaItemIndex
+            if (!entry.needsSnapshot(controllerId, controllerIndex, item.mediaId, index)) return null
+            return PromotedSnapshot(item, index, deck.currentPosition, deck.duration,
+                deck.playWhenReady && deck.playbackState != Player.STATE_ENDED &&
+                    deck.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+                deck.hasPreviousMediaItem(), deck.hasNextMediaItem(), deck.currentTracks)
+        }
+
         internal data class DeckClock(val position: Long, val duration: Long, val running: Boolean)
 
         // Main-thread snapshot only. Never return a player or use an outgoing deck
