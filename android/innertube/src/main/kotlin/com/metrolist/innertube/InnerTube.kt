@@ -164,6 +164,7 @@ class InnerTube(private val useDiskCache: Boolean = true) : java.io.Closeable {
                     )
                 )
                 
+                InnerTubeTransport.configure?.invoke(this)
                 // Apply proxy configuration
                 this@InnerTube.proxy?.let { proxyConfig ->
                     proxy(proxyConfig)
@@ -926,4 +927,9 @@ class InnerTube(private val useDiskCache: Boolean = true) : java.io.Closeable {
         }
 
 
+}
+
+/** Installed by the Android host before the first YouTube client is created. */
+object InnerTubeTransport {
+    @Volatile var configure: ((okhttp3.OkHttpClient.Builder) -> Unit)? = null
 }
