@@ -1835,6 +1835,8 @@
     <string name="queue_seamless_note">智慧佇列會在上一首的最後 60 秒與下一首的前 30 秒內尋找銜接點，可能略過部分前奏或尾奏。</string>
     <string-array name="queue_styles"><item>無感銜接</item><item>自然銜接</item><item>DJ 連續混音</item><item>漸進升溫</item><item>漸進舒緩</item><item>波浪起伏</item><item>智慧隨機</item></string-array>
     <string name="queue_style">智慧佇列風格</string>
+    <string name="queue_battery_settings">查看應用程式省電設定</string>
+    <string name="queue_battery_note">切換至背景後分析停止？請在應用程式資訊的省電設定中選擇「無限制」。允許背景執行會增加耗電量。</string>
     <string name="queue_analyze_all">完整分析目前佇列（可能消耗流量）</string>
     <string name="queue_analysis_busy">歌曲分析進行中</string>
     <string name="queue_cache_required">請先啟用音訊分析持久快取</string>

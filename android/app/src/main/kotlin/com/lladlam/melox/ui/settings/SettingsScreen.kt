@@ -2362,6 +2362,14 @@ private fun AutoMixSettings(context: android.content.Context) {
         )
         if (settings.queueStyle == QueueStyle.Seamless) SettingsRowNote(stringResource(R.string.queue_seamless_note))
         SettingsActionButton(stringResource(R.string.queue_analyze_all)) { PlaylistAnalysisRequest.start(context) }
+        SettingsRowNote(stringResource(R.string.queue_battery_note))
+        SettingsActionButton(stringResource(R.string.queue_battery_settings)) {
+            val details=android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:${context.packageName}"))
+            runCatching { context.startActivity(details.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                .onFailure { runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        }
         if (settings.mode == MeloXAutoMixMode.Smart) {
             SettingsExternalToggleRow(stringResource(R.string.settings_skip_quiet_opening), settings.skipQuietOpening, stringResource(R.string.settings_skip_quiet_opening_note), grouped = true) {
                 MeloXPlaybackModePreferences.setAutoMixBoolean(context, "automix_skip_quiet_opening", it)

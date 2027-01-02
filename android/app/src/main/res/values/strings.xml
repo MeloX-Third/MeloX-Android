@@ -2017,6 +2017,8 @@
     <string name="queue_seamless_note">Smart Queue can blend from the final 60 seconds of one song into the first 30 seconds of the next. Parts of the intro or outro may be skipped.</string>
     <string-array name="queue_styles"><item>Seamless</item><item>Natural transitions</item><item>Continuous DJ</item><item>Build energy</item><item>Wind down</item><item>Energy waves</item><item>Smart shuffle</item></string-array>
     <string name="queue_style">Queue style</string>
+    <string name="queue_battery_settings">App battery settings</string>
+    <string name="queue_battery_note">If analysis stops in the background, open app info and allow unrestricted background battery use. This may increase power consumption.</string>
     <string name="queue_analyze_all">Analyze entire current queue (may use data)</string>
     <string name="queue_analysis_busy">Analysis already in progress</string>
     <string name="queue_cache_required">Enable persistent analysis caching first</string>
