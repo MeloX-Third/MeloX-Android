@@ -1,0 +1,16 @@
+<resources>
+    <string name="settings_route_proxy">Network proxy</string>
+    <string name="proxy_scope">Routing</string>
+    <string name="proxy_all">Use the selected route for all services</string>
+    <string name="proxy_only">Only YouTube and Spotify</string>
+    <string name="proxy_direct">Direct only · no VPN or proxy</string>
+    <string name="proxy_line">Proxy route</string>
+    <string name="proxy_system">Follow system VPN</string>
+    <string name="proxy_host">Server address (IP or hostname)</string>
+    <string name="proxy_port">Port (1–65535)</string>
+    <string name="proxy_trust">Only use trusted servers. Authentication is not supported. Restricted plugins keep their own DNS and proxy safety rules.</string>
+    <string name="proxy_invalid">Enter a hostname or IP without a scheme or path, and a valid port.</string>
+    <string name="proxy_help">System VPN follows Android routing. Direct connections require an available non-VPN network and permission to bypass the VPN. VPN lockdown can prevent access. External login browsers use their own network settings.</string>
+    <string name="proxy_save">Save</string>
+    <string name="proxy_restart">Saved. Fully quit and reopen MeloX to apply.</string>
+</resources>

@@ -283,6 +283,7 @@ enum class SettingsRoute(private val fallbackTitle: String, private val titleRes
     KugouLiteVip("签到领会员", R.string.settings_route_vip),
     Content("内容", R.string.settings_route_content),
     Storage("存储管理", R.string.settings_route_storage),
+    NetworkProxy("网络代理", R.string.settings_route_proxy),
     NetworkUsage("网络用量", R.string.settings_ui_network),
     PlaylistMigration("歌单迁移", R.string.playlist_migration_title),
     TabLayout("页面与标签栏", R.string.settings_route_tabs),
@@ -323,6 +324,7 @@ private val SettingsSections = listOf(
         SettingsItem(SettingsRoute.Playback, "音质、播放行为与自动混音", "♫", "高品质 无损 上一首 页面记忆 心动模式 交叉淡化 播放"),
         SettingsItem(SettingsRoute.Lyrics, "翻译、罗马音、逐字与歌词交互", "❞", "Apple Music EVA 文字PV 字体 YRC 翻译 罗马音 歌词"),
         SettingsItem(SettingsRoute.Storage, "空间统计、下载与缓存清理", "▰", "下载 存储 缓存 清理 数据库"),
+        SettingsItem(SettingsRoute.NetworkProxy, "系统 VPN、分流和自定义服务器", "⇅", "网络 代理 分流 直连 VPN HTTP SOCKS5 YouTube Spotify"),
         SettingsItem(SettingsRoute.NetworkUsage, "流量统计：播放、预下载、下载、歌词、封面", "⇅", "流量 网络 用量 下载 歌词 封面 预下载"),
     )),
     SettingsSection("扩展", listOf(
@@ -885,7 +887,7 @@ private fun SettingsSectionCard(section: SettingsSection, onOpen: (SettingsRoute
                 leading = {
                     Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
                         val symbol = when (item.route) {
-                            SettingsRoute.NetworkUsage -> MeloXSymbol.RadioWaves
+                            SettingsRoute.NetworkProxy, SettingsRoute.NetworkUsage -> MeloXSymbol.RadioWaves
                             SettingsRoute.Plugins -> MeloXSymbol.Apps
                             SettingsRoute.PlaylistMigration -> MeloXSymbol.Switch
                             SettingsRoute.RearDisplay -> MeloXSymbol.Devices
@@ -947,6 +949,7 @@ internal fun SettingsDetailScreen(route: SettingsRoute, source: MusicSource, ses
                     SettingsRoute.KugouLiteVip -> if (source == MusicSource.KugouLite) KugouLiteVipSettings()
                     SettingsRoute.Content -> ContentSettings(context)
                     SettingsRoute.Storage -> StorageSettings(context)
+                    SettingsRoute.NetworkProxy -> NetworkProxySettings(context)
                     SettingsRoute.NetworkUsage -> NetworkUsageSettings(context)
                     SettingsRoute.TabLayout -> TabLayoutSettings(context)
                     SettingsRoute.General -> GeneralSettings(context)
@@ -5566,7 +5569,7 @@ private fun SettingsExternalToggleRow(
 }
 
 @Composable
-private fun SettingsChoiceRow(title: String, selected: Boolean, onClick: () -> Unit) {
+internal fun SettingsChoiceRow(title: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

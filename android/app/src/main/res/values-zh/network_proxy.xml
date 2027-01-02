@@ -1,0 +1,16 @@
+<resources>
+    <string name="settings_route_proxy">网络代理</string>
+    <string name="proxy_scope">分流模式</string>
+    <string name="proxy_all">全部走所选代理</string>
+    <string name="proxy_only">仅 YouTube 和 Spotify 走代理</string>
+    <string name="proxy_direct">全部直连，不走系统 VPN 或手动代理</string>
+    <string name="proxy_line">代理线路</string>
+    <string name="proxy_system">跟随系统 VPN</string>
+    <string name="proxy_host">服务器地址（IP 或域名）</string>
+    <string name="proxy_port">端口（1–65535）</string>
+    <string name="proxy_trust">仅使用可信服务器，暂不支持账号密码。受限插件保留原有的 DNS 校验及代理限制。</string>
+    <string name="proxy_invalid">请填写不带协议、路径的域名或 IP 和有效端口。</string>
+    <string name="proxy_help">系统 VPN 由 Android 决定，未开启时使用默认网络。直连需要可用的非 VPN 网络且 VPN 允许绕过；开启「阻止未通过 VPN 的连接」可能无法联网。外部登录浏览器仍遵循其自身网络设置。</string>
+    <string name="proxy_save">保存设置</string>
+    <string name="proxy_restart">已保存。请彻底退出弥乐后重新打开，重启后生效。</string>
+</resources>
