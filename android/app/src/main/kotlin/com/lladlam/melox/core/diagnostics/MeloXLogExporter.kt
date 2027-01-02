@@ -65,6 +65,8 @@ object MeloXLogExporter {
                 appendLine(crashReports)
                 appendLine()
             }
+            appendLine("=== 歌曲分析进度与调度（当前进程） ===")
+            appendLine(AnalysisHistory.snapshot())
             appendLine("=== AutoMix 独立决策历史（当前进程） ===")
             appendLine(AutoMixHistory.snapshot())
             appendLine()
@@ -126,6 +128,8 @@ object MeloXLogExporter {
                 appendLine()
                 appendLine()
             }
+            appendLine("=== 歌曲分析进度与调度（当前进程） ===")
+            appendLine(AnalysisHistory.snapshot())
             appendLine("=== AutoMix 独立决策历史（当前进程） ===")
             appendLine(AutoMixHistory.snapshot())
             appendLine()

@@ -82,4 +82,16 @@ class AnalysisPipelineTest {
         }
         assertTrue(leases.all { it.closes==1 })
     }
+    @Test fun heartbeatSeparatesSleepFromAwakeDispatchDelay() {
+        val clock=com.lladlam.melox.core.diagnostics.AnalysisHeartbeat(0,0,0)
+        assertNull(clock.tick(3000,3000,1))
+        val resume=requireNotNull(clock.tick(491000,491000,1))
+        assertEquals(485000L,resume.awakeDelay)
+        assertEquals(0L,resume.sleep)
+        assertEquals(0,resume.progress)
+        val sleep=requireNotNull(clock.tick(591000,494000,3))
+        assertEquals(97000L,sleep.sleep)
+        assertEquals(0L,sleep.awakeDelay)
+        assertEquals(2,sleep.progress)
+    }
 }

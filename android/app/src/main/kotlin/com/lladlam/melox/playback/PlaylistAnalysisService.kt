@@ -12,6 +12,8 @@ import androidx.core.app.NotificationCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import com.lladlam.melox.MainActivity
+import com.lladlam.melox.core.diagnostics.AnalysisHistory
+import com.lladlam.melox.core.diagnostics.AnalysisHeartbeat
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
@@ -35,7 +37,10 @@ class PlaylistAnalysisService : Service() {
     private var startedAt=0L
     private val throttle=AnalysisThrottle()
     @Volatile private var limits = AnalysisBudget(1,1)
-    private var wake: PowerManager.WakeLock? = null
+    @Volatile private var wake: PowerManager.WakeLock? = null
+    @Volatile private var delayed=false
+    @Volatile private var rateStart=0L
+    @Volatile private var rateBase=0
     @Volatile private var stopping = false
 
     override fun onBind(intent: Intent?) = null
@@ -49,6 +54,7 @@ class PlaylistAnalysisService : Service() {
         val load = PlaylistAnalysisRequest.take()
         if (load == null) { stopSelf(); return START_NOT_STICKY }
         MeloXAudioAnalysisRuntime.start(0)
+        delayed=false;rateStart=SystemClock.elapsedRealtime();rateBase=0
         fetchMs.set(0); staged.set(0); remote.set(0)
         hits.set(0); upgrades.set(0); full.set(0); busyMs.set(0); startedAt=SystemClock.elapsedRealtime()
         try {
@@ -68,16 +74,34 @@ class PlaylistAnalysisService : Service() {
         worker = scope.launch {
             var result = "歌曲分析完成"
             val started = SystemClock.elapsedRealtime()
-            var lastStats=started
+            AnalysisHistory.record("start exempt=${power.isIgnoringBatteryOptimizations(packageName)} interactive=${power.isInteractive}")
+            val heartbeat=launch(Dispatchers.Default) {
+                var lastStats=started
+                val ticks=AnalysisHeartbeat(started,SystemClock.uptimeMillis(),0)
+                while (isActive) {
+                    delay(3000L)
+                    val now=SystemClock.elapsedRealtime()
+                    val done=MeloXAudioAnalysisRuntime.progress.value.completed
+                    val gap=ticks.tick(now,SystemClock.uptimeMillis(),done)
+                    if (gap!=null) {
+                        AnalysisHistory.record("gapMs=${gap.elapsed} sleepMs=${gap.sleep} awakeDelayMs=${gap.awakeDelay} advanced=${gap.progress} wake=${wake?.isHeld}")
+                        if (gap.progress==0) {
+                            delayed=true; rateBase=done; rateStart=now
+                        }
+                    }
+                    if (gap!=null || now-lastStats>=15000L) {
+                        lastStats=now
+                        val stats=stats(now)
+                        AnalysisHistory.record(stats)
+                        Log.i(TAG,stats)
+                    }
+                    if (gap!=null || wake?.isHeld==false) update(true)
+                }
+            }
             val monitor = launch {
                 while (isActive) {
                     val budget=measureBudget()
                     limits=throttle.adjust(budget,SystemClock.elapsedRealtime(),full.get()+upgrades.get())
-                    val now=SystemClock.elapsedRealtime()
-                    if (now-lastStats>=15000L) {
-                        lastStats=now
-                        Log.i(TAG,"Analysis stats limits=$limits hits=${hits.get()} upgrades=${upgrades.get()} full=${full.get()} busyMs=${busyMs.get()} elapsedMs=${now-started}")
-                    }
                     delay(3000)
                 }
             }
@@ -96,6 +120,8 @@ class PlaylistAnalysisService : Service() {
                 Log.e(TAG,"Batch failed",failure)
             } finally {
                 monitor.cancel()
+                heartbeat.cancel()
+                AnalysisHistory.record("end $result ${stats(SystemClock.elapsedRealtime())}")
                 releaseWake()
                 if (!stopping) {
                     MeloXAudioAnalysisRuntime.stop()
@@ -167,6 +193,13 @@ class PlaylistAnalysisService : Service() {
         }
     }
 
+    private fun stats(now: Long): String {
+        val progress=MeloXAudioAnalysisRuntime.progress.value
+        return "Analysis stats limits=$limits done=${progress.completed}/${progress.total} failed=${progress.failed} hits=${hits.get()} " +
+            "upgrades=${upgrades.get()} full=${full.get()} staged=${staged.get()} remote=${remote.get()} fetchMs=${fetchMs.get()} " +
+            "busyMs=${busyMs.get()} elapsedMs=${now-startedAt} wake=${wake?.isHeld} screen=${power.isInteractive} idle=${power.isDeviceIdleMode} metered=$metered"
+    }
+
     private fun measureBudget(): AnalysisBudget {
         val mem = ActivityManager.MemoryInfo()
         getSystemService(ActivityManager::class.java)?.getMemoryInfo(mem)
@@ -194,18 +227,24 @@ class PlaylistAnalysisService : Service() {
         val detail = if (progress.total == 0 && result == null) "正在读取歌曲列表…" else
             "已处理 ${progress.completed}/${progress.total} · 缓存 ${hits.get()} · 失败 ${progress.failed}"
         val count=full.get()+upgrades.get()
-        val elapsed=(SystemClock.elapsedRealtime()-startedAt).coerceAtLeast(1L)
+        val elapsed=(SystemClock.elapsedRealtime()-rateStart).coerceAtLeast(1L)
+        val recent=progress.completed-rateBase
         val remaining=(progress.total-progress.completed).coerceAtLeast(0)
-        val eta=if (count>=3 && result==null && remaining>0) " · 预计剩余约 ${((elapsed*remaining/progress.completed.coerceAtLeast(1)+59999)/60000).coerceAtLeast(1)} 分钟" else ""
+        val eta=if (count>=3 && recent>=3 && result==null && remaining>0) " · 预计剩余约 ${((elapsed*remaining/recent+59999)/60000).coerceAtLeast(1)} 分钟" else ""
         val stats="增量 ${upgrades.get()} · 整曲 ${full.get()} · 并发上限 网络 ${limits.downloads} / 计算 ${limits.decoders}"
-        val average=if (count>0) "平均任务耗时 ${busyMs.get()/count} ms$eta" else ""
+        val average=if (count>0) "平均处理 ${(busyMs.get()+fetchMs.get())/count} ms$eta" else ""
+        val warning=if (delayed && result==null) "\n检测到后台进度中断，请检查应用省电限制" else ""
         return NotificationCompat.Builder(this,CHANNEL)
-            .setStyle(NotificationCompat.BigTextStyle().bigText("$detail\n$stats\n$average")).setSmallIcon(android.R.drawable.ic_popup_sync)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$detail\n$stats\n$average$warning")).setSmallIcon(android.R.drawable.ic_popup_sync)
             .setContentTitle(result ?: "正在提前分析歌曲").setContentText(detail).setContentIntent(open)
             .setOnlyAlertOnce(true).setSilent(true).setOngoing(result == null).setAutoCancel(result != null)
             .apply {
                 if (result == null) {
                     setProgress(progress.total.coerceAtLeast(1),progress.completed,progress.total == 0)
+                    if (delayed) {
+                        val details=Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName"))
+                        addAction(android.R.drawable.ic_menu_manage,"应用设置",PendingIntent.getActivity(this@PlaylistAnalysisService,ID+1,details,PendingIntent.FLAG_IMMUTABLE))
+                    }
                     addAction(android.R.drawable.ic_delete,"停止",PendingIntent.getService(this@PlaylistAnalysisService,ID,
                         Intent(this@PlaylistAnalysisService,PlaylistAnalysisService::class.java).setAction(CANCEL),PendingIntent.FLAG_IMMUTABLE))
                 }
