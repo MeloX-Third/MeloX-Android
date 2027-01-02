@@ -28,6 +28,10 @@ class PlaylistAnalysisService : Service() {
     private val upgrades = AtomicInteger()
     private val full = AtomicInteger()
     private val busyMs = java.util.concurrent.atomic.AtomicLong()
+    private val fetchMs=java.util.concurrent.atomic.AtomicLong()
+    private val staged=AtomicInteger()
+    private val remote=AtomicInteger()
+    @Volatile private var metered=true
     private var startedAt=0L
     private val throttle=AnalysisThrottle()
     @Volatile private var limits = AnalysisBudget(1,1)
@@ -45,6 +49,7 @@ class PlaylistAnalysisService : Service() {
         val load = PlaylistAnalysisRequest.take()
         if (load == null) { stopSelf(); return START_NOT_STICKY }
         MeloXAudioAnalysisRuntime.start(0)
+        fetchMs.set(0); staged.set(0); remote.set(0)
         hits.set(0); upgrades.set(0); full.set(0); busyMs.set(0); startedAt=SystemClock.elapsedRealtime()
         try {
             if (Build.VERSION.SDK_INT >= 26) notifications.createNotificationChannel(
@@ -128,15 +133,26 @@ class PlaylistAnalysisService : Service() {
         }, fetch = { item ->
             val upgrade=pending.remove(item.mediaId)
             val local=inputs.local(item)
-            if (local!=null || upgrade) Source(local,upgrade=upgrade)
-            else inputs.prefetcher.materialize(item).let { lease ->
-                Source(Uri.fromFile(lease.file),lease)
+            when {
+                local!=null -> Source(local,upgrade=upgrade)
+                upgrade && !stageAnalysisFile(metered,cacheDir.usableSpace,analyzer.summary(item.key(),item.mediaId)?.end ?: 0L) ->
+                    Source(null,upgrade=true)
+                else -> {
+                    // Resolve and download here, before taking a decoder permit. Release
+                    // the network slot before sending the lease to the bounded channel.
+                    val start=SystemClock.elapsedRealtime()
+                    val lease=inputs.prefetcher.materialize(item)
+                    fetchMs.addAndGet(SystemClock.elapsedRealtime()-start)
+                    staged.incrementAndGet()
+                    Source(Uri.fromFile(lease.file),lease,upgrade)
+                }
             }
         }, decode = { item, source ->
             MeloXAudioAnalysisLoad.begin()
             val start=SystemClock.elapsedRealtime()
             try {
                 if (source.uri==null) {
+                    remote.incrementAndGet()
                     val base=analyzer.persistentFullAnalysis(item.key()) ?: error("Cache changed during upgrade")
                     inputs.prefetcher.upgrade(item,analyzer,item.key(),true,base.durationMs)
                 } else analyzer.analyze(item.key(),source.uri,manual=true,requireSpectrum=seamless)
@@ -154,12 +170,13 @@ class PlaylistAnalysisService : Service() {
     private fun measureBudget(): AnalysisBudget {
         val mem = ActivityManager.MemoryInfo()
         getSystemService(ActivityManager::class.java)?.getMemoryInfo(mem)
+        metered=getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false
         return analysisBudget(Runtime.getRuntime().availableProcessors(),
             getSystemService(BatteryManager::class.java)?.isCharging == true,power.isPowerSaveMode,
             if (Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else 0,
             mem.lowMemory || getSystemService(ActivityManager::class.java)?.isLowRamDevice == true,
             MeloXPlaybackService.analysisPlaybackActive(),
-            getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false,
+            metered,
             MeloXPlaybackService.analysisMixing(),MeloXPlaybackService.analysisBackoff())
     }
 

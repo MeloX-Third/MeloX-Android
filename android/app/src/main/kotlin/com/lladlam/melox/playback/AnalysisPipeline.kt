@@ -93,3 +93,8 @@ internal class AnalysisThrottle {
         return if (now<until && ceiling>1) budget.copy(decoders=ceiling-1) else budget
     }
 }
+
+/** Bulk standard-quality jobs can stage one bounded queue of files. Keep ranges on
+ * metered networks, for long tracks and when disk space is scarce. */
+internal fun stageAnalysisFile(metered: Boolean, freeBytes: Long, endMs: Long): Boolean =
+    !metered && freeBytes>=512L*1024*1024 && endMs in 1L..300_000L

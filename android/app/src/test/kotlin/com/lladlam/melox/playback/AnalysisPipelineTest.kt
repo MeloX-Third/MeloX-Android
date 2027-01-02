@@ -61,4 +61,25 @@ class AnalysisPipelineTest {
         assertTrue(allocated.size <= 7)
         assertTrue(allocated.all { it.closes == 1 })
     }
+    @Test fun stagedUpgradePolicy() {
+        val space=1024L*1024*1024
+        assertTrue(stageAnalysisFile(false,space,243147))
+        assertFalse(stageAnalysisFile(true,space,243147))
+        assertFalse(stageAnalysisFile(false,space,420000))
+        assertFalse(stageAnalysisFile(false,1024,243147))
+        assertFalse(stageAnalysisFile(false,space,0))
+    }
+    @Test fun independentDownloadDuringStagedDecode() = runBlocking {
+        val decoding=CompletableDeferred<Unit>()
+        val fetched=CompletableDeferred<Unit>()
+        val leases=List(3) { Lease() }
+        withTimeout(3000) {
+            analysisPipeline(listOf(0,1,2),{ AnalysisBudget(1,1) },{ false },fetch={ i ->
+                if (i==1) { decoding.await(); fetched.complete(Unit) }
+                leases[i]
+            },decode={ i,_ -> if (i==0) { decoding.complete(Unit); fetched.await() } },
+                networkDuringDecode={ false }) { _,failure,_ -> assertNull(failure) }
+        }
+        assertTrue(leases.all { it.closes==1 })
+    }
 }
