@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import com.lladlam.melox.MainActivity
+import com.lladlam.melox.MeloXAppVisibility
 import com.lladlam.melox.core.diagnostics.AnalysisHistory
 import com.lladlam.melox.core.diagnostics.AnalysisHeartbeat
 import java.io.Closeable
@@ -45,6 +46,17 @@ class PlaylistAnalysisService : Service() {
 
     override fun onBind(intent: Intent?) = null
 
+    // Android 15+ gives media processing its own time-limited foreground type.
+    // Respect the OS quota: stop immediately and keep already committed tracks.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        AnalysisHistory.record("system-timeout type=$fgsType done=${MeloXAudioAnalysisRuntime.progress.value.completed}")
+        stopping=true
+        worker?.cancel()
+        releaseWake()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == CANCEL) {
             worker?.cancel() ?: stopSelf()
@@ -62,12 +74,14 @@ class PlaylistAnalysisService : Service() {
                 NotificationChannel(CHANNEL,"歌曲分析",NotificationManager.IMPORTANCE_LOW).apply {
                     setSound(null,null); enableVibration(false)
                 })
-            if (Build.VERSION.SDK_INT >= 34) startForeground(ID,notice(),ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            if (Build.VERSION.SDK_INT >= 35) startForeground(ID,notice(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
+            else if (Build.VERSION.SDK_INT >= 34) startForeground(ID,notice(),ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(ID,notice())
             wake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"MeloX:PlaylistAnalysis").apply {
                 setReferenceCounted(false); acquire(TIMEOUT)
             }
         } catch (e: Exception) {
+            AnalysisHistory.record("start-failed reason=${e.javaClass.simpleName}")
             Log.e(TAG,"Cannot start analysis foreground service",e)
             PlaylistAnalysisRequest.finish(); stopSelf(); return START_NOT_STICKY
         }
@@ -75,6 +89,13 @@ class PlaylistAnalysisService : Service() {
             var result = "歌曲分析完成"
             val started = SystemClock.elapsedRealtime()
             AnalysisHistory.record("start exempt=${power.isIgnoringBatteryOptimizations(packageName)} interactive=${power.isInteractive}")
+            val visibility=launch {
+                MeloXAppVisibility.foregroundStateFlow.collect { visible ->
+                    val restricted=if (Build.VERSION.SDK_INT>=28) getSystemService(ActivityManager::class.java)?.isBackgroundRestricted else null
+                    val type=if (Build.VERSION.SDK_INT>=29) foregroundServiceType else 0
+                    AnalysisHistory.record("visible=$visible done=${MeloXAudioAnalysisRuntime.progress.value.completed} restricted=$restricted type=$type wake=${wake?.isHeld} elapsedMs=${SystemClock.elapsedRealtime()-started}")
+                }
+            }
             val heartbeat=launch(Dispatchers.Default) {
                 var lastStats=started
                 val ticks=AnalysisHeartbeat(started,SystemClock.uptimeMillis(),0)
@@ -121,6 +142,7 @@ class PlaylistAnalysisService : Service() {
             } finally {
                 monitor.cancel()
                 heartbeat.cancel()
+                visibility.cancel()
                 AnalysisHistory.record("end $result ${stats(SystemClock.elapsedRealtime())}")
                 releaseWake()
                 if (!stopping) {
@@ -197,7 +219,7 @@ class PlaylistAnalysisService : Service() {
         val progress=MeloXAudioAnalysisRuntime.progress.value
         return "Analysis stats limits=$limits done=${progress.completed}/${progress.total} failed=${progress.failed} hits=${hits.get()} " +
             "upgrades=${upgrades.get()} full=${full.get()} staged=${staged.get()} remote=${remote.get()} fetchMs=${fetchMs.get()} " +
-            "busyMs=${busyMs.get()} elapsedMs=${now-startedAt} wake=${wake?.isHeld} screen=${power.isInteractive} idle=${power.isDeviceIdleMode} metered=$metered"
+            "visible=${MeloXAppVisibility.isForeground} busyMs=${busyMs.get()} elapsedMs=${now-startedAt} wake=${wake?.isHeld} screen=${power.isInteractive} idle=${power.isDeviceIdleMode} metered=$metered"
     }
 
     private fun measureBudget(): AnalysisBudget {
@@ -215,7 +237,7 @@ class PlaylistAnalysisService : Service() {
 
     @Synchronized private fun update(force: Boolean) {
         val now = SystemClock.elapsedRealtime()
-        if (stopping || !force && now-lastUpdate < 750) return
+        if (stopping || wake==null || !force && now-lastUpdate < 750) return
         lastUpdate = now
         wake?.acquire(TIMEOUT)
         runCatching { notifications.notify(ID,notice()) }
@@ -235,6 +257,7 @@ class PlaylistAnalysisService : Service() {
         val average=if (count>0) "平均处理 ${(busyMs.get()+fetchMs.get())/count} ms$eta" else ""
         val warning=if (delayed && result==null) "\n检测到后台进度中断，请检查应用省电限制" else ""
         return NotificationCompat.Builder(this,CHANNEL)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setStyle(NotificationCompat.BigTextStyle().bigText("$detail\n$stats\n$average$warning")).setSmallIcon(android.R.drawable.ic_popup_sync)
             .setContentTitle(result ?: "正在提前分析歌曲").setContentText(detail).setContentIntent(open)
             .setOnlyAlertOnce(true).setSilent(true).setOngoing(result == null).setAutoCancel(result != null)
