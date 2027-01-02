@@ -109,4 +109,62 @@ class SeamlessTest {
             assertTrue(AnalysisBinary.readTrack(data).seamMap().points.all { it.spectrum==null })
         } finally { dir.deleteRecursively() }
     }
+    @Test fun firstLineBeforeCover() {
+        assertTrue(seamLyricsReady(false,-4100,200,.50f))
+        assertTrue(seamLyricsReady(false,-4300,-22,.52f))
+        assertFalse(seamLyricsReady(true,100,10,.6f))
+        assertFalse(seamLyricsReady(false,1200,10,.6f))
+        assertFalse(seamLyricsReady(false,-2000,3124,.52f))
+        assertFalse(seamLyricsReady(false,-2000,20,.01f))
+    }
+    @Test fun observedTempoPairs() {
+        val shift=SeamPlanner.commonShift(156.0858/164.8122,.03)
+        assertEquals(-.0272,shift,.0001)
+        assertEquals(156.0858*(1-shift),164.8122*(1+shift),.00001)
+        assertEquals(0.0,SeamPlanner.commonShift(84.2839*2/156.0858,.03),0.0)
+        assertEquals(0.0,SeamPlanner.commonShift(156.0858/164.8122,.01),0.0)
+    }
+    @Test fun sharedClockIntegral() {
+        for ((from,to) in listOf(1f to 1.027f,.973f to 1f)) {
+            var sum=0.0
+            for (i in 1..16000) {
+                sum+=MeloXAutoMixEnvelope.rate(from,to,(i-.5)/16000,true)
+                if (i%400==0) {
+                    val t=i/16000.0
+                    assertEquals(sum,MeloXAutoMixEnvelope.contentDuration(16000,from,to,t,true),.01)
+                    assertEquals(t,MeloXAutoMixEnvelope.progress(sum.toLong(),16000,from,to,true),.0001)
+                }
+            }
+        }
+    }
+    @Test fun startupRejectsPollutedSamples() {
+        val startup=SeamStartup()
+        startup.observe(1,0,197,true)
+        assertEquals(75L,startup.lead(1))
+        assertEquals(0L,startup.lead(2))
+        startup.observe(1,75,111,false)
+        startup.observe(1,75,800,true)
+        assertEquals(75L,startup.lead(1))
+        repeat(10) { startup.observe(1,startup.lead(1),190-startup.lead(1),true) }
+        assertEquals(160L,startup.lead(1))
+        val meter=MixRunMeter()
+        meter.discontinuity(); meter.underrun(160)
+        assertFalse(meter.cleanClock)
+    }
+    @Test fun newAnchorsRespectBothSingers() {
+        val a=track().seamMap()
+        val left=listOf(120000L..156000L,157100L..180000L)
+        val right=listOf(500L..9100L,10400L..29000L)
+        val cues=SeamSearch.vocalCues(a,a,130000,left,right)
+        assertTrue(cues.any { it.entry in 9300..10240 })
+        assertTrue(cues.all { it.start+it.span in 156200..156940 && SeamPlanner.cutAllowed(it.entry,right) })
+    }
+    @Test fun missingSpectrumIsNotMeasuredHarmony() {
+        val a=track().seamMap()
+        val legacy=track().copy(localSpectrum=emptyList()).seamMap()
+        assertFalse(legacy.hasSpectrum)
+        assertTrue(a.hasSpectrum)
+        assertEquals(0,SeamSearch.shortlist(a,legacy).first().harmonicSlices)
+        assertEquals(5,SeamSearch.shortlist(a,a).first().harmonicSlices)
+    }
 }
