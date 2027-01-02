@@ -27,7 +27,7 @@ internal fun separationModelStatus(hash: String?): SeparationModelStatus = when 
 }
 
 internal fun acceptsSeparationModelHash(hash: String, download: Boolean): Boolean =
-    hash == FastV2.HASH || (!download && (hash == FastV2.LEGACY_V1_HASH || hash == LEGACY_MSS_HASH))
+    hash == FastV2.HASH || (!download && (hash == FastV2.LEGACY_V1_HASH || hash == Separation.LEGACY_MSS_HASH))
 
 internal object Separation {
     val state = MutableStateFlow(SeparationState())
