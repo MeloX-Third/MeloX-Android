@@ -38,9 +38,10 @@ internal class MixContinuity(private val a: MeloXAutoMixTrackAnalysis, private v
         override fun toString() = "estimatedOverlapMs=$overlap lowRunMs=$hole dipDb10=${(dip*10).toInt()} maxGainPerSec100=${(slope*100).toInt()} firstSharedMs=$firstShared longestSharedMs=$longestShared inMs=${up.joinToString()} outMs=${down.joinToString()}"
     }
     fun evaluate(start: Long, entry: Long, duration: Long, outRate: Float, inRate: Float,
-                 profile: AutoMixProfile?, curve: MeloXAutoMixFadeCurve, coarse: Boolean = false): Result {
+                 profile: AutoMixProfile?, curve: MeloXAutoMixFadeCurve, coarse: Boolean = false, seamless: Boolean=false): Result {
         val up = LongArray(5) { -1 }
         val down = LongArray(5) { -1 }
+        val balance=if (seamless) SeamBalance() else null
         val marks = floatArrayOf(.10f,.25f,.50f,.70f,.90f)
         var t = 0L
         var prev = MeloXAutoMixEnvelope.Gains(1f,0f)
@@ -59,13 +60,7 @@ internal class MixContinuity(private val a: MeloXAutoMixTrackAnalysis, private v
             val dt = min(duration-t, if (coarse) 350L else if (nearWord || t<1500 || duration-t<1500) 25L else 100L)
             t += dt
             val p = t.toDouble()/duration
-            val g = profile?.gains(p,curve) ?: MeloXAutoMixEnvelope.gains(p,curve)
-            for (i in marks.indices) {
-                if (up[i]<0 && g.incoming>=marks[i]) up[i]=t
-                if (down[i]<0 && g.outgoing<=marks[i]) down[i]=t
-            }
-            slope = max(slope,1000.0*max(abs(g.incoming-prev.incoming),abs(g.outgoing-prev.outgoing))/dt)
-            prev=g
+            val base = profile?.gains(p,curve) ?: MeloXAutoMixEnvelope.gains(p,curve)
             val x=start+MeloXAutoMixEnvelope.contentDuration(duration,1f,outRate,p,common=profile?.commonTempo==true).toLong()
             val y=entry+MeloXAutoMixEnvelope.contentDuration(duration,inRate,1f,p,common=profile?.commonTempo==true).toLong()
             val l=a.frameAt(x)
@@ -73,10 +68,18 @@ internal class MixContinuity(private val a: MeloXAutoMixTrackAnalysis, private v
             val rawL=power(a,x,l)
             val rawR=power(b,y,r)
             val eq=profile?.eq(p)
-            val left=rawL*band(l,eq?.first)*g.outgoing*g.outgoing
-            val right=rawR*band(r,eq?.second)*g.incoming*g.incoming
-            val ref=max(rawL,rawR)
-            if (min(left,right) > max(floor,.018*ref)) {
+            val postL=rawL*band(l,eq?.first)
+            val postR=rawR*band(r,eq?.second)
+            val g=balance?.apply(t,p,base,postL,postR) ?: base
+            for (i in marks.indices) {
+                if (up[i]<0 && g.incoming>=marks[i]) up[i]=t
+                if (down[i]<0 && g.outgoing<=marks[i]) down[i]=t
+            }
+            slope = max(slope,1000.0*max(abs(g.incoming-prev.incoming),abs(g.outgoing-prev.outgoing))/dt)
+            prev=g
+            val left=postL*g.outgoing*g.outgoing
+            val right=postR*g.incoming*g.incoming
+            if (sharedPower(if (seamless) postL else rawL,if (seamless) postR else rawR,left,right,floor)) {
                 overlap += dt
                 sharedRun += dt
                 // A transient alone must not earn an early-entry bonus.

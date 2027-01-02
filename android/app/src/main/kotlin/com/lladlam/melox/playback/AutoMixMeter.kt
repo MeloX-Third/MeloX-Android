@@ -47,6 +47,9 @@ internal class MixPcmMeter {
 /** Per-transition summaries. Eight buckets keep the history bounded irrespective of duration. */
 internal class MixRunMeter {
     val clocks=SeamClockSamples()
+    private val balance=SeamBalance()
+    fun balance(now: Long,p: Double,g: MeloXAutoMixEnvelope.Gains)=
+        balance.apply(now,p,g,old.recent(now),fresh.recent(now))
     val old = MixPcmMeter()
     val fresh = MixPcmMeter()
     private val weight = LongArray(8)
@@ -78,6 +81,7 @@ internal class MixRunMeter {
 
     fun discontinuity() {
         interrupted = true
+        balance.reset()
         lastAt = -1
         lastPosition = -1
         quietRun = 0
@@ -108,7 +112,7 @@ internal class MixRunMeter {
         left[bin] += dt*l
         right[bin] += dt*r
         covered += dt
-        if (min(l,r) > max(1e-6,.018*max(a,b))) {
+        if (sharedPower(a,b,l,r)) {
             shared += dt
             if (firstShared < 0) firstShared = position
         }
@@ -122,7 +126,7 @@ internal class MixRunMeter {
             val t = weight[i]
             if (t == 0L) "na" else "${db(left[i],t)}/${db(right[i],t)}"
         }
-        return "expectedSharedMs=$expected pcmProxyMs=$shared pcmCoverageMs=$covered firstPcmMs=$firstShared decodedInMs=$firstDecoded " +
+        return "expectedSharedMs=$expected pcmProxyMs=$shared pcmCoverageMs=$covered firstPcmMs=$firstShared decodedInMs=$firstDecoded maxTrimDb100=${balance.peak} " +
             "pcmQuietRunMs=$quiet levelDbFS=$bands maxGainStep10000=${(largestStep*10000).roundToInt()} " +
             "underruns=$underruns maxFeedMs=$maxFeedGap maxTickMs=$maxTick clockHoldMs=$maxHold"
     }
@@ -165,5 +169,38 @@ internal class SeamClockSamples {
     fun stable(): Long? {
         if (count!=3 || values.max()-values.min()>60L) return null
         return values.sum()-values.max()-values.min()
+    }
+}
+
+
+// Same post-EQ reference in the planner and the dual-deck PCM proxy.
+internal fun sharedPower(a: Double,b: Double,l: Double,r: Double,floor: Double=1e-6) =
+    min(l,r)>max(floor,.018*max(a,b))
+
+/** Recover only existing trim, never exceed unity combined power or amplify silence. */
+internal class SeamBalance {
+    private var at=-1L
+    private var db=0.0
+    var peak=0
+        private set
+    fun reset() { at=-1; db=0.0 }
+    fun apply(now: Long,p: Double,g: MeloXAutoMixEnvelope.Gains,a: Double?,b: Double?): MeloXAutoMixEnvelope.Gains {
+        val dt=if (at<0) 0L else (now-at).coerceIn(0,80)
+        at=now
+        val l=g.outgoing.toDouble(); val r=g.incoming.toDouble()
+        val power=l*l+r*r
+        if (p<=0 || p>=1 || power<=0) { db=0.0; return g }
+        val room=(-10*log10(power)).coerceIn(0.0,.75)
+        val target=if (a!=null && b!=null && a.isFinite() && b.isFinite() &&
+            min(a,b)>1e-5 && max(a,b)<.35 && p in .12.. .85) {
+            val ratio=(a*(1-p)+b*p)/(a*l*l+b*r*r)
+            (10*log10(ratio)-.4).coerceIn(0.0,room)
+        } else 0.0
+        db+=(target-db)*(1-exp(-dt/350.0))
+        db=minOf(db,room,(1-p)*6,p*6)
+        if (db<.001) return g
+        peak=max(peak,(db*100).roundToInt())
+        val scale=10.0.pow(db/20)
+        return MeloXAutoMixEnvelope.Gains((l*scale).toFloat(),(r*scale).toFloat())
     }
 }

@@ -2811,8 +2811,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             durationMs = incoming.duration.takeUnless { it == C.TIME_UNSET || it < 0L } ?: 0L,
         )
 
-        val gains = mixPlan.profile?.gains(progress, mixSettings.fadeCurve)
+        val now = SystemClock.elapsedRealtime()
+        val nominal = mixPlan.profile?.gains(progress, mixSettings.fadeCurve)
             ?: MeloXAutoMixEnvelope.gains(progress, mixSettings.fadeCurve)
+        val gains=if (mixPlan.analysisMode=="seamless") mixMeter?.balance(now,progress,nominal) ?: nominal else nominal
         val first = mixFirst
         val last = mixLast
         val inTime = incoming.currentPosition
@@ -2846,7 +2848,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         incoming.setDeckGain(gains.incoming)
         // Each software speed change drains and reconfigures Media3's PCM
         // processing chain. Sample the tempo curve separately from the fade.
-        val now = SystemClock.elapsedRealtime()
         if (mixPlan.analysisMode=="seamless" && mixPlan.profile?.commonTempo!=true) {
             mixMeter?.clocks?.sample(progress,(outTime-mixOutgoingStartPositionMs)-(inTime-mixIncomingStartPositionMs))
         }

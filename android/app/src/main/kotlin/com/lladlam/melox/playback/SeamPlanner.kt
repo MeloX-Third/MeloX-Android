@@ -119,13 +119,14 @@ internal object SeamPlanner {
                     val profile=option.profile.protected().copy(bassSwap=swap,highCenter=.32,commonTempo=shift!=0.0)
                     val risk=voices.risk(start,entry,span,oldRate,newRate,profile)
                     val edge=voices.edges(start,entry,span,oldRate,newRate,profile)
-                    val q=continuity.evaluate(start,entry,span,oldRate,newRate,profile,settings.fadeCurve)
+                    val q=continuity.evaluate(start,entry,span,oldRate,newRate,profile,settings.fadeCurve,seamless=true)
                     val veto=risk.veto(span) ?: q.reject(span,edge,risk.supportedMs>120)
                     if (veto!=null ||
                         q.hole>400 || q.dip>7 || q.overlap<min(700L,span/4) || risk.exposedMs>600) {
                         reject(veto ?: if (risk.exposedMs>600) "voice" else "continuity"); rejected++; continue
                     }
-                    val score=cue.score-.32*(q.cost+edge.penalty+risk.cost+option.penalty+q.blendCost(span,risk))-
+                    val support=.025*cue.harmonicSlices/5 + .015*beat
+                    val score=cue.score+support-.32*(q.cost+edge.penalty+risk.cost+option.penalty+q.blendCost(span,risk))-
                         .035*max(0.0,q.dip-3)-.09*cue.pulse*off-.8*abs(shift)-.05*abs(span-16000)/16000
                     if (!score.isFinite() || score<.42) { reject("score"); continue }
                     if (score<=(winner?.quality ?: 0.0)) continue
