@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Reuse identical artwork; v26+ keeps its adaptive round icon XML. -->
+    <item type="mipmap" name="ic_launcher_round">@mipmap/ic_launcher</item>
+    <item type="drawable" name="ic_launcher_adaptive_foreground">@drawable/ic_launcher_foreground</item>
+</resources>
