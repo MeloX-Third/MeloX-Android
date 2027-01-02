@@ -106,7 +106,7 @@ internal fun MeloXAutoMixTrackAnalysis.seamMap(): SeamMap {
         val before = frameAt(max(0,t-420))
         val step = abs(energy-(before?.energy ?: energy))+abs(mid-(before?.midRatio ?: mid))
         val change = (step+mean { it.novelty }).coerceIn(0f,1f)
-        val spec = localSpectrum.getOrNull(sec)
+        val spec = localSpectrum.getOrNull(sec)?.takeIf { it.size==19 }
         val pulse = if (stable) frames.maxOfOrNull { it.onset } ?: 0f else 0f
         // Weak vocal likelihood only. Never treat midrange alone as evidence of lyrics.
         val voice = ((mid-.25f)*1.6f*(1-(spec?.get(14) ?: .4f))*(1-.35f*pulse)*min(1f,energy*5)).coerceIn(0f,1f)

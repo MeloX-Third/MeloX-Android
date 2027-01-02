@@ -61,8 +61,12 @@ internal object AnalysisBinary {
             writeFloat(f.highRatio); writeFloat(f.novelty); writeFloat(f.onset); writeFloat(f.loudnessDb)
         }
         if (a.localSpectrum.isNotEmpty()) {
-            writeInt(a.localSpectrum.size)
-            for (row in a.localSpectrum) { require(row.size==19); row.forEach(::writeFloat) }
+            val sparse=a.localSpectrum.any { it.isEmpty() }
+            writeInt(if (sparse) -a.localSpectrum.size else a.localSpectrum.size)
+            for (row in a.localSpectrum) {
+                if (sparse) writeBoolean(row.isNotEmpty())
+                if (row.isNotEmpty()) { require(row.size==19); row.forEach(::writeFloat) }
+            }
         }
     }
 
@@ -78,7 +82,11 @@ internal object AnalysisBinary {
             MeloXAutoMixFrame(readLong(),readFloat(),readFloat(),readFloat(),readFloat(),readFloat(),readFloat(),readFloat())
         }
         // Original records end at the checksum. Extended records retain full precision.
-        val local = if (available()<=4) emptyList() else List(count(76)) { FloatArray(19) { readFloat() } }
+        val local = if (available()<=4) emptyList() else {
+            val n=readInt()
+            require(n in -86400..86400 && kotlin.math.abs(n)<=available()/(if(n<0) 1 else 76))
+            List(kotlin.math.abs(n)) { if (n<0 && !readBoolean()) FloatArray(0) else FloatArray(19) { readFloat() } }
+        }
         MeloXAutoMixTrackAnalysis(bpm,confidence,first,last,beats,downbeats,phrases,frames,duration,powers,silent,key,local)
     }
 
@@ -91,6 +99,7 @@ internal object AnalysisBinary {
             writeDouble(edge.energy); writeDouble(edge.low); writeDouble(edge.mid); writeDouble(edge.high)
             writeDouble(edge.pulse); writeDouble(edge.slope); writeBoolean(edge.phrase)
         }
+        if (track.spectrumMask>=0) { writeByte(SpectrumUpgrade.VERSION); writeByte(track.spectrumMask) }
     }
 
     fun readIndex(file: File, data: File, id: String) = read(file, INDEX) {
@@ -98,7 +107,12 @@ internal object AnalysisBinary {
         val bpm = readDouble(); val confidence = readDouble(); val energy = readDouble()
         val key = readInt().takeIf { it in 0..23 }; val start = readLong(); val end = readLong()
         fun edge() = QueueEdge(readDouble(),readDouble(),readDouble(),readDouble(),readDouble(),readDouble(),readBoolean())
-        QueueTrack(id,bpm,confidence,energy,edge(),edge(),key,start,end)
+        val left=edge(); val right=edge()
+        val mask=if (available()==4) -1 else {
+            val version=readUnsignedByte(); val flags=readUnsignedByte()
+            if (version==SpectrumUpgrade.VERSION && flags in 0..3) flags else -1
+        }
+        QueueTrack(id,bpm,confidence,energy,left,right,key,start,end,spectrumMask=mask)
     }
 
     fun writeSegments(file: File, data: File, map: SeamMap) = write(file,SEGMENTS) {

@@ -167,6 +167,10 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
 
     fun hasPersistentFullAnalysis(songId: Long): Boolean = summary(songId, "") != null
 
+    internal fun spectrumMask(songId: Long): Int? =
+        if (MeloXAudioAnalysisPreferences.persistentEnabled(context))
+            persistentStore.spectrumMask("$ANALYSIS_VERSION|$songId|0|${Long.MAX_VALUE}") else null
+
     internal fun segments(songId: Long): SeamMap? =
         if (MeloXAudioAnalysisPreferences.persistentEnabled(context))
             persistentStore.segments("$ANALYSIS_VERSION|$songId|0|${Long.MAX_VALUE}") else null

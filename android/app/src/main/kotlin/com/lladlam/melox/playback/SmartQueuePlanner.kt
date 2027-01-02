@@ -25,7 +25,7 @@ internal data class QueueEdge(val energy: Double, val low: Double, val mid: Doub
 
 internal data class QueueTrack(val id: String, val bpm: Double, val confidence: Double,
     val energy: Double, val head: QueueEdge, val tail: QueueEdge, val key: Int?,
-    val start: Long, val end: Long, val artist: String = "", val intro: Long? = null, val outro: Long? = null)
+    val start: Long, val end: Long, val artist: String = "", val intro: Long? = null, val outro: Long? = null, val spectrumMask: Int = -1)
 
 internal fun MeloXAutoMixTrackAnalysis.queueTrack(id: String): QueueTrack {
     fun edge(start: Long, end: Long): QueueEdge {
@@ -41,7 +41,7 @@ internal fun MeloXAutoMixTrackAnalysis.queueTrack(id: String): QueueTrack {
     val tail = edge(max(a,b-12000),b)
     val energy = frames.sumOf { it.energy.toDouble() } / max(1,frames.size)
     val intensity = .55*energy + .25*((bpm-65)/110).coerceIn(0.0,1.0) + .20*(head.pulse+tail.pulse)/2
-    return QueueTrack(id,bpm,confidence,intensity.coerceIn(0.0,1.0),head,tail,tonalKey,a,b)
+    return QueueTrack(id,bpm,confidence,intensity.coerceIn(0.0,1.0),head,tail,tonalKey,a,b, spectrumMask=SpectrumUpgrade.coverage(durationMs,localSpectrum))
 }
 
 internal data class QueueFit(val quality: Double, val strategy: AutoMixStrategy, val span: Long)

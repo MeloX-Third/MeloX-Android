@@ -53,6 +53,20 @@ class MeloXAudioAnalysisStore(context: Context) {
         track
     }
 
+    // Old indexes have no flags. Read their segment summary once and upgrade atomically.
+    internal fun spectrumMask(key: String): Int? = synchronized(lock(key)) {
+        val track=summary(key, "") ?: return null
+        if (track.spectrumMask>=0) return track.spectrumMask
+        val map=segments(key) ?: return null
+        val mask=if (map.hasSpectrum) SpectrumUpgrade.COMPLETE else 0
+        val id=digest(key)
+        val data=File(directory,"$id.bin")
+        if (data.isFile) runCatching {
+            publish(File(directory,"$id.idx")) { AnalysisBinary.writeIndex(it,data,track.copy(spectrumMask=mask)) }
+        }
+        mask
+    }
+
     internal fun segments(key: String): SeamMap? = synchronized(lock(key)) {
         val id = digest(key)
         val data = File(directory,"$id.bin")
