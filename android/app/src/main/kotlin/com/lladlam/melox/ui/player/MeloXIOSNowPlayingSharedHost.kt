@@ -1739,18 +1739,8 @@ private fun SharedArtworkDestination(
             .padding(horizontal = if (isLandscape) 20.dp else 0.dp),
     ) {
         val contentTop = 30.dp
-        // ⚠ 非封面页（歌词/列表）那枚 72dp 缩略图的纵向落点，必须等于**场景层**内容区
-        //   top = `meloXPlayerStatusBarsPadding` + `SceneGrabber` 高（当前 22dp）。
-        //   缩略图与场景 header 行同为 72dp ⇒ 同 top 即天然对齐（缩略图与歌名/按钮同一条水平带）。
-        //   之前沿用 `contentTop(30dp)` ⇒ 缩略图比 header 行低 8dp（grabber 由 30dp 改到 22dp 的遗留）。
-        //   ⚠ 改 `SceneGrabber` 高度时**必须同步这里**。
-        // ★ 2026-12-06（用户「关音量条时标题也要下移一点」）：标题行在关音量条时整体下移
-        //   [MeloXHiddenVolumeBarContentShift]（见 Scene 侧 translationY 的 titleDropPx）——
-        //   缩略图必须**同步**下移同量，才能维持「缩略图与 header 行同 top（72dp 同高）」的对齐。
-        //   开音量条时移位 0 ⇒ 与旧行为逐像素一致。
-        val volumeBarHiddenDrop =
-            if (MeloXSettingsRuntime.showVolumeSlider) 0.dp else MeloXHiddenVolumeBarContentShift
-        val compactFrameTop = 32.dp + volumeBarHiddenDrop
+        // Match the title row below the grabber regardless of volume slider visibility.
+        val compactFrameTop = PortraitHeaderTop
         val portraitContentHeight = (maxHeight - contentTop - MeloXNowPlayingControlsHeight.dp)
             .coerceAtLeast(1.dp)
         // ★ 统一主时间线：封面尺寸/位置由**同一条 orientation Transition** 驱动
@@ -2018,9 +2008,9 @@ private fun SharedArtworkDestination(
             // 竖屏端（p=0 侧）：缩略图落点必须与 layout 静止态同源（top = compactFrameTop、边长 72dp、
             // 左边距 32dp ⇒ 中心 x = 32 + 36 = 68dp），否则收敛点会差 32dp = 转屏落定一记横跳。
             // ★ 2026-12-09 与 capX 的 `32.dp` 同步改（见上方 capX 注释）。
-            val portraitEdge = lerpDp(portraitGeom.size, 72.dp, pf)
+            val portraitEdge = lerpDp(portraitGeom.size, PortraitHeaderSize, pf)
             val portraitCx = lerpDp(maxWidth * 0.5f, 68.dp, pf)
-            val portraitCy = lerpDp(maxHeight * portraitGeom.centerYFrac, compactFrameTop + 36.dp, pf)
+            val portraitCy = lerpDp(maxHeight * portraitGeom.centerYFrac, compactFrameTop + PortraitHeaderSize / 2, pf)
             val basePx = frozenEdge.toPx().coerceAtLeast(1f)
             val edgePx = (portraitEdge + (landscapeSize - portraitEdge) * p).toPx()
             val flightIntensity = meloXFlightHump(p) * (1f - pageFrameProgress)
@@ -2070,7 +2060,7 @@ private fun SharedArtworkDestination(
         val fullX = (maxWidth * centerXFrac - fullArtworkSize / 2f).coerceAtLeast(0.dp)
         val fullY = (maxHeight * centerYFrac - fullArtworkSize / 2f).coerceAtLeast(0.dp)
         // ★ 静止态几何（cap / 原口径）。沉浸变形以它为**起点**，转屏冻结期仍直接用它。
-        val capSize = if (orientationFrozen) frozenEdge else lerpDp(fullArtworkSize, 72.dp, effectivePageFrame)
+        val capSize = if (orientationFrozen) frozenEdge else lerpDp(fullArtworkSize, PortraitHeaderSize, effectivePageFrame)
         // ★ 2026-12-09 修「切页后封面缩略图贴屏幕左边缘」：`effectivePageFrame` 端的落点必须
         //   与歌词页 / 队列页正文（标题行 / 列表）的 `.padding(horizontal = 32.dp)` 对齐。
         //   以前容器有 `padding(horizontal = 24.dp)` 时，x=0 还落在屏幕 24dp 处勉强能看；

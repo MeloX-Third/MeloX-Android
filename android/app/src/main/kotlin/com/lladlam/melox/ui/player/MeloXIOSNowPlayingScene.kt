@@ -832,8 +832,8 @@ internal fun MeloXIOSNowPlayingScene(
                         // ★ 顶部四键区域在面板内部是列表的**兄弟**（Column 布局，
                         //   不盖在列表上）⇒ 那块区域物理上没有歌曲内容，不会透出歌单；
                         //   列表顶沿由面板内的渐隐遮罩软化，没有硬截断。
-                        //   面板顶部这段 80dp 是留给场景自己的曲名栏（np-header）。
-                        .padding(top = 80.dp)
+                        // 四键顶部另有 16dp，距缩略图底边 14dp，不受音量条影响。
+                        .padding(top = PortraitQueueTopInset)
                         // 列表向下延伸进手势条安全区（Apple Music 口径：内容滚到小白条后面）。
                         // 溢出绘制、不裁剪 ⇒ 视口底沿 = **屏幕底**，归零点才能按"距屏幕底"量。
                         // 根 Column 的导航栏 padding 本身不动 ⇒ 封面 / 歌词页零回归。
@@ -887,8 +887,8 @@ internal fun MeloXIOSNowPlayingScene(
                     //   outset 是自定义布局修饰符，非 padding、非平移、真放宽约束变宽。
                     .meloXOutsetHorizontal(start = 0.dp, end = 8.dp)
                     .fillMaxWidth()
-                    .padding(top = 10.dp)
-                    .height(72.dp)
+                    .padding(top = PortraitHeaderGap)
+                    .height(PortraitHeaderSize)
                     .graphicsLayer {
                         alpha = 0f
                     }
@@ -939,11 +939,11 @@ internal fun MeloXIOSNowPlayingScene(
                 //   （外层 Box 的 TopCenter 子项），丢了原 Box(weight 1f) 里 SceneGrabber(22dp)
                 //   的向下让位 ⇒ 标题行上移贴顶。补回 SceneGrabber 高度，顶部态标题回到
                 //   状态栏下方 ~32dp（与单实体化前一致）。
-                .padding(top = 22.dp)
+                .padding(top = PortraitGrabberHeight)
                 .padding(horizontal = 32.dp)
                 .meloXOutsetHorizontal(start = 0.dp, end = 8.dp)
-                .padding(top = 10.dp)
-                .height(72.dp)
+                .padding(top = PortraitHeaderGap)
+                .height(PortraitHeaderSize)
                 .then(
                     // 竖屏分支唯一的 np-header：转屏时由它跟横屏 LandscapeSongHeader 配对。
                     // 🔴 收起态（首页）不挂 —— 同原 header 闸门，防首页静止转屏进 overlay 漏出。
@@ -959,19 +959,7 @@ internal fun MeloXIOSNowPlayingScene(
                 .graphicsLayer {
                     val p = headerAlpha.value.coerceIn(0f, 1f)
                     // 纵向：0=封面态（中心在封面标题处）→ 1=顶部态（中心回自身自然位）。
-                    // ★ 2026-12-06（用户「关音量条时标题也要下移一点」）：
-                    //   只在**顶部态**按 p 权重叠加 [MeloXHiddenVolumeBarContentShift]（关音量条时
-                    //   = 控件块内容的下移量；开音量条时为 0）。
-                    //   · p=0（封面态）位移为 0 ⇒ 封面标题位置不动；
-                    //   · **不改 padding/布局** ⇒ titleRowCenterY 不变，飞行公式
-                    //     `(coverTitleWindowY - titleRowCenterY)` 完全不受影响 ⇒ 切页一镜到底保持；
-                    //   · 缩略图侧 compactFrameTop 同步加同值（SharedHost），「缩略图与标题同 top」不破。
-                    val titleDropPx = if (MeloXSettingsRuntime.showVolumeSlider) {
-                        0f
-                    } else {
-                        MeloXHiddenVolumeBarContentShift.toPx()
-                    }
-                    translationY = (coverTitleWindowY - titleRowCenterY) * (1f - p) + titleDropPx * p
+                    translationY = (coverTitleWindowY - titleRowCenterY) * (1f - p)
                 }
                 // 横向左内缩：0=封面态(−4dp，与封面歌名行左缘对齐) → 1=顶部态(+84dp，给 72dp 缩略图让位)。
                 // ★ 2026-12-05（用户「切页标题行左右滑、右边的按钮正常」→ 选 B 只去回弹）：
@@ -2931,7 +2919,7 @@ private fun SceneGrabber(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(22.dp)
+            .height(PortraitGrabberHeight)
             .then(dragModifier)
             .clickable(
                 interactionSource = interaction,

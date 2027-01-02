@@ -393,17 +393,12 @@ internal val MeloXVolumeBarRowHeight = 42.dp
 /** 上游 b6ecc874 改名后的同名常量（PlayerUi / NowPlayingV2 使用）。 */
 internal val MeloXVolumeRowHeight = MeloXVolumeBarRowHeight
 
-/**
- * 隐藏音量条时，控件块内容 / 标题行 / 72dp 封面缩略图的**统一下移量**（2026-12-06）。
- *
- * 值 = 竖屏 `MeloXIOSNowPlayingScene` 调用 [MeloXNowPlayingCoreControls] 时传的
- * `volumeGapOverride`（24.dp）。三处必须同值，否则标题/缩略图/控件内容错位：
- *   · 控件块：顶部补 volumeGap、音量条位置放等高空占位（见 Column）；
- *   · 标题行：translationY 叠加 `× headerAlpha`（封面态 0、顶部态 = 本值）；
- *   · 缩略图：SharedHost 的 `compactFrameTop` 加本值（维持「缩略图与标题同 top」）。
- * ⚠ 改竖屏的 volumeGapOverride 时必须同步这里。
- */
-internal val MeloXHiddenVolumeBarContentShift = 24.dp
+// Portrait header geometry is independent of the bottom volume control.
+internal val PortraitGrabberHeight = 22.dp
+internal val PortraitHeaderGap = 10.dp
+internal val PortraitHeaderSize = 72.dp
+internal val PortraitHeaderTop = PortraitGrabberHeight + PortraitHeaderGap
+internal val PortraitQueueTopInset = 80.dp
 
 /** Clock position between media-controller polls, clamped to the known duration. */
 internal fun interpolatedPlaybackPositionMs(
