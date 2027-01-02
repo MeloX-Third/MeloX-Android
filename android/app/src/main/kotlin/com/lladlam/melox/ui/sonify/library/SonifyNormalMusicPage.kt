@@ -159,6 +159,7 @@ internal fun SonifyNormalMusicPage(
         listState = listState,
         rightBarIcon = {
             SonifyLibrarySortMenuButton(
+                    analysisSongs = songs,
                 selectedSort = { sortOrdinal },
                 onSelectSort = { sortOrdinal = it },
                 descending = { descending },

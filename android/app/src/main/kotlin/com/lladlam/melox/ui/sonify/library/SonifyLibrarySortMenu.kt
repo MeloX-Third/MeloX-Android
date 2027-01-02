@@ -9,6 +9,11 @@
  */
 package com.lladlam.melox.ui.sonify.library
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import com.lladlam.melox.R
+import com.lladlam.melox.core.model.SearchSong
+import com.lladlam.melox.playback.PlaylistAnalysisRequest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -59,13 +64,19 @@ internal fun SonifyLibrarySortMenuButton(
     modifier: Modifier = Modifier,
     supportsSongCount: Boolean = true,
     leadingAction: SonifyMenuAction? = null,
+    analysisSongs: List<SearchSong> = emptyList(),
 ) {
+    val context = LocalContext.current
+    val analyzeLabel = stringResource(R.string.playlist_analyze)
     var expanded by remember { mutableStateOf(false) }
     MeloXGlassSelectionMenu(
         expanded = expanded,
         onExpandedChange = { expanded = it },
         modifier = modifier.padding(end = 10.dp),
         items = buildList {
+            if (analysisSongs.isNotEmpty()) add(MeloXGlassSelectionItem(analyzeLabel) {
+                PlaylistAnalysisRequest.start(context, analysisSongs)
+            })
             leadingAction?.let {
                 add(MeloXGlassSelectionItem(it.text, onClick = it.onClick))
             }
@@ -118,13 +129,19 @@ internal fun SonifyDetailSortMenuButton(
     modifier: Modifier = Modifier,
     leadingActionText: String? = null,
     onLeadingAction: (() -> Unit)? = null,
+    analysisSongs: List<SearchSong> = emptyList(),
 ) {
+    val context = LocalContext.current
+    val analyzeLabel = stringResource(R.string.playlist_analyze)
     var expanded by remember { mutableStateOf(false) }
     MeloXGlassSelectionMenu(
         expanded = expanded,
         onExpandedChange = { expanded = it },
         modifier = modifier.padding(end = 10.dp),
         items = buildList {
+            if (analysisSongs.isNotEmpty()) add(MeloXGlassSelectionItem(analyzeLabel) {
+                PlaylistAnalysisRequest.start(context, analysisSongs)
+            })
             if (leadingActionText != null && onLeadingAction != null) {
                 add(MeloXGlassSelectionItem(leadingActionText, onClick = onLeadingAction))
             }

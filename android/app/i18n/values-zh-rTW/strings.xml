@@ -1832,4 +1832,8 @@
     <string name="lite_vip_error">操作失敗，請稍後再試</string>
     <string name="settings_glass_refresh_rate">玻璃背景更新率</string>
     <string name="player_mixing">混音</string>
+    <string name="queue_analyze_all">完整分析目前佇列（可能消耗流量）</string>
+    <string name="queue_analysis_busy">歌曲分析進行中</string>
+    <string name="queue_cache_required">請先啟用音訊分析持久快取</string>
+    <string name="queue_analysis_error">無歌曲或無法開始分析</string>
 </resources>

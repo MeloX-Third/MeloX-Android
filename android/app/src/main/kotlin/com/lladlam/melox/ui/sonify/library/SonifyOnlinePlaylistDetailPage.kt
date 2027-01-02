@@ -331,6 +331,7 @@ internal fun SonifyOnlinePlaylistDetailPage(
                 backdrop = titleBackdrop,
                 rightBarIcon = {
                     SonifyDetailSortMenuButton(
+                    analysisSongs = songs,
                         sortOptions = listOf(
                             SonifyPlaylistSort.Default.ordinal to "默认排序",
                             SonifyPlaylistSort.Name.ordinal to "按名称排序",

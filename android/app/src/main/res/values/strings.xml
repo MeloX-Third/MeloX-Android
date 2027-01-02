@@ -2014,4 +2014,8 @@
     <string name="lite_vip_error">Could not complete the request. Try again later.</string>
     <string name="settings_glass_refresh_rate">Glass background refresh rate</string>
     <string name="player_mixing">Mixing</string>
+    <string name="queue_analyze_all">Analyze entire current queue (may use data)</string>
+    <string name="queue_analysis_busy">Analysis already in progress</string>
+    <string name="queue_cache_required">Enable persistent analysis caching first</string>
+    <string name="queue_analysis_error">No songs available or analysis could not start</string>
 </resources>

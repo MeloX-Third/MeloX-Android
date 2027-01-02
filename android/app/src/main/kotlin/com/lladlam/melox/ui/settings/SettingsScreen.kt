@@ -191,6 +191,7 @@ import com.lladlam.melox.playback.MeloXAutoMixSettings
 import com.lladlam.melox.playback.MeloXEqualizerController
 import com.lladlam.melox.playback.MeloXPlaybackModePreferences
 import com.lladlam.melox.playback.MeloXAudioAnalysisPreferences
+import com.lladlam.melox.playback.PlaylistAnalysisRequest
 import com.lladlam.melox.playback.MeloXPlaybackService
 import com.lladlam.melox.playback.MeloXMediaCache
 import com.lladlam.melox.playback.MeloXListenTogetherCoordinator
@@ -2352,6 +2353,7 @@ private fun AutoMixSettings(context: android.content.Context) {
             onSelected = { MeloXPlaybackModePreferences.setAutoMixString(context, "automix_mode", it.name); refresh() },
             grouped = true,
         )
+        SettingsActionButton(stringResource(R.string.queue_analyze_all)) { PlaylistAnalysisRequest.start(context) }
         if (settings.mode == MeloXAutoMixMode.Smart) {
             SettingsExternalToggleRow(stringResource(R.string.settings_skip_quiet_opening), settings.skipQuietOpening, stringResource(R.string.settings_skip_quiet_opening_note), grouped = true) {
                 MeloXPlaybackModePreferences.setAutoMixBoolean(context, "automix_skip_quiet_opening", it)

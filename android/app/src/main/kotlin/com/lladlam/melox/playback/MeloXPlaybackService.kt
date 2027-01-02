@@ -1290,6 +1290,18 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             ACTION_TOGGLE_PLAYBACK -> player?.let { player ->
                 if (player.isPlaying) player.pause() else player.play()
             }
+            PlaylistAnalysisRequest.ACTION -> {
+                val queued = intent.getBooleanExtra("current_queue", false)
+                val songs = if (queued) null else PlaylistAnalysisRequest.take()
+                val snapshot = if (queued) player?.let { active ->
+                    List(active.mediaItemCount) { active.getMediaItemAt(it) }
+                } else null
+                if (songs.isNullOrEmpty() && snapshot.isNullOrEmpty()) {
+                    android.widget.Toast.makeText(this, R.string.queue_analysis_error, android.widget.Toast.LENGTH_SHORT).show()
+                } else startPlaylistAnalysis {
+                    snapshot ?: songs.orEmpty().map { PlaybackCommands.mediaItemFor(it, MusicQuality.Standard) }
+                }
+            }
             ACTION_ANALYZE_PLAYLIST -> {
                 val source = intent.getStringExtra(EXTRA_ANALYSIS_SOURCE)?.let(com.lladlam.melox.core.music.model.SourceId::parse)?.builtIn
                 val playlistId = intent.getStringExtra(EXTRA_ANALYSIS_PLAYLIST_ID)
@@ -1299,7 +1311,28 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         return super.onStartCommand(intent, flags, startId)
     }
 
-    private fun startPlaylistAnalysis(source: MusicSource, playlistId: String) {
+    private fun startPlaylistAnalysis(source: MusicSource, playlistId: String) = startPlaylistAnalysis {
+        if (source == MusicSource.Netease) {
+            val cookie = { NeteaseSessionStore.readCookie(this@MeloXPlaybackService) }
+            NeteaseLibraryClient(cookieProvider = cookie)
+                .playlistDetailBlocking(playlistId.toLong()).songs
+                .map { song -> PlaybackCommands.mediaItemFor(song, MusicQuality.Standard) }
+        } else {
+            val provider = MeloXMusicProviders.create(this@MeloXPlaybackService).require(source)
+            val summary = MusicPlaylistSummary(MusicResourceId(source, playlistId), "")
+            val capability = provider as? PlaylistCapability
+                ?: error("${source.displayName} 当前没有歌单详情能力")
+            capability.playlistDetail(summary, page = 1, pageSize = 500).tracks.map { track ->
+                ProviderPlaybackCommands.mediaItemFor(
+                    track = track,
+                    neteaseQuality = MusicQuality.Standard,
+                    qualityTier = AudioQualityTier.Standard,
+                )
+            }
+        }
+    }
+
+    private fun startPlaylistAnalysis(load: suspend () -> List<MediaItem>) {
         if (playlistAnalysisJob?.isActive == true) return
         // Media3 retains the foreground slot across buffering and short pauses.
         // Starting with a different notification ID would replace its media card.
@@ -1318,24 +1351,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         }
         playlistAnalysisJob = serviceScope.launch(Dispatchers.IO) {
             runCatching {
-                val items = if (source == MusicSource.Netease) {
-                    val cookie = { NeteaseSessionStore.readCookie(this@MeloXPlaybackService) }
-                    NeteaseLibraryClient(cookieProvider = cookie)
-                        .playlistDetailBlocking(playlistId.toLong()).songs
-                        .map { song -> PlaybackCommands.mediaItemFor(song, MusicQuality.Standard) }
-                } else {
-                    val provider = MeloXMusicProviders.create(this@MeloXPlaybackService).require(source)
-                    val summary = MusicPlaylistSummary(MusicResourceId(source, playlistId), "")
-                    val capability = provider as? PlaylistCapability
-                        ?: error("${source.displayName} 当前没有歌单详情能力")
-                    capability.playlistDetail(summary, page = 1, pageSize = 500).tracks.map { track ->
-                        ProviderPlaybackCommands.mediaItemFor(
-                            track = track,
-                            neteaseQuality = MusicQuality.Standard,
-                            qualityTier = AudioQualityTier.Standard,
-                        )
-                    }
-                }
+                val items = load().distinctBy { it.mediaId }
                 val pendingItems = items.filterNot { item ->
                     autoMixAnalyzer.hasPersistentFullAnalysis(item.analysisSongId())
                 }

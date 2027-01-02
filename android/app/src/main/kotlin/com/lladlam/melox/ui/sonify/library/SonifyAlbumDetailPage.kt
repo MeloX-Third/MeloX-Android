@@ -324,6 +324,7 @@ internal fun SonifyAlbumDetailPage(
                 backdrop = titleBackdrop,
                 rightBarIcon = {
                     SonifyDetailSortMenuButton(
+                    analysisSongs = songs,
                         sortOptions = listOf(
                             SonifyAlbumSort.TrackNumber.ordinal to "按曲目序号",
                             SonifyAlbumSort.Name.ordinal to "按名称排序",
