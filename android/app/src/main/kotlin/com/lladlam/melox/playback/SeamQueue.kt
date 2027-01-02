@@ -30,13 +30,13 @@ internal class SeamQueue {
 
     suspend fun path(tracks: List<QueueTrack>,settings: MeloXAutoMixSettings,offset: Int,seed: Int,after: Long,
                      segments: (String)->SeamMap?, full: (String)->MeloXAutoMixTrackAnalysis?,
-                     lyrics: (String)->List<LongRange>, log: (String)->Unit, constrained: Boolean=false): List<String> {
+                     lyrics: (String)->List<LongRange>, log: (String)->Unit, constrained: Boolean=false, graphFile: java.io.File?=null): List<String> {
         val a=tracks.first()
         val context=currentCoroutineContext()
         val budget=when {
             constrained || a.end-after<30000 -> 12
             a.end-after<90000 -> 32
-            else -> 48
+            else -> 64
         }
         val scores=tracks.drop(1).associate { context.ensureActive(); it.id to SmartQueuePlanner.predict(a,it,settings) }
         val pool=tracks.drop(1).sortedByDescending { scores.getValue(it.id).quality }.take(budget)
@@ -55,12 +55,15 @@ internal class SeamQueue {
         }
         val refined=mutableMapOf<String,SeamDecision>()
         val out=if (cues.isEmpty()) null else full(a.id)
-        if (out!=null) for ((id,options) in cues.entries.sortedByDescending { it.value.first().score }.take(budget/4)) {
+        if (out!=null) for ((id,options) in cues.entries.sortedByDescending { it.value.first().let { cue -> cue.score+.025*cue.harmonicSlices/5+.012*cue.pulse } }.take(budget/4)) {
             currentCoroutineContext().ensureActive()
             val next=full(id) ?: continue
             decision(settings,a.id,id,out,next,lyrics(a.id).mixWithin(out),lyrics(id).mixWithin(next),after,options)
                 ?.let { refined[id]=it }
         }
+        val graph=SeamGraph(graphFile)
+        val stamps=maps.mapValues { SeamGraph.fingerprint(it.value) }
+        var hits=0
         val path=SmartQueuePlanner.plan(a,pool,settings,offset,seed) { x,y ->
             context.ensureActive()
             val base=if (x.id==a.id) scores.getValue(y.id) else SmartQueuePlanner.predict(x,y,settings)
@@ -71,13 +74,20 @@ internal class SeamQueue {
                 x.id==a.id && refined.isNotEmpty() -> base.copy(quality=-5.0)
                 sourceMap==null || destMap==null -> base
                 else -> {
-                    val cue=if (x.id==a.id) cues[y.id]?.firstOrNull()
-                        else SeamSearch.preview(sourceMap,destMap)
-                    base.copy(quality=if(cue==null) base.quality*.72 else .25*base.quality+.75*cue.score)
+                    val preview=if (x.id==a.id) cues[y.id]?.firstOrNull()?.score else {
+                        hits++
+                        graph.score(stamps.getValue(x.id),stamps.getValue(y.id)) {
+                            hits--
+                            SeamSearch.preview(sourceMap,destMap)?.score
+                        }
+                    }
+                    base.copy(quality=if(preview==null) base.quality*.72 else .25*base.quality+.75*preview)
                 }
             }
         }
-        log("pool=${tracks.size} shortlist=${pool.size} maps=${maps.size} spectra=${maps.values.count { it.hasSpectrum }} refinedLimit=${budget/4} viable=${refined.size} first=${refined[path.firstOrNull()]?.diagnostic}")
+        context.ensureActive()
+        graph.flush()
+        log("pool=${tracks.size} shortlist=${pool.size} maps=${maps.size} spectra=${maps.values.count { it.hasSpectrum }} edges=${graph.size} hits=$hits refinedLimit=${budget/4} viable=${refined.size} first=${refined[path.firstOrNull()]?.diagnostic}")
         return path
     }
 }

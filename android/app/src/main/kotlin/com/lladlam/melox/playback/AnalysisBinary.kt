@@ -33,6 +33,20 @@ internal object AnalysisBinary {
         }
     }
 
+    // Increment magic when the preview scoring formula changes.
+    private const val EDGES=0x4d584501
+    fun writeEdges(file: File, entries: Map<Pair<Long,Long>,Double>)=write(file,EDGES) {
+        require(entries.size<=4096)
+        writeInt(entries.size)
+        entries.forEach { (key,value) -> writeLong(key.first); writeLong(key.second); writeDouble(value) }
+    }
+    fun readEdges(file: File)=read(file,EDGES) {
+        val n=readInt().also { require(it in 0..4096) }
+        val entries=LinkedHashMap<Pair<Long,Long>,Double>(n)
+        repeat(n) { entries[readLong() to readLong()]=readDouble().also { require(it.isFinite()) } }
+        entries
+    }
+
     fun writeTrack(file: File, a: MeloXAutoMixTrackAnalysis) = write(file, DATA) {
         writeDouble(a.bpm); writeDouble(a.confidence)
         writeLong(a.firstAudibleMs); writeLong(a.lastAudibleMs); writeLong(a.durationMs)

@@ -1299,6 +1299,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                             full={ autoMixAnalyzer.persistentFullAnalysis(ids.getValue(it)) },
                             lyrics={ MeloXProviderLyricsLoader.mixDocument(it)?.mixIntervals().orEmpty() },
                             log={ AutoMixHistory.record("Seamless queue $it") },
+                            graphFile=if (MeloXAudioAnalysisPreferences.persistentEnabled(this@MeloXPlaybackService))
+                                java.io.File(filesDir,"automix_analysis/preview.edges") else null,
                             constrained=Runtime.getRuntime().maxMemory()<256L*1024*1024 ||
                                 (android.os.Build.VERSION.SDK_INT>=29 &&
                                     (getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus ?: 0)>=2))

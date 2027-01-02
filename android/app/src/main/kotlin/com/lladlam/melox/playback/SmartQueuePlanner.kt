@@ -101,9 +101,10 @@ internal object SmartQueuePlanner {
         data class Path(val tracks: List<QueueTrack>, val score: Double)
         val candidates = pool.distinctBy { it.id }.filter { it.id != source.id }
         val cache = HashMap<Pair<String,String>,QueueFit>()
-        val width = if (settings.seamless && candidates.size>=32) 8 else 6
+        val deep=settings.seamless && candidates.size in 49..64
+        val width = if (deep) 10 else if (settings.seamless && candidates.size>=32) 8 else 6
         var beam = listOf(Path(listOf(source),0.0))
-        repeat(min(4,candidates.size)) { depth ->
+        repeat(min(if (deep) 6 else 4,candidates.size)) { depth ->
             val next = mutableListOf<Path>()
             for (path in beam) {
                 val a = path.tracks.last()
