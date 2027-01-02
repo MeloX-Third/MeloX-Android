@@ -1289,7 +1289,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
     private fun startPlaylistAnalysis(source: MusicSource, playlistId: String) {
         if (playlistAnalysisJob?.isActive == true) return
-        if (player?.isPlaying != true) {
+        // Media3 retains the foreground slot across buffering and short pauses.
+        // Starting with a different notification ID would replace its media card.
+        if (!isPlaybackOngoing()) {
             val notification = buildPlaylistAnalysisNotification()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(
@@ -1356,16 +1358,16 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 postPlaylistAnalysisNotification(completed = true)
             }
             withContext(Dispatchers.Main.immediate) {
-            if (analysisForegroundStarted && player?.isPlaying != true) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(Service.STOP_FOREGROUND_DETACH)
-                } else {
-                    @Suppress("DEPRECATION")
-                    stopForeground(false)
+                if (analysisForegroundStarted && !isPlaybackOngoing()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        stopForeground(Service.STOP_FOREGROUND_DETACH)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        stopForeground(false)
+                    }
                 }
                 analysisForegroundStarted = false
-            }
-            playlistAnalysisJob = null
+                playlistAnalysisJob = null
             }
         }
     }
