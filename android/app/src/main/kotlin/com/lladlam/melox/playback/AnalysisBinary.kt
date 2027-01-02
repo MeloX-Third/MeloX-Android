@@ -10,6 +10,7 @@ import java.util.zip.CRC32
 /** Big-endian v1: no floating point quantization. The last word covers the preceding bytes. */
 internal object AnalysisBinary {
     private const val DATA = 0x4d584101
+    private const val SEGMENTS = 0x4d585301
     private const val INDEX = 0x4d584901
 
     private fun write(file: File, magic: Int, body: DataOutputStream.() -> Unit) {
@@ -45,6 +46,10 @@ internal object AnalysisBinary {
             writeLong(f.timeMs); writeFloat(f.energy); writeFloat(f.lowRatio); writeFloat(f.midRatio)
             writeFloat(f.highRatio); writeFloat(f.novelty); writeFloat(f.onset); writeFloat(f.loudnessDb)
         }
+        if (a.localSpectrum.isNotEmpty()) {
+            writeInt(a.localSpectrum.size)
+            for (row in a.localSpectrum) { require(row.size==19); row.forEach(::writeFloat) }
+        }
     }
 
     fun readTrack(file: File) = read(file, DATA) {
@@ -58,7 +63,9 @@ internal object AnalysisBinary {
         val frames = List(count(36)) {
             MeloXAutoMixFrame(readLong(),readFloat(),readFloat(),readFloat(),readFloat(),readFloat(),readFloat(),readFloat())
         }
-        MeloXAutoMixTrackAnalysis(bpm,confidence,first,last,beats,downbeats,phrases,frames,duration,powers,silent,key)
+        // Original records end at the checksum. Extended records retain full precision.
+        val local = if (available()<=4) emptyList() else List(count(76)) { FloatArray(19) { readFloat() } }
+        MeloXAutoMixTrackAnalysis(bpm,confidence,first,last,beats,downbeats,phrases,frames,duration,powers,silent,key,local)
     }
 
     // One tiny independently replaceable record per key, never rewrite a global playlist index.
@@ -78,5 +85,27 @@ internal object AnalysisBinary {
         val key = readInt().takeIf { it in 0..23 }; val start = readLong(); val end = readLong()
         fun edge() = QueueEdge(readDouble(),readDouble(),readDouble(),readDouble(),readDouble(),readDouble(),readBoolean())
         QueueTrack(id,bpm,confidence,energy,edge(),edge(),key,start,end)
+    }
+
+    fun writeSegments(file: File, data: File, map: SeamMap) = write(file,SEGMENTS) {
+        writeLong(data.length()); writeLong(data.lastModified()); writeLong(map.duration)
+        writeInt(map.points.size)
+        for (p in map.points) {
+            writeLong(p.ms); writeFloat(p.energy); writeFloat(p.db); writeFloat(p.low); writeFloat(p.mid)
+            writeFloat(p.high); writeFloat(p.pulse); writeFloat(p.bpm); writeFloat(p.change); writeFloat(p.voice)
+            writeByte(p.anchor); writeBoolean(p.spectrum!=null)
+            p.spectrum?.forEach { writeShort((it*2048).toInt().coerceIn(-32768,32767)) }
+        }
+    }
+
+    fun readSegments(file: File, data: File) = read(file,SEGMENTS) {
+        require(data.isFile && readLong()==data.length() && readLong()==data.lastModified())
+        val duration = readLong()
+        val size = readInt().also { require(it in 1..124) }
+        SeamMap(duration,List(size) {
+            SeamPoint(readLong(),readFloat(),readFloat(),readFloat(),readFloat(),readFloat(),readFloat(),
+                readFloat(),readFloat(),readFloat(),readUnsignedByte(),
+                if (readBoolean()) FloatArray(19) { readShort()/2048f } else null)
+        })
     }
 }

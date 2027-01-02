@@ -53,6 +53,18 @@ class MeloXAudioAnalysisStore(context: Context) {
         track
     }
 
+    internal fun segments(key: String): SeamMap? = synchronized(lock(key)) {
+        val id = digest(key)
+        val data = File(directory,"$id.bin")
+        val seg = File(directory,"$id.seg")
+        if (seg.isFile) {
+            try { return AnalysisBinary.readSegments(seg,data) } catch (_: Exception) { seg.delete() }
+        }
+        val map = get(key)?.seamMap() ?: return null
+        if (data.isFile) runCatching { publish(seg) { AnalysisBinary.writeSegments(it,data,map) } }
+        map
+    }
+
     fun get(key: String): MeloXAutoMixTrackAnalysis? = synchronized(lock(key)) {
         val id = digest(key)
         val data = File(directory, "$id.bin")
@@ -75,7 +87,12 @@ class MeloXAudioAnalysisStore(context: Context) {
         val data = File(directory, "$id.bin")
         val index = File(directory, "$id.idx")
         index.delete()
+        val seg = File(directory,"$id.seg")
+        seg.delete()
         publish(data) { AnalysisBinary.writeTrack(it,analysis) }
+        if (key.endsWith("|0|${Long.MAX_VALUE}")) runCatching {
+            publish(seg) { AnalysisBinary.writeSegments(it,data,analysis.seamMap()) }
+        }
         runCatching { publish(index) { AnalysisBinary.writeIndex(it,data,analysis.queueTrack("")) } }
         File(directory, "$id.json").delete()
         Unit
