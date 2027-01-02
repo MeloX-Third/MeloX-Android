@@ -51,6 +51,35 @@ internal class MeloXBeatNet {
         }
         private val groupCounts = IntArray(3) { group -> bands.count { it.group == group } }
 
+        private fun addLocal(local: SeamSpectrum, magnitudes: FloatArray, chroma: DoubleArray?) {
+            for (bin in 16..150) {
+                val mag=magnitudes[bin]
+                if (mag<=magnitudes[bin-1] || mag<=magnitudes[bin+1]) continue
+                val note=(69+12*log2(bin*SAMPLE_RATE/(FFT_SIZE*440.0))).roundToInt()%12
+                val peak=sqrt(mag.toDouble())
+                if (chroma!=null) chroma[note]+=peak
+                local.peak(note,peak)
+            }
+            local.add(magnitudes)
+        }
+
+        // Same 100ms grid as analyze(), without generating 50Hz network inputs.
+        fun spectrumOnly(samples: FloatArray,count: Int): List<FloatArray> {
+            require(count in 1..min(samples.size,SAMPLES))
+            val local=Array((count+SAMPLE_RATE-1)/SAMPLE_RATE) { SeamSpectrum() }
+            val real=FloatArray(FFT_SIZE); val imaginary=FloatArray(FFT_SIZE)
+            val magnitudes=FloatArray(FFT_SIZE/2)
+            for (center in 0 until count step HOP*5) {
+                real.fill(0f); imaginary.fill(0f)
+                val start=center-WINDOW_SIZE/2
+                for (i in max(0,-start) until min(WINDOW_SIZE,count-start)) real[i]=samples[start+i]*window[i]
+                MeloXAutoMixAudioAnalyzer.fft(real,imaginary)
+                for (i in magnitudes.indices) magnitudes[i]=sqrt(real[i]*real[i]+imaginary[i]*imaginary[i])
+                addLocal(local[center/SAMPLE_RATE],magnitudes,null)
+            }
+            return local.map { it.finish() }
+        }
+
         fun analyze(samples: FloatArray, count: Int, offset: Long, predict: (FloatArray) -> FloatArray): Segment {
             val chroma = DoubleArray(12)
             val local = Array(32) { SeamSpectrum() }
@@ -74,16 +103,7 @@ internal class MeloXBeatNet {
                 energy[frame] = sqrt(squares / WINDOW_SIZE)
                 MeloXAutoMixAudioAnalyzer.fft(real, imaginary)
                 for (i in magnitudes.indices) magnitudes[i] = sqrt(real[i] * real[i] + imaginary[i] * imaginary[i])
-                // Sample existing spectral peaks every 100 ms. No second FFT or audio pass.
-                if (frame % 5 == 0 && frame * HOP < count) for (bin in 16..150) {
-                    val mag = magnitudes[bin]
-                    if (mag <= magnitudes[bin-1] || mag <= magnitudes[bin+1]) continue
-                    val note = (69 + 12 * kotlin.math.log2(bin * SAMPLE_RATE / (FFT_SIZE * 440.0))).roundToInt()
-                    val peak = sqrt(mag.toDouble())
-                    chroma[note % 12] += peak
-                    local[frame/50].peak(note % 12,peak)
-                }
-                if (frame % 5 == 0 && frame * HOP < count) local[frame/50].add(magnitudes)
+                if (frame % 5 == 0 && frame * HOP < count) addLocal(local[frame/50],magnitudes,chroma)
                 val base = frame * 272
                 for ((i, band) in bands.withIndex()) {
                     var magnitude = 0f

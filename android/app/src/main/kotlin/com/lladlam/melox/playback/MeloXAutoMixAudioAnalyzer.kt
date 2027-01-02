@@ -124,8 +124,9 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         withContext(Dispatchers.IO) {
             val key = "$songId|$uri|$windowStartMs|$windowDurationMs|$requireSpectrum"
             val persistentKey = "$ANALYSIS_VERSION|$songId|$windowStartMs|$windowDurationMs"
-            if (MeloXAudioAnalysisPreferences.persistentEnabled(context)) {
-                persistentStore.get(persistentKey)?.takeIf { !requireSpectrum || it.localSpectrum.isNotEmpty() }?.let {
+            val existing=if (MeloXAudioAnalysisPreferences.persistentEnabled(context)) persistentStore.get(persistentKey) else null
+            if (existing!=null) {
+                existing.takeIf { !requireSpectrum || SpectrumUpgrade.coverage(it.durationMs,it.localSpectrum)==SpectrumUpgrade.COMPLETE }?.let {
                     MeloXAutoMixDiagnostics.cacheHit(songId, cacheSize())
                     return@withContext it
                 }
@@ -138,7 +139,10 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                 MeloXAutoMixDiagnostics.started(songId)
                 try {
                     val result = decodePermits.withPermit {
-                        cached(key) ?: decode(uri, windowStartMs, windowDurationMs, manual).also {
+                        cached(key) ?: (if (requireSpectrum && existing!=null && existing.durationMs in 1..86_400_000L &&
+                            windowStartMs==0L && windowDurationMs==Long.MAX_VALUE) {
+                            upgrade(uri,existing,manual)
+                        } else decode(uri,windowStartMs,windowDurationMs,manual).finish()).also {
                             check(!requireSpectrum || it.localSpectrum.isNotEmpty())
                             check(expectedMs==null || kotlin.math.abs(expectedMs-it.durationMs)<=800L)
                             putCached(key, it)
@@ -203,12 +207,22 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         synchronized(cacheLock) { cache[key] = analysis }
     }
 
+    private suspend fun upgrade(uri: Uri, base: MeloXAutoMixTrackAnalysis, manual: Boolean): MeloXAutoMixTrackAnalysis {
+        val parts=SpectrumUpgrade.ranges(base.durationMs).map { range ->
+            val span=range.last+1-range.first
+            val decoded=decode(uri,range.first,span,manual,base.durationMs)
+            range.first to decoded.finishSpectrum(span)
+        }
+        return SpectrumUpgrade.merge(base,parts)
+    }
+
     private suspend fun decode(
         uri: Uri,
         requestedStartMs: Long,
         requestedDurationMs: Long,
         manual: Boolean,
-    ): MeloXAutoMixTrackAnalysis {
+        spectrumDuration: Long?=null,
+    ): FeatureAccumulator {
         val threadId = Process.myTid()
         val previousPriority = Process.getThreadPriority(threadId)
         runCatching { Process.setThreadPriority(if (manual) Process.THREAD_PRIORITY_DEFAULT else Process.THREAD_PRIORITY_BACKGROUND) }
@@ -239,12 +253,15 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                 0L
             }
                 .coerceAtLeast(0L) / 1_000L
+            if (spectrumDuration!=null && sourceDurationMs>0) {
+                require(abs(sourceDurationMs-spectrumDuration)<=800L) { "Spectrum duration mismatch" }
+            }
             val requestedAbsoluteStartMs = if (requestedStartMs < 0L) {
                 sourceDurationMs + requestedStartMs
             } else {
                 requestedStartMs
             }
-            val startMs = requestedAbsoluteStartMs.coerceIn(0L, sourceDurationMs)
+            val startMs = requestedAbsoluteStartMs.coerceIn(0L, spectrumDuration ?: sourceDurationMs)
             val endMs = if (requestedDurationMs == Long.MAX_VALUE) {
                 sourceDurationMs
             } else {
@@ -260,7 +277,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
             decoder.configure(inputFormat, null, null, 0)
             decoder.start()
 
-            val accumulator = FeatureAccumulator(timelineOffsetMs = startMs, beatNet::predict)
+            val accumulator = FeatureAccumulator(startMs, beatNet::predict, spectrumDuration!=null)
             val info = MediaCodec.BufferInfo()
             var inputEnded = false
             var outputEnded = false
@@ -311,6 +328,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                                 buffer.limit(info.offset + info.size)
                                 accumulator.consume(
                                     buffer.slice().order(ByteOrder.nativeOrder()),
+                                    ptsUs=info.presentationTimeUs,
                                     sampleRate = outputFormat.intOr(
                                         MediaFormat.KEY_SAMPLE_RATE,
                                         inputFormat.intOr(MediaFormat.KEY_SAMPLE_RATE, 44_100),
@@ -333,7 +351,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                     }
                 }
             }
-            return accumulator.finish()
+            return accumulator
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
@@ -348,17 +366,19 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
     private class FeatureAccumulator(
         private val timelineOffsetMs: Long,
         private val predict: (FloatArray) -> FloatArray,
+        private val spectrumOnly: Boolean,
     ) {
         private val samples = FloatArray(MeloXBeatNet.SAMPLES)
         private val segments = ArrayList<MeloXBeatNet.Segment>()
         private var count = 0
         private var meter: AutoMixMeter? = null
-        private var meterDisabled = false
+        private var meterDisabled = spectrumOnly
+        private val spectra=ArrayList<FloatArray>()
         private var sourcePhase = 0
         private var totalSamples = 0L
         private var segmentStartMs = timelineOffsetMs
 
-        fun consume(buffer: ByteBuffer, sampleRate: Int, channelCount: Int, pcmEncoding: Int) {
+        fun consume(buffer: ByteBuffer, sampleRate: Int, channelCount: Int, pcmEncoding: Int, ptsUs: Long) {
             val channels = channelCount.coerceAtLeast(1)
             val bytesPerSample = when (pcmEncoding) {
                 AudioFormat.ENCODING_PCM_FLOAT -> 4
@@ -375,6 +395,13 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
             if (!meterDisabled && meter == null) meter = AutoMixMeter(sampleRate, channels)
             val activeMeter = meter
             val frameBytes = bytesPerSample * channels
+            if (spectrumOnly && totalSamples==0L && timelineOffsetMs>0L) {
+                val delta=timelineOffsetMs*1000L-ptsUs
+                check(delta>=-100_000L) { "Seek overshot spectrum window" }
+                val skip=(max(0L,delta)*sampleRate+999999L)/1000000L
+                if (skip>=buffer.remaining()/frameBytes) return
+                buffer.position(buffer.position()+skip.toInt()*frameBytes)
+            }
             while (buffer.remaining() >= frameBytes) {
                 var mono = 0f
                 repeat(channels) {
@@ -403,9 +430,16 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         }
 
         private fun processSegment() {
-            segments += MeloXBeatNet.analyze(samples, count, segmentStartMs, predict)
+            if (spectrumOnly) spectra.addAll(MeloXBeatNet.spectrumOnly(samples,count))
+            else segments += MeloXBeatNet.analyze(samples, count, segmentStartMs, predict)
             segmentStartMs = timelineOffsetMs + totalSamples * 1000 / MeloXBeatNet.SAMPLE_RATE
             count = 0
+        }
+
+        fun finishSpectrum(span: Long): List<FloatArray> {
+            check(spectrumOnly && totalSamples>0 && abs(totalSamples*1000/MeloXBeatNet.SAMPLE_RATE-span)<=800L)
+            if (count>0) processSegment()
+            return spectra.take(((span+999)/1000).toInt())
         }
 
         fun finish(): MeloXAutoMixTrackAnalysis {
