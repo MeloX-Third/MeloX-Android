@@ -1332,15 +1332,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 }
             }
             scan(candidates.take(SMART_QUEUE_ANALYSIS_WINDOW+1))
-            // Upgrade only the current pair, within the existing generation's fetch permission.
-            val upgrades = if (settings.seamless) items.take(2).filter { item ->
-                item in window && item.mediaId in summaries &&
-                    (autoMixLocalSource(item) || MeloXNetworkAvailability.isOnline(this@MeloXPlaybackService)) &&
-                    autoMixAnalyzer.segments(item.analysisSongId())?.hasSpectrum != true
-            } else emptyList()
-            val load = window.filter { it.mediaId !in summaries || it in upgrades }.map { item -> async {
+            // Do not spend the upgrade budget on a neighbour that sorting may replace.
+            val load = window.filter { it.mediaId !in summaries }.map { item -> async {
                 try {
-                    val analysis = analyzeSmartQueueItem(item, item in upgrades)
+                    val analysis = analyzeSmartQueueItem(item, false)
                     MeloXSmartQueueBuilder.recordAnalysis(generation,item.mediaId,analysis)
                     analysis.queueTrack(item.mediaId)
                 }
@@ -1377,11 +1372,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         }
 
     private suspend fun loadFullTrack(item: MediaItem, songId: Long, upgrade: Boolean): MeloXAutoMixTrackAnalysis {
-        autoMixAnalyzer.persistentFullAnalysis(songId)?.takeIf { !upgrade || it.localSpectrum.isNotEmpty() }?.let { return it }
+        val cached=autoMixAnalyzer.persistentFullAnalysis(songId)
+        if (cached!=null && (!upgrade || cached.localSpectrum.isNotEmpty())) return cached
         val directUri = autoMixLocalUri(item)
-        if (directUri != null) return autoMixAnalyzer.analyze(songId, directUri, 0L, Long.MAX_VALUE, requireSpectrum=upgrade)
+        if (directUri != null) return autoMixAnalyzer.analyze(songId, directUri, 0L, Long.MAX_VALUE, requireSpectrum=upgrade, expectedMs=cached?.durationMs)
         return mediaPrefetcher.materialize(item).use { lease ->
-            autoMixAnalyzer.analyze(songId, android.net.Uri.fromFile(lease.file), 0L, Long.MAX_VALUE, requireSpectrum=upgrade)
+            autoMixAnalyzer.analyze(songId, android.net.Uri.fromFile(lease.file), 0L, Long.MAX_VALUE, requireSpectrum=upgrade, expectedMs=cached?.durationMs)
         }
     }
 
@@ -3063,6 +3059,65 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     Log.w(TAG, "AutoMix smart analysis unavailable for $sourceId -> $targetId: $reason")
                 } else {
                     Log.w(TAG, "AutoMix analysis failure discarded: $analysisState, error=${error.javaClass.simpleName}")
+                }
+            }
+            // The existing playable plan stays live while the actual pair is upgraded.
+            if (settings.seamless && result.isSuccess && mixStartedAt==0L && !PlaylistAnalysisRequest.busy) {
+                val generation=MeloXSmartQueueBuilder.generation()
+                val initial=result.getOrThrow().second
+                val headroom=SeamSearch.earliest(initial.out.durationMs)-active.currentPosition-6000L
+                suspend fun upgrade(item: MediaItem, base: MeloXAutoMixTrackAnalysis): MeloXAutoMixTrackAnalysis {
+                    if (base.localSpectrum.isNotEmpty() || PlaylistAnalysisRequest.busy ||
+                        !MeloXAudioAnalysisPreferences.persistentEnabled(this@MeloXPlaybackService)) return base
+                    val id=item.mediaId
+                    val local=autoMixLocalUri(item)!=null
+                    val allowed=local || (settings.analyzeStreaming &&
+                        MeloXSmartQueueBuilder.needsAnalysis(generation,id) &&
+                        MeloXNetworkAvailability.isOnline(this@MeloXPlaybackService))
+                    if (!allowed) {
+                        AutoMixHistory.record("Seamless spectrum id=${mixId(id)} skip=policy")
+                        return base
+                    }
+                    return try {
+                        val upgraded=analyzeSmartQueueItem(item,true)
+                        if (kotlin.math.abs(upgraded.durationMs-base.durationMs)>800L) return base
+                        MeloXSmartQueueBuilder.recordAnalysis(generation,id,upgraded)
+                        AutoMixHistory.record("Seamless spectrum id=${mixId(id)} rows=${upgraded.localSpectrum.size}")
+                        upgraded
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        MeloXSmartQueueBuilder.recordFailure(generation,id)
+                        AutoMixHistory.record("Seamless spectrum id=${mixId(id)} failure=${e.javaClass.simpleName}")
+                        base
+                    }
+                }
+                fun current() = mixStartedAt==0L && player===active && mixAnalysisSourceId==sourceId &&
+                    mixAnalysisTargetId==targetId && analysisSettings==settings && currentAutoMixSettings()==settings &&
+                    generation==MeloXSmartQueueBuilder.generation() && active.currentMediaItem?.mediaId==sourceId &&
+                    active.currentMediaItemIndex+1 < active.mediaItemCount && active.getMediaItemAt(active.currentMediaItemIndex+1).mediaId==targetId
+                if (current() && headroom>4000 && (initial.out.localSpectrum.isEmpty() || initial.next.localSpectrum.isEmpty())) {
+                    val upgraded=kotlinx.coroutines.withTimeoutOrNull(minOf(45000L,headroom)) {
+                        withContext(Dispatchers.IO) {
+                            val left=async { upgrade(outgoingItem,initial.out) }
+                            val right=async { upgrade(incomingItem,initial.next) }
+                            left.await() to right.await()
+                        }
+                    }
+                    val previous=mixEvidence
+                    if (upgraded!=null && previous!=null && current() && mixRefresh?.isActive!=true &&
+                        (upgraded.first!==initial.out || upgraded.second!==initial.next)) {
+                        val revised=previous.copy(out=upgraded.first,next=upgraded.second)
+                        val after=active.currentPosition+1500L
+                        val revisedPlan=withContext(Dispatchers.Default) {
+                            runCatching { scoreMix(settings,revised,sourceId,targetId,after) }.getOrNull()
+                        }
+                        if (current() && mixEvidence===previous && mixRefresh?.isActive!=true && revisedPlan!=null &&
+                            revisedPlan.outgoingStartMs>active.currentPosition+1000L) {
+                            mixEvidence=revised
+                            analyzedMixPlan=revisedPlan
+                            AutoMixHistory.record("Seamless spectrum applied=${revised.out.localSpectrum.size}/${revised.next.localSpectrum.size}")
+                        }
+                    }
                 }
             }
             mixAnalysisJob = null

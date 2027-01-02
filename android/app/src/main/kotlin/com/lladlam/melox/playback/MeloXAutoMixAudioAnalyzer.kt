@@ -119,6 +119,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         windowDurationMs: Long = Long.MAX_VALUE,
         manual: Boolean = false,
         requireSpectrum: Boolean = false,
+        expectedMs: Long? = null,
     ): MeloXAutoMixTrackAnalysis =
         withContext(Dispatchers.IO) {
             val key = "$songId|$uri|$windowStartMs|$windowDurationMs|$requireSpectrum"
@@ -139,6 +140,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                     val result = decodePermits.withPermit {
                         cached(key) ?: decode(uri, windowStartMs, windowDurationMs, manual).also {
                             check(!requireSpectrum || it.localSpectrum.isNotEmpty())
+                            check(expectedMs==null || kotlin.math.abs(expectedMs-it.durationMs)<=800L)
                             putCached(key, it)
                             if (MeloXAudioAnalysisPreferences.persistentEnabled(context)) {
                                 persistentStore.put(persistentKey, it)
