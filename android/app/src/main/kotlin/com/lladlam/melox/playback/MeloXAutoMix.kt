@@ -70,9 +70,13 @@ data class MeloXAutoMixSettings(
     val minimumConfidence: Double = DEFAULT_MINIMUM_CONFIDENCE,
     val analyzeStreaming: Boolean = true,
     val smartQueueAnalysisLimit: Int = 60,
-    val queueStyle: QueueStyle = QueueStyle.Natural,
+    val queueStyle: QueueStyle = QueueStyle.Seamless,
     val fallback: MeloXAutoMixFallback = MeloXAutoMixFallback.Crossfade,
+    val queueActive: Boolean = false,
 ) {
+    val seamless get() = queueActive && queueStyle == QueueStyle.Seamless && mode == MeloXAutoMixMode.Smart
+    val effectivePreloadMs get() = if (seamless) maxOf(75_000L, preloadLeadMs) else preloadLeadMs
+
     companion object {
         /** 「不限」：智能队列全量分析（默认值之外的显式选择）。 */
         const val UNLIMITED_ANALYSIS = -1
@@ -95,6 +99,7 @@ data class MeloXAutoMixSettings(
                 return values.firstOrNull { it.name == stored } ?: fallback
             }
             return MeloXAutoMixSettings(
+                queueActive = MeloXPlaybackModePreferences.smartQueue(context),
                 mode = enumValue("automix_mode", MeloXAutoMixMode.Smart, MeloXAutoMixMode.entries.toTypedArray()),
                 transitionBars = prefs.getInt("automix_transition_bars", 8).coerceIn(4, 16),
                 tailCutBars = prefs.getInt("automix_tail_cut_bars", 4).coerceIn(0, 8),
@@ -106,7 +111,7 @@ data class MeloXAutoMixSettings(
                 skipQuietOpening = prefs.getBoolean("automix_skip_quiet_opening", true),
                 minimumConfidence = readConfidence(prefs::getFloat),
                 analyzeStreaming = prefs.getBoolean("automix_analyze_streaming", true),
-                queueStyle = enumValue("automix_queue_style", QueueStyle.Natural, QueueStyle.entries.toTypedArray()),
+                queueStyle = enumValue("automix_queue_style", QueueStyle.Seamless, QueueStyle.entries.toTypedArray()),
                 smartQueueAnalysisLimit = analysisLimit(prefs.getInt("automix_smart_queue_analysis_limit", 60)),
                 fallback = enumValue("automix_fallback", MeloXAutoMixFallback.Crossfade, MeloXAutoMixFallback.entries.toTypedArray()),
             )

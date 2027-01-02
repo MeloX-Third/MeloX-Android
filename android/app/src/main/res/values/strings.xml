@@ -2014,7 +2014,8 @@
     <string name="lite_vip_error">Could not complete the request. Try again later.</string>
     <string name="settings_glass_refresh_rate">Glass background refresh rate</string>
     <string name="player_mixing">Mixing</string>
-    <string-array name="queue_styles"><item>Natural transitions</item><item>Continuous DJ</item><item>Build energy</item><item>Wind down</item><item>Energy waves</item><item>Smart shuffle</item></string-array>
+    <string name="queue_seamless_note">Smart Queue can blend from the final 60 seconds of one song into the first 30 seconds of the next. Parts of the intro or outro may be skipped.</string>
+    <string-array name="queue_styles"><item>Seamless</item><item>Natural transitions</item><item>Continuous DJ</item><item>Build energy</item><item>Wind down</item><item>Energy waves</item><item>Smart shuffle</item></string-array>
     <string name="queue_style">Queue style</string>
     <string name="queue_analyze_all">Analyze entire current queue (may use data)</string>
     <string name="queue_analysis_busy">Analysis already in progress</string>

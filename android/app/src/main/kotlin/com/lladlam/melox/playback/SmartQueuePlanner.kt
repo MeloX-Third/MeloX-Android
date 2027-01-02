@@ -2,7 +2,7 @@ package com.lladlam.melox.playback
 
 import kotlin.math.*
 
-enum class QueueStyle { Natural, DJ, Rise, Fall, Wave, Shuffle }
+enum class QueueStyle { Seamless, Natural, DJ, Rise, Fall, Wave, Shuffle }
 
 // Krumhansl profiles: 0..11 major, 12..23 minor. Abstain on weak tonal evidence.
 internal fun estimateQueueKey(chroma: DoubleArray): Int? {
@@ -110,6 +110,7 @@ internal object SmartQueuePlanner {
                     if (path.tracks.any { it.id == b.id }) continue
                     val fit = cache.getOrPut(a.id to b.id) { evaluate(a,b) }
                     val bonus = when (settings.queueStyle) {
+                        QueueStyle.Seamless -> .06*(1-abs(a.energy-b.energy)) + .05*harmonic(a.key,b.key)
                         QueueStyle.Natural -> 0.0
                         QueueStyle.DJ -> .10*fit.span/24000 + if (fit.strategy in listOf(AutoMixStrategy.Beat,AutoMixStrategy.Phrase)) .08 else 0.0
                         QueueStyle.Rise -> -.55*abs(b.energy-a.energy-.085)

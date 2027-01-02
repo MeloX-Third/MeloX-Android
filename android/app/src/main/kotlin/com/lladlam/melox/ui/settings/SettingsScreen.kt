@@ -2360,6 +2360,7 @@ private fun AutoMixSettings(context: android.content.Context) {
             items = QueueStyle.entries.map { it to styles[it.ordinal] }, grouped = true,
             onSelected = { MeloXPlaybackModePreferences.setAutoMixString(context, "automix_queue_style", it.name); refresh() },
         )
+        if (settings.queueStyle == QueueStyle.Seamless) SettingsRowNote(stringResource(R.string.queue_seamless_note))
         SettingsActionButton(stringResource(R.string.queue_analyze_all)) { PlaylistAnalysisRequest.start(context) }
         if (settings.mode == MeloXAutoMixMode.Smart) {
             SettingsExternalToggleRow(stringResource(R.string.settings_skip_quiet_opening), settings.skipQuietOpening, stringResource(R.string.settings_skip_quiet_opening_note), grouped = true) {

@@ -1711,7 +1711,8 @@
     <string name="lite_vip_error">失敗しました。後でもう一度お試しください。</string>
     <string name="settings_glass_refresh_rate">ガラス背景のリフレッシュレート</string>
     <string name="player_mixing">ミックス中</string>
-    <string-array name="queue_styles"><item>自然な接続</item><item>DJ ミックス</item><item>徐々に盛り上げる</item><item>徐々に落ち着く</item><item>波のように変化</item><item>スマートシャッフル</item></string-array>
+    <string name="queue_seamless_note">前の曲の最後の60秒と次の曲の最初の30秒でつなぎ目を探します。イントロやアウトロの一部をスキップする場合があります。</string>
+    <string-array name="queue_styles"><item>シームレス</item><item>自然な接続</item><item>DJ ミックス</item><item>徐々に盛り上げる</item><item>徐々に落ち着く</item><item>波のように変化</item><item>スマートシャッフル</item></string-array>
     <string name="queue_style">キューのスタイル</string>
     <string name="queue_analyze_all">現在のキュー全体を分析（通信あり）</string>
     <string name="queue_analysis_busy">分析中です</string>
