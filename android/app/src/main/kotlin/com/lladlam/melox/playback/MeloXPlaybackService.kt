@@ -176,6 +176,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var notificationFavoriteJob: Job? = null
     private val notificationPreferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "notification_left_action" || key == "notification_right_action") refreshNotificationButtons()
+        if (key?.startsWith("lyrics_notification") == true || key == "hyperos_super_island_enabled" ||
+            key == "system_lyrics_enabled"
+        ) {
+            systemLyricsGateAtMs = 0L
+            handler.post(notificationArtworkRefresh)
+        }
     }
 
     @Volatile private var lanPlayback = MeloXLanPlayback()
@@ -379,7 +385,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var superLyricPublisher: SuperLyricPublisher? = null
     private var systemLyricHasTranslation = false
     private var systemLyricsExternalSongKey: String? = null
-    private var systemLyricsLastNotificationKey: String? = null
+    private val lyricsNotice = LyricsNotificationState()
     private var systemLyricsSessionGeneration = 0L
     private var updatingSystemLyricsMetadata = false
     // ★ 2026-10-26 功耗：`maybeUpdateSystemLyrics` 的开关快照缓存（见该函数注释）。
@@ -422,14 +428,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var backgroundAnalysisScheduledId: String? = null
     private var smartQueueJob: Job? = null
     private var prefetchJob: Job? = null
-    private var notificationArtworkRevision = 0
     private val notificationArtworkRefresh = Runnable {
-        if (notificationArtworkRevision <= 0) return@Runnable
-        lyricsNotificationSource?.let { (line, next, metadata) ->
-            postLyricsNotification(line, next, metadata)
-        }
+        lyricsNotice.invalidate()
+        refreshLyricsNotice()
     }
-    @Volatile private var lyricsNotificationSource: Triple<String, String, MediaMetadata>? = null
     private var smartQueueJobGeneration = 0L
     private var smartQueueSourceId: String? = null
     private var smartQueueGeneration = -1L
@@ -594,6 +596,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             // the USB clock state from the deck that currently owns playback
             // so pausing the standby deck cannot freeze the DAC.
             com.lladlam.melox.usb.MeloXUsbAudioSession.onPlaybackChanged(player?.isPlaying == true)
+            if (!screenInteractive) handler.post { refreshLyricsNotice() }
             listenedTimeTracker.onPlayingChanged(SystemClock.elapsedRealtime(), isPlaying)
             Log.d(TAG, "isPlaying=$isPlaying, ongoing=${isPlaybackOngoing()}")
             // 与 STATE_READY 那条路径互补：无缝切歌（新歌已预加载、不经过 BUFFERING）
@@ -1248,6 +1251,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         handler.post(lanStateRunnable)
         handler.postDelayed(queuePersistRunnable, QUEUE_PERSIST_INTERVAL_MS)
         createLyricsNotificationChannel()
+        serviceScope.launch {
+            MeloXAppVisibility.foregroundStateFlow.collect { refreshLyricsNotice() }
+        }
         handler.post(modeMonitor)
         handler.postDelayed({
             player?.currentMediaItem?.let(::ensureBackgroundAnalysisScheduled)
@@ -2642,7 +2648,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         if (shouldClearLegacySystemLyrics(currentItem.mediaId)) {
             restoreSystemLyricsMetadata(active)
             resetSystemLyrics(null)
-            getSystemService(NotificationManager::class.java).cancel(LYRICS_NOTIFICATION_ID)
             return
         }
         mediaId ?: return
@@ -2650,14 +2655,20 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             restoreSystemLyricsMetadata(active)
             superLyricPublisher?.stop()
             colorOsLyricsPublisher?.setLyrics(null, null)
-            (getSystemService(NotificationManager::class.java)).cancel(LYRICS_NOTIFICATION_ID)
+            lyricsNotice.dismiss(::cancelLyricsNotice)
+            systemLyricsLastIndex = Int.MIN_VALUE
+            systemLyricsExternalSongKey = null
             return
         }
         if (systemLyricsMediaId != mediaId) resetSystemLyrics(currentItem)
         if (systemLyricsDocument == null && systemLyricsJob?.isActive != true) loadSystemLyrics(mediaId, currentItem)
         val document = systemLyricsDocument ?: return
-        val advance = systemLyricsGateAdvanceMs
-        val index = document.highlightedIndex(active.currentPosition + advance) ?: return
+        val index = document.highlightedIndex(active.currentPosition + systemLyricsGateAdvanceMs)
+        updateLyricsNotice(active, document, index, effectiveNotification, now)
+        if (index == null) {
+            systemLyricsLastIndex = Int.MIN_VALUE
+            return
+        }
         val lineChanged = index != systemLyricsLastIndex
         val playbackChanged = active.isPlaying != systemLyricsLastPlaying
         val externalSongKey = "$mediaId|${System.identityHashCode(document)}|${MeloXSettingsRuntime.showLyricTranslation}|${MeloXSettingsRuntime.showLyricRomanization}"
@@ -2667,7 +2678,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         systemLyricsLastPlaying = active.isPlaying
         systemLyricsLastDispatchRealtimeMs = now
         var line = document.lines.getOrNull(index)?.text?.trim().orEmpty()
-        val nextLine = document.lines.getOrNull(index + 1)?.text?.trim().orEmpty()
         val original = systemLyricsOriginalMetadata ?: currentItem.mediaMetadata.also {
             systemLyricsOriginalMetadata = it
         }
@@ -2765,18 +2775,44 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         } else if (!metadataEnabled) {
             restoreSystemLyricsMetadata(active)
         }
-        val notificationAllowedByScene =
-            (!MeloXSettingsRuntime.lyricNotificationBackgroundOnly || !MeloXAppVisibility.isForeground) &&
-                (!MeloXSettingsRuntime.lyricNotificationDismissWhenPaused || active.isPlaying)
-        if (effectiveNotification && notificationAllowedByScene) {
-            val notifKey = "$mediaId|$line|$nextLine|${active.isPlaying}"
-            if (notifKey != systemLyricsLastNotificationKey) {
-                systemLyricsLastNotificationKey = notifKey
-                postLyricsNotification(line, nextLine, original)
-            }
-        } else {
-            systemLyricsLastNotificationKey = null
-            getSystemService(NotificationManager::class.java).cancel(LYRICS_NOTIFICATION_ID)
+    }
+
+    // Event-driven refresh while the screen-off playback monitor sleeps. Never replay
+    // a saved line from an artwork callback or wake the full metadata pipeline.
+    private fun refreshLyricsNotice() {
+        if (playbackOwner.current !== this) return
+        val active = player ?: return
+        val document = systemLyricsDocument ?: return
+        if (active.currentMediaItem?.mediaId != systemLyricsMediaId) return
+        val enabled = MeloXSettingsRuntime.lyricNotificationsEnabled ||
+            MeloXSettingsPreferences.boolean(this, "hyperos_super_island_enabled", false)
+        val index = document.highlightedIndex(active.currentPosition + MeloXSettingsRuntime.lyricAdvanceMs)
+        updateLyricsNotice(active, document, index, enabled, SystemClock.elapsedRealtime())
+    }
+
+    private fun cancelLyricsNotice() {
+        runCatching { getSystemService(NotificationManager::class.java).cancel(LYRICS_NOTIFICATION_ID) }
+            .onFailure { Log.w(TAG, "Unable to dismiss lyrics notification", it) }
+    }
+
+    private fun updateLyricsNotice(
+        active: ExoPlayer, document: LyricsDocument, index: Int?, enabled: Boolean, now: Long,
+    ) {
+        lyricsNotice.update(
+            now, index, enabled, active.isPlaying,
+            MeloXSettingsRuntime.lyricNotificationBackgroundOnly, MeloXAppVisibility.isForeground,
+            MeloXSettingsRuntime.lyricNotificationDismissWhenPaused, ::cancelLyricsNotice,
+        ) { row ->
+            val original = systemLyricsOriginalMetadata ?: return@update false
+            runCatching {
+                val line = document.lines[row].text.trim().ifBlank {
+                    renderNotificationTemplate(MeloXSettingsRuntime.lyricNotificationFallback, "", original)
+                        .ifBlank { original.title?.toString().orEmpty() }
+                }
+                if (line.isBlank()) return@runCatching false
+                postLyricsNotification(line, document.lines.getOrNull(row + 1)?.text?.trim().orEmpty(), original)
+                true
+            }.onFailure { Log.w(TAG, "Unable to post lyrics notification", it) }.getOrDefault(false)
         }
     }
 
@@ -2806,7 +2842,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     )
                 }.getOrNull()
             }
-            if (systemLyricsMediaId == mediaId) systemLyricsDocument = loaded
+            if (systemLyricsMediaId == mediaId) {
+                systemLyricsDocument = loaded
+                if (!screenInteractive) refreshLyricsNotice()
+            }
             systemLyricsJob = null
         }
     }
@@ -2834,7 +2873,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         systemLyricsOriginalMetadata = item?.mediaMetadata
         systemLyricsLastIndex = Int.MIN_VALUE
         systemLyricsExternalSongKey = null
-        systemLyricsLastNotificationKey = null
+        handler.removeCallbacks(notificationArtworkRefresh)
+        lyricsNotice.dismiss(::cancelLyricsNotice)
         systemLyricsLastDispatchRealtimeMs = 0L
     }
 
@@ -2885,7 +2925,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     private fun postLyricsNotification(line: String, nextLine: String, metadata: MediaMetadata) {
-        lyricsNotificationSource = Triple(line, nextLine, metadata)
         val intent = Intent(this, MainActivity::class.java).apply {
             action = MainActivity.ACTION_OPEN_NOW_PLAYING
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -2916,8 +2955,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             lyricsNotificationArtwork.current()?.let(builder::setLargeIcon)
             val bytes = metadata.artworkData
             if (bytes != null && !lyricsNotificationArtwork.isCurrent(bytes)) {
-                lyricsNotificationArtwork.enqueue(bytes) { bitmap ->
-                    notificationArtworkRevision++
+                lyricsNotificationArtwork.enqueue(bytes) {
                     handler.removeCallbacks(notificationArtworkRefresh)
                     handler.postDelayed(notificationArtworkRefresh, 120L)
                 }
