@@ -1378,6 +1378,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         if (cached!=null && (!upgrade || cached.localSpectrum.isNotEmpty())) return cached
         val directUri = autoMixLocalUri(item)
         if (directUri != null) return autoMixAnalyzer.analyze(songId, directUri, 0L, Long.MAX_VALUE, requireSpectrum=upgrade, expectedMs=cached?.durationMs)
+        if (upgrade && cached!=null) return mediaPrefetcher.upgrade(item,autoMixAnalyzer,songId,false,cached.durationMs)
         return mediaPrefetcher.materialize(item).use { lease ->
             autoMixAnalyzer.analyze(songId, android.net.Uri.fromFile(lease.file), 0L, Long.MAX_VALUE, requireSpectrum=upgrade, expectedMs=cached?.durationMs)
         }

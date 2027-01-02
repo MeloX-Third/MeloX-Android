@@ -48,6 +48,25 @@ internal class MeloXMediaPrefetcher(
         }
     }
 
+    suspend fun upgrade(item: MediaItem, analyzer: MeloXAutoMixAudioAnalyzer, id: Long,
+                        manual: Boolean, duration: Long): MeloXAutoMixTrackAnalysis {
+        val spec=dataSpec(item)
+        if (duration>=160000L && !bypassMediaCache(spec.uri)) {
+            try {
+                val context=currentCoroutineContext()
+                return analyzer.analyze(id,spec.uri,manual=manual,requireSpectrum=true,expectedMs=duration,
+                    rangeSource={ AnalysisRangeSource(analysisSources,spec,context) })
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
+                android.util.Log.d("PlaylistAnalysis","Range fallback: ${failure.javaClass.simpleName}")
+            }
+        }
+        return materialize(item).use { lease ->
+            analyzer.analyze(id,android.net.Uri.fromFile(lease.file),manual=manual,requireSpectrum=true,expectedMs=duration)
+        }
+    }
+
     suspend fun materialize(mediaItem: MediaItem): AnalysisFile {
         val target = analysisFile(mediaItem)
         return files.acquire(target) { download(mediaItem, target) }

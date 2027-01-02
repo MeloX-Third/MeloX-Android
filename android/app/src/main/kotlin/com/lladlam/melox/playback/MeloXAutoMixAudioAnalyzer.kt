@@ -120,6 +120,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         manual: Boolean = false,
         requireSpectrum: Boolean = false,
         expectedMs: Long? = null,
+        rangeSource: (() -> android.media.MediaDataSource)? = null,
     ): MeloXAutoMixTrackAnalysis =
         withContext(Dispatchers.IO) {
             val key = "$songId|$uri|$windowStartMs|$windowDurationMs|$requireSpectrum"
@@ -141,8 +142,11 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                     val result = decodePermits.withPermit {
                         cached(key) ?: (if (requireSpectrum && existing!=null && existing.durationMs in 1..86_400_000L &&
                             windowStartMs==0L && windowDurationMs==Long.MAX_VALUE) {
-                            upgrade(uri,existing,manual)
-                        } else decode(uri,windowStartMs,windowDurationMs,manual).finish()).also {
+                            upgrade(uri,existing,manual,rangeSource)
+                        } else {
+                            check(rangeSource==null)
+                            decode(uri,windowStartMs,windowDurationMs,manual).finish()
+                        }).also {
                             check(!requireSpectrum || it.localSpectrum.isNotEmpty())
                             check(expectedMs==null || kotlin.math.abs(expectedMs-it.durationMs)<=800L)
                             putCached(key, it)
@@ -207,10 +211,10 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         synchronized(cacheLock) { cache[key] = analysis }
     }
 
-    private suspend fun upgrade(uri: Uri, base: MeloXAutoMixTrackAnalysis, manual: Boolean): MeloXAutoMixTrackAnalysis {
+    private suspend fun upgrade(uri: Uri, base: MeloXAutoMixTrackAnalysis, manual: Boolean, rangeSource: (() -> android.media.MediaDataSource)?): MeloXAutoMixTrackAnalysis {
         val parts=SpectrumUpgrade.ranges(base.durationMs).map { range ->
             val span=range.last+1-range.first
-            val decoded=decode(uri,range.first,span,manual,base.durationMs)
+            val decoded=decode(uri,range.first,span,manual,base.durationMs,rangeSource)
             range.first to decoded.finishSpectrum(span)
         }
         return SpectrumUpgrade.merge(base,parts)
@@ -222,6 +226,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         requestedDurationMs: Long,
         manual: Boolean,
         spectrumDuration: Long?=null,
+        rangeSource: (() -> android.media.MediaDataSource)?=null,
     ): FeatureAccumulator {
         val threadId = Process.myTid()
         val previousPriority = Process.getThreadPriority(threadId)
@@ -229,8 +234,14 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         var decodedBuffers = 0
+        var remote: android.media.MediaDataSource?=null
         try {
-            if (uri.scheme == "http" || uri.scheme == "https") {
+            if (rangeSource!=null) {
+                val input=rangeSource()
+                remote=input
+                input.size
+                extractor.setDataSource(input)
+            } else if (uri.scheme == "http" || uri.scheme == "https") {
                 extractor.setDataSource(
                     uri.toString(),
                     mapOf(
@@ -355,7 +366,8 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
-            extractor.release()
+            runCatching { extractor.release() }
+            runCatching { remote?.close() }
             runCatching { Process.setThreadPriority(previousPriority) }
         }
     }
