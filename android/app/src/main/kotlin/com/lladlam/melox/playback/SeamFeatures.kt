@@ -90,7 +90,12 @@ internal fun MeloXAutoMixTrackAnalysis.seamMap(): SeamMap {
         val bar = closest(downbeatTimesMs)
         val beat = closest(beatTimesMs)
         val t = if (sec==0) 0L else phrase ?: bar ?: beat ?: center
-        val local = beatTimesMs.filter { it in t-2600..t+2600 }.zipWithNext { a,b -> (b-a).toDouble() }
+        var cursor = beatTimesMs.binarySearch(t-2600).let { if (it<0) -it-1 else it } + 1
+        val local = ArrayList<Double>(12)
+        while (cursor<beatTimesMs.size && beatTimesMs[cursor]<=t+2600) {
+            local += (beatTimesMs[cursor]-beatTimesMs[cursor-1]).toDouble()
+            cursor++
+        }
         val interval = local.average()
         val stable = local.size>=3 && interval in 220.0..1200.0 && local.map { abs(it-interval) }.average()<interval*.12
         val frames = (0..9).mapNotNull { frameAt(t+it*100) }

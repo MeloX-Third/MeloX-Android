@@ -75,7 +75,8 @@ internal object SeamSearch {
             }
         }
         val ranked=best.sortedByDescending { it.score }
-        return (ranked.take(6)+ranked.distinctBy { it.start/8000 to it.entry/6000 }.take(10)+
-            ranked.filter { it.entry==0L }.take(2)).distinct().take(16)
+        return (ranked.take(6)+ranked.filter { it.entry==0L }.take(2)+
+            ranked.sortedBy { a.duration-it.start-it.span+it.entry }.take(2)+
+            ranked.distinctBy { it.start/8000 to it.entry/6000 }).distinct().take(16)
     }
 }
