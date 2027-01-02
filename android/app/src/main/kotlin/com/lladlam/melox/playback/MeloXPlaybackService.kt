@@ -409,6 +409,18 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var autoMixRetrySourceId: String? = null
     private var autoMixRetryAfterRealtimeMs = 0L
     private var mixStartedAt = 0L
+    private val seamStartup=SeamStartup()
+    private var seamRoute=-1
+    private var earlyStart=0L
+    private fun routeBucket(): Int = runCatching {
+        val router=getSystemService(android.media.MediaRouter::class.java) ?: return -1
+        val route=router.getSelectedRoute(android.media.MediaRouter.ROUTE_TYPE_LIVE_AUDIO)
+        route.deviceType
+    }.getOrDefault(-1)
+
+    private fun preRoll(plan: MeloXAutoMixPlan): Long =
+        if (plan.analysisMode=="seamless" && plan.durationMs>=5000) seamStartup.lead(seamRoute) else 0L
+
     private var mixPickupMs = -1L
     private var mixDurationMs = 0L
     private var mixOutgoingStartPositionMs = 0L
@@ -988,7 +1000,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             val plan = analyzedMixPlan
             val wake = if (active?.isPlaying == true && plan != null && plan.performsTransition &&
                 mixStartedAt == 0L && preparedMixSourceId != null && (plan.usedSmartAnalysis || plan.beatIndependent)) {
-                val until = (plan.outgoingStartMs-active.currentPosition) / active.playbackParameters.speed.toDouble()
+                val until = (plan.outgoingStartMs-preRoll(plan)-active.currentPosition) / active.playbackParameters.speed.toDouble()
                 mixWakeDelay(nextTickMs,until.toLong())
             } else nextTickMs
             handler.postDelayed(this, wake)
@@ -2289,7 +2301,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             return
         }
         val reachedTransitionPoint = if (candidate.usedSmartAnalysis || candidate.beatIndependent) {
-            active.currentPosition >= candidate.outgoingStartMs
+            active.currentPosition >= candidate.outgoingStartMs-preRoll(candidate)
         } else {
             remaining <= candidate.durationMs + candidate.outgoingEndOffsetMs
         }
@@ -2333,7 +2345,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     mixFirstLogged = false
                     mixLastLogged = false
                     mixFirst = mixEvidence?.nextLines?.firstOrNull { it.last >= candidate.incomingStartMs }?.first
-                    val endAt = active.currentPosition + MeloXAutoMixEnvelope.contentDuration(actualDuration,1f,candidate.outgoingEndRate,common=candidate.profile?.commonTempo==true).toLong()
+                    earlyStart=(candidate.outgoingStartMs-active.currentPosition).coerceIn(0L,preRoll(candidate))
+                    val endAt = active.currentPosition + earlyStart + MeloXAutoMixEnvelope.contentDuration(actualDuration,1f,candidate.outgoingEndRate,common=candidate.profile?.commonTempo==true).toLong()
                     mixLast = mixEvidence?.outLines?.lastOrNull { candidate.analysisMode!="seamless" || it.last<=endAt }?.last
                     mixSettings = settings
                     mixPlan = candidate.copy(durationMs = actualDuration)
@@ -2347,7 +2360,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     mixPickupMs = -1L
                     mixStartedAt = SystemClock.elapsedRealtime()
                     mixLastSpeedUpdateAt = mixStartedAt
-                    mixOutgoingStartPositionMs = active.currentPosition.coerceAtLeast(0L)
+                    mixOutgoingStartPositionMs = active.currentPosition.coerceAtLeast(0L)+earlyStart
                     mixIncomingStartPositionMs = incoming.currentPosition.coerceAtLeast(0L)
                     mixLastProgress = 0.0
                 }
@@ -2785,8 +2798,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             durationMs, mixPlan.outgoingStartRate, mixPlan.outgoingEndRate,common=mixPlan.profile?.commonTempo==true)
         val incomingProgress = MeloXAutoMixEnvelope.progress(incoming.currentPosition - mixIncomingStartPositionMs,
             durationMs, mixPlan.incomingStartRate, mixPlan.incomingEndRate,common=mixPlan.profile?.commonTempo==true)
-        if (incomingProgress > 0.0 && mixPickupMs < 0L) {
-            mixPickupMs = active.currentPosition - mixOutgoingStartPositionMs
+        if (incomingProgress > 0.0 && mixPickupMs == -1L) {
+            mixPickupMs = active.currentPosition - mixOutgoingStartPositionMs + earlyStart
         }
         val untilGuard = remaining - mixPlan.outgoingEndOffsetMs - MeloXAutoMixPlanner.HANDOFF_GUARD_MS
         if (incomingProgress <= 0.0 && untilGuard <= 0L) {
@@ -2890,6 +2903,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         incomingPlayer = incoming
         preparedMixSourceId = sourceId
         preparedMixTargetId = active.getMediaItemAt(nextIndex).mediaId
+        seamRoute=if (currentAutoMixSettings().seamless) routeBucket() else -1
         preparedMixSeekMs = initialEntry
         mixStartedAt = 0L
         mixPickupMs = -1L
@@ -3066,6 +3080,13 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
      */
     private fun completeAutoMix(old: ExoPlayer, incoming: ExoPlayer) {
         handler.removeCallbacks(mixEnvelope)
+        if (mixPlan.analysisMode=="seamless" && mixLastProgress>=1.0) {
+            val residual=MeloXAutoMixEnvelope.contentDuration(mixDurationMs,mixPlan.incomingStartRate,1f,common=mixPlan.profile?.commonTempo==true).toLong()-(incoming.currentPosition-mixIncomingStartPositionMs)
+            val clean=mixMeter?.cleanClock==true && mixPlan.profile?.commonTempo!=true &&
+                mixDurationMs>=5000 && seamRoute==routeBucket() && mixPickupMs in 0L..350L
+            seamStartup.observe(seamRoute,earlyStart,residual,clean)
+            AutoMixHistory.record("Seamless clock route=$seamRoute earlyMs=$earlyStart residualMs=$residual clean=$clean nextMs=${seamStartup.lead(seamRoute)}")
+        }
         mixMeter?.let { AutoMixHistory.record("meter ${it.summary(mixPlan.estimatedOverlapMs)}") }
         AutoMixHistory.record("handoff strategy=${mixPlan.strategy} progress=$mixLastProgress planned=$mixDurationMs pickupOutMs=$mixPickupMs expectedInMs=${MeloXAutoMixEnvelope.contentDuration(mixDurationMs,mixPlan.incomingStartRate,1f,common=mixPlan.profile?.commonTempo==true).toLong()} incomingAdvanced=${incoming.currentPosition - mixIncomingStartPositionMs}")
         Log.i(TAG, "AutoMix handoff: entryMs=$mixIncomingStartPositionMs, overlapMs=$mixDurationMs, " +

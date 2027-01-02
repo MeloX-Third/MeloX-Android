@@ -59,6 +59,10 @@ internal class MixRunMeter {
     private var covered = 0L
     private var quiet = 0L
     private var quietRun = 0L
+    private var interrupted = false
+    private var firstDecoded = -1L
+    private var startAt = -1L
+    val cleanClock get() = !interrupted && underruns==0 && maxTick<140 && maxHold<300 && firstDecoded>=0 && covered>2000
     private var underruns = 0
     private var maxFeedGap = 0L
     private var maxTick = 0L
@@ -72,6 +76,7 @@ internal class MixRunMeter {
     }
 
     fun discontinuity() {
+        interrupted = true
         lastAt = -1
         lastPosition = -1
         quietRun = 0
@@ -89,6 +94,8 @@ internal class MixRunMeter {
         lastPosition = position
         val a = old.recent(now)
         val b = fresh.recent(now)
+        if (startAt<0) startAt=now
+        if (firstDecoded<0 && b!=null && b>1e-7) firstDecoded=now-startAt
         if (a == null || b == null || dt !in 1L..150L) {
             quietRun = 0
             return
@@ -114,8 +121,20 @@ internal class MixRunMeter {
             val t = weight[i]
             if (t == 0L) "na" else "${db(left[i],t)}/${db(right[i],t)}"
         }
-        return "expectedSharedMs=$expected pcmProxyMs=$shared pcmCoverageMs=$covered firstPcmMs=$firstShared " +
+        return "expectedSharedMs=$expected pcmProxyMs=$shared pcmCoverageMs=$covered firstPcmMs=$firstShared decodedInMs=$firstDecoded " +
             "pcmQuietRunMs=$quiet levelDbFS=$bands maxGainStep10000=${(largestStep*10000).roundToInt()} " +
             "underruns=$underruns maxFeedMs=$maxFeedGap maxTickMs=$maxTick clockHoldMs=$maxHold"
+    }
+}
+
+/** Estimate decoder startup, not speaker latency. Never seek or correct a running handoff. */
+internal class SeamStartup {
+    private val estimates=mutableMapOf<Int,Long>()
+    fun lead(route: Int)=estimates[route] ?: 0L
+    fun observe(route: Int, early: Long, residual: Long, clean: Boolean) {
+        val lag=early+residual
+        if (!clean || route<0 || lag !in -30L..350L) return
+        val previous=lead(route)
+        estimates[route]=(previous+(lag-previous).coerceIn(-100L,100L)*3/4).coerceIn(0L,160L)
     }
 }
