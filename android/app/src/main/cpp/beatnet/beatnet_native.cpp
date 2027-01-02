@@ -1,4 +1,5 @@
 #include "beatnet_native.h"
+#include "beatnet_accel.h"
 
 #include <algorithm>
 #include <array>
@@ -48,14 +49,23 @@ void LstmLayer(const float* input, const float* input_weights,
   std::array<float, kProjection> hidden{};
   std::array<float, kProjection> cell{};
   std::array<float, 4 * kProjection> gates{};
+  std::array<float,4*kProjection> combined{};
+  for (int i=0;i<4*kProjection;++i) combined[i]=biases[i]+biases[4*kProjection+i];
+  std::vector<float> inputs(kFrames*4*kProjection);
+  const bool accelerated=Accelerate(input,input_weights,combined.data(),4*kProjection,kProjection,inputs.data());
   for (int frame = 0; frame < kFrames; ++frame) {
     const float* frame_input = input + frame * kProjection;
     for (int gate_row = 0; gate_row < 4 * kProjection; ++gate_row) {
       const float* wx = input_weights + gate_row * kProjection;
       const float* rh = recurrent_weights + gate_row * kProjection;
-      float sum = biases[gate_row] + biases[4 * kProjection + gate_row];
-      for (int index = 0; index < kProjection; ++index)
-        sum += wx[index] * frame_input[index] + rh[index] * hidden[index];
+      float sum = combined[gate_row];
+      if (accelerated) {
+        sum = inputs[frame * 4 * kProjection + gate_row];
+        for (int index = 0; index < kProjection; ++index) sum += rh[index] * hidden[index];
+      } else {
+        for (int index = 0; index < kProjection; ++index)
+          sum += wx[index] * frame_input[index] + rh[index] * hidden[index];
+      }
       gates[gate_row] = sum;
     }
     for (int index = 0; index < kProjection; ++index) {
@@ -76,7 +86,7 @@ bool Predict(const float* features, float* activations) {
   const Weights weights = GetWeights();
   std::vector<float> projected(kFrames * kProjection);
   std::array<float, kConvChannels * kConvWidth> convolution{};
-  std::array<float, kConvChannels * kPooledWidth> pooled{};
+  std::vector<float> pooled(kFrames * kConvChannels * kPooledWidth);
   for (int frame = 0; frame < kFrames; ++frame) {
     const float* feature = features + frame * kFeatures;
     for (int channel = 0; channel < kConvChannels; ++channel) {
@@ -87,12 +97,16 @@ bool Predict(const float* features, float* activations) {
         convolution[channel * kConvWidth + position] = std::max(0.0f, sum);
       }
       for (int position = 0; position < kPooledWidth; ++position)
-        pooled[channel * kPooledWidth + position] = std::max(
+        pooled[(frame * kConvChannels + channel) * kPooledWidth + position] = std::max(
             convolution[channel * kConvWidth + position * 2],
             convolution[channel * kConvWidth + position * 2 + 1]);
     }
-    Dense(pooled.data(), weights.projection_w, weights.projection_b,
-          kProjection, 2 * kPooledWidth, projected.data() + frame * kProjection);
+  }
+  if (!Accelerate(pooled.data(), weights.projection_w, weights.projection_b,
+                  kProjection, 2 * kPooledWidth, projected.data())) {
+    for (int frame=0; frame<kFrames; ++frame)
+      Dense(pooled.data()+frame*2*kPooledWidth, weights.projection_w, weights.projection_b,
+            kProjection, 2 * kPooledWidth, projected.data() + frame * kProjection);
   }
   std::vector<float> layer0(kFrames * kProjection);
   std::vector<float> layer1(kFrames * kProjection);
