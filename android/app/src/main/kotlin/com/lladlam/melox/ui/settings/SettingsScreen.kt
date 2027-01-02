@@ -31,6 +31,7 @@ import android.os.StatFs
 import android.provider.Settings as AndroidSettings
 import android.widget.Toast
 import com.lladlam.melox.playback.vocalsep.Separation
+import com.lladlam.melox.playback.vocalsep.SeparationModelStatus
 import com.lladlam.melox.playback.vocalsep.VocalSepModels
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -2838,28 +2839,46 @@ private fun PlayerAppearanceSettings(context: android.content.Context, source: M
 @Composable
 private fun SeparationModelSettings(context: android.content.Context) {
     val scope = rememberCoroutineScope()
-    var installed by remember { mutableStateOf(VocalSepModels.modelFile(context).isFile) }
+    var status by remember { mutableStateOf<SeparationModelStatus?>(null) }
     var busy by remember { mutableStateOf(false) }
+    suspend fun refreshStatus() {
+        status = withContext(Dispatchers.IO) { Separation.modelStatus(context) }
+    }
+    LaunchedEffect(Unit) { refreshStatus() }
     fun change(uri: android.net.Uri?, download: Boolean = false) {
         if (busy) return
         busy = true
+        val wasUpdate = download && status == SeparationModelStatus.UpdateAvailable
         scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { if (download) Separation.download(context) else Separation.install(context, uri) } }
             busy = false
-            installed = VocalSepModels.modelFile(context).isFile
+            refreshStatus()
             if (result.isFailure) Toast.makeText(context, "操作失败，请确认模型文件兼容且完整", Toast.LENGTH_LONG).show()
+            else if (wasUpdate) Toast.makeText(context, "人声分离模型已更新", Toast.LENGTH_SHORT).show()
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) change(uri)
     }
+    val installed = status != null && status != SeparationModelStatus.Missing
     SettingsGlassGroup {
-        SettingsRowNote(if (installed) "人声分离 · 本地 AI 模型" else "人声分离 · 立体声中心分离，可能同时削弱居中的乐器。可下载弥乐 AI 模型或导入兼容模型。")
-        if (!installed) SettingsActionButton(if (busy) "处理中…" else "下载人声分离模型 · 12.2 MB") { change(null, true) }
-        SettingsActionButton(if (busy) "处理中…" else if (installed) "移除分离模型" else "导入分离模型") {
-            if (!busy) {
-                if (installed) change(null) else picker.launch(arrayOf("*/*"))
+        SettingsRowNote(
+            when (status) {
+                null -> "人声分离 · 正在检查本地模型…"
+                SeparationModelStatus.UpdateAvailable -> "人声分离 · 发现新的 OnAir v4 微调模型，可更新并继续使用当前模型。"
+                SeparationModelStatus.Current -> "人声分离 · 本地 AI 模型（OnAir v4）"
+                else -> "人声分离 · 立体声中心分离，可能同时削弱居中的乐器。可下载弥乐 AI 模型或导入兼容模型。"
             }
+        )
+        if (status == SeparationModelStatus.Missing || status == SeparationModelStatus.UpdateAvailable) {
+            SettingsActionButton(
+                if (busy) "处理中…" else if (status == SeparationModelStatus.UpdateAvailable) "更新人声分离模型 · 12.2 MB" else "下载人声分离模型 · 12.2 MB",
+            ) { change(null, true) }
+        }
+        if (installed) SettingsActionButton(if (busy) "处理中…" else "移除分离模型") {
+            if (!busy) change(null)
+        } else if (status == SeparationModelStatus.Missing) SettingsActionButton(if (busy) "处理中…" else "导入分离模型") {
+            if (!busy) picker.launch(arrayOf("*/*"))
         }
     }
 }

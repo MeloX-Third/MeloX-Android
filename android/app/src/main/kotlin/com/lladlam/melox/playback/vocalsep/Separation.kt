@@ -18,6 +18,17 @@ data class SeparationState(
     val error: Boolean = false,
 )
 
+internal enum class SeparationModelStatus { Missing, UpdateAvailable, Current }
+
+internal fun separationModelStatus(hash: String?): SeparationModelStatus = when {
+    hash == null -> SeparationModelStatus.Missing
+    hash == FastV2.HASH -> SeparationModelStatus.Current
+    else -> SeparationModelStatus.UpdateAvailable
+}
+
+internal fun acceptsSeparationModelHash(hash: String, download: Boolean): Boolean =
+    hash == FastV2.HASH || (!download && (hash == FastV2.LEGACY_V1_HASH || hash == LEGACY_MSS_HASH))
+
 internal object Separation {
     val state = MutableStateFlow(SeparationState())
 
@@ -54,11 +65,31 @@ internal object Separation {
         if (it.ratio >= .98f) it.copy(enabled = false, ratio = previous) else it
     }
 
-    // Both imports and downloads are pinned before native inference.
-    private const val MODEL_HASH = "5c26862181c29cc24d0f39c247910195eaf1fa685451b88748c497dba7b664e5"
+    internal const val MODEL_URL = "https://mdl.lladlam.top/models/urktv/v2/fast-64-fp16-refine.tflite"
+    /** Imported legacy mss-model.tflite; downloaded/installed Fast V2 has its own pinned hash. */
+    internal const val LEGACY_MSS_HASH = "5c26862181c29cc24d0f39c247910195eaf1fa685451b88748c497dba7b664e5"
+
+    fun modelStatus(context: Context): SeparationModelStatus {
+        val file = VocalSepModels.modelFile(context)
+        if (!file.isFile) return SeparationModelStatus.Missing
+        return separationModelStatus(runCatching { sha256(file) }.getOrNull())
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(65536)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
 
     fun download(context: Context) {
-        val url = java.net.URL("https://mdl.lladlam.top/models/urktv/v1/fast-64-fp16-refine.tflite")
+        val url = java.net.URL(MODEL_URL)
         val connection = url.openConnection() as javax.net.ssl.HttpsURLConnection
         try {
             connection.connectTimeout = 15000
@@ -97,8 +128,14 @@ internal object Separation {
                         }
                     }
                 val hash = digest.digest().joinToString("") { "%02x".format(it) }
-                require(hash == FastV2.HASH || (!download && hash == MODEL_HASH))
-                check(temp.renameTo(target))
+                require(acceptsSeparationModelHash(hash, download))
+                try {
+                    android.system.Os.rename(temp.absolutePath, target.absolutePath)
+                } catch (error: Exception) {
+                    // Keep the previous installed model if the atomic replacement is unavailable.
+                    temp.delete()
+                    throw java.io.IOException("无法替换本地分离模型", error)
+                }
             } finally {
                 temp.delete()
             }

@@ -11,7 +11,9 @@ import kotlin.math.*
 internal class FastV2(private val rate: Int, private val predict: (FloatArray, FloatArray) -> Unit) {
     companion object {
         const val SIZE = 12187796L
-        const val HASH = "152abc2cc56d785fba7d52458c26911d45dde255933923476a70dac7d5467385"
+        const val HASH = "afde472ba77d3bb992b770cc7ad8221d6adea856b5645261298ef58e6862c326"
+        /** Previous URKTV Fast V2 weights kept valid for manual import and installed fallback. */
+        const val LEGACY_V1_HASH = "152abc2cc56d785fba7d52458c26911d45dde255933923476a70dac7d5467385"
         private const val N = 6144
         private const val H = 1024
         private const val STEP = 32 * H
