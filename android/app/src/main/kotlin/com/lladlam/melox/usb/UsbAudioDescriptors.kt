@@ -1,6 +1,6 @@
 package com.lladlam.melox.usb
 
-/** A UAC1 stereo PCM alternate setting with an adaptive or synchronous OUT endpoint. */
+/** Stereo PCM alternate setting. UAC2 rates are verified on its clock source at open. */
 internal data class UsbAudioStream(
     val interfaceNumber: Int,
     val alternate: Int,
@@ -12,6 +12,9 @@ internal data class UsbAudioStream(
     val rates: List<Int>,
     val rateRange: IntRange?,
     val frequencyControl: Boolean,
+    val clock: UsbClock? = null,
+    val feedback: Int = 0,
+    val feedbackBytes: Int = 0,
 ) {
     fun supports(rate: Int): Boolean = rate in rates || rateRange?.contains(rate) == true
 
@@ -25,10 +28,12 @@ internal data class UsbAudioStream(
 
     fun canPlay(rate: Int, speed: Int): Boolean {
         val packets = packetsPerSecond(speed) ?: return false
-        return rate in 1..192_000 && supports(rate) &&
+        return rate in 1..192_000 && (clock != null || supports(rate)) &&
             ((rate.toLong() + packets - 1) / packets) * bytesPerSample * 2 <= maxPacketSize
     }
 }
+
+internal data class UsbClock(val control: Int, val id: Int, val writable: Boolean)
 
 internal object UsbAudioDescriptors {
     fun parse(raw: ByteArray): List<UsbAudioStream> {
@@ -40,9 +45,17 @@ internal object UsbAudioDescriptors {
         var interval = 0; var bytesPerSample = 0; var bitResolution = 0; var dataEndpoint = false
         var rates = emptyList<Int>(); var range: IntRange? = null; var frequencyControl = false
         var configurations = 0
+        var uac2 = false; var ac = false; var terminal = 0
+        val clocks = mutableMapOf<Int, UsbClock>()
+        val terminals = mutableMapOf<Int, Int>()
+        var async = false; var feedback = 0; var feedbackBytes = 0; var syncAddress = 0
         fun flush() {
-            if (streaming && pcm && format && alt > 0 && endpoint != 0 && (rates.isNotEmpty() || range != null)) {
-                result += UsbAudioStream(number, alt, endpoint, maxPacket, interval, bytesPerSample, bitResolution, rates, range, frequencyControl)
+            val clock = if (uac2) terminals[terminal]?.let(clocks::get) else null
+            if (async && (feedback == 0 || syncAddress != 0 && syncAddress != feedback)) return
+            if (streaming && pcm && format && alt > 0 && endpoint != 0 &&
+                (if (uac2) clock != null else rates.isNotEmpty() || range != null)) {
+                result += UsbAudioStream(number, alt, endpoint, maxPacket, interval, bytesPerSample, bitResolution,
+                    rates, range, frequencyControl, clock, if (async) feedback else 0, if (async) feedbackBytes else 0)
             }
         }
         var at = 0
@@ -57,12 +70,36 @@ internal object UsbAudioDescriptors {
                     if (length < 9) return emptyList()
                     flush()
                     number = u(at + 2); alt = u(at + 3)
-                    streaming = u(at + 5) == 1 && u(at + 6) == 2 && u(at + 7) == 0
+                    uac2 = u(at + 7) == 0x20
+                    ac = u(at + 5) == 1 && u(at + 6) == 1 && uac2
+                    if (ac) { clocks.clear(); terminals.clear() }
+                    terminal = 0; async = false; feedback = 0; feedbackBytes = 0; syncAddress = 0
+                    streaming = u(at + 5) == 1 && u(at + 6) == 2 && (uac2 || u(at + 7) == 0)
                     pcm = false; format = false; endpoint = 0; maxPacket = 0
                     interval = 0; bytesPerSample = 0; bitResolution = 0; dataEndpoint = false
                     rates = emptyList(); range = null; frequencyControl = false
                 }
-                0x24 -> if (streaming && length >= 3) {
+                0x24 -> if (ac && length >= 4) {
+                    val id = u(at + 3)
+                    when (u(at + 2)) {
+                        0x0a -> if (length >= 8 && id != 0 && (u(at + 5) and 1) != 0) {
+                            clocks[id] = UsbClock(number, id, u(at + 5) and 3 == 3)
+                        }
+                        // USB streaming input terminal, directly linked to a clock source.
+                        2 -> if (length >= 17 && id != 0 && u(at + 4) == 1 && u(at + 5) == 1) terminals[id] = u(at + 7)
+                    }
+                } else if (streaming && uac2 && length >= 3) {
+                    when (u(at + 2)) {
+                        1 -> if (length >= 16) {
+                            terminal = u(at + 3)
+                            pcm = u(at + 5) == 1 && u(at + 6) == 1 && triple(at + 7) == 0 && u(at + 10) == 2
+                        }
+                        2 -> if (length >= 6) {
+                            bytesPerSample = u(at + 4); bitResolution = u(at + 5)
+                            format = u(at + 3) == 1 && bytesPerSample in 2..4 && bitResolution in 16..(bytesPerSample * 8)
+                        }
+                    }
+                } else if (streaming && length >= 3) {
                     when (u(at + 2)) {
                         1 -> if (length >= 7) pcm = u(at + 5) == 1 && u(at + 6) == 0
                         2 -> if (length >= 8) {
@@ -86,18 +123,24 @@ internal object UsbAudioDescriptors {
                     val attributes = u(at + 3)
                     val sync = (attributes shr 2) and 3
                     dataEndpoint = false
-                    // Asynchronous endpoints require a separate feedback clock driver.
-                    if (u(at + 2) and 0x80 == 0 && attributes and 3 == 1 && sync in 2..3 &&
-                        (attributes shr 4) and 3 == 0 && (length < 9 || u(at + 8) == 0)) {
-                        val packet = u(at + 4) or (u(at + 5) shl 8)
+                    val packet = u(at + 4) or (u(at + 5) shl 8)
+                    val address = u(at + 2)
+                    if (address in 0x81..0x8f && attributes and 0x3f == 0x11 && packet in 3..4 && u(at + 6) in 1..10) {
+                        if (feedback != 0) return emptyList()
+                        feedback = address; feedbackBytes = packet
+                    }
+                    if (address in 1..15 && attributes and 3 == 1 && sync in 1..3 &&
+                        (attributes shr 4) and 3 == 0 && (sync == 1 || length < 9 || u(at + 8) == 0)) {
                         // High-bandwidth multi-transaction endpoints need a different scheduler.
                         if (packet in 1..1024 && endpoint == 0) {
-                            endpoint = u(at + 2)
+                            async = sync == 1
+                            syncAddress = if (length >= 9) u(at + 8) else 0
+                            endpoint = address
                             maxPacket = packet; interval = u(at + 6); dataEndpoint = true
                         }
                     }
                 }
-                0x25 -> if (dataEndpoint && length >= 4 && u(at + 2) == 1) {
+                0x25 -> if (!uac2 && dataEndpoint && length >= 4 && u(at + 2) == 1) {
                     frequencyControl = u(at + 3) and 1 != 0
                 }
             }
