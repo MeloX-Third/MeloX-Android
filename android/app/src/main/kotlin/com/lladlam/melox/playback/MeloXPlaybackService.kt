@@ -2819,10 +2819,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             MeloXAutoMixTransitionRuntime.lead(preparedMixTargetId)
             AutoMixHistory.record("ui-lead position=$inTime progress=$progress cachedLyrics=${mixEvidence?.nextLyrics != null}")
         }
-        if (MeloXAutoMixTransitionRuntime.incomingLead && MeloXAutoMixTransitionRuntime.lyricLeadId == null &&
+        val earlyWords = mixPlan.analysisMode == "seamless" && evidence?.nextLyrics != null &&
+            seamLyricsReady(oldSinging,last?.minus(outTime),first?.minus(inTime),gains.incoming)
+        if ((earlyWords || MeloXAutoMixTransitionRuntime.incomingLead) && MeloXAutoMixTransitionRuntime.lyricLeadId == null &&
             mixLyricsMayLead(oldSinging,freshSinging,last?.minus(outTime),first?.minus(inTime),gains.outgoing)) {
             MeloXAutoMixTransitionRuntime.leadLyrics(preparedMixTargetId)
-            AutoMixHistory.record("lyric-lead position=$inTime oldPosition=$outTime progress=$progress")
+            AutoMixHistory.record("lyric-lead position=$inTime oldPosition=$outTime progress=$progress early=$earlyWords firstDeltaMs=${first?.minus(inTime)}")
         }
         active.setDeckGain(gains.outgoing)
         incoming.setDeckGain(gains.incoming)
@@ -2913,7 +2915,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private fun scoreMix(settings: MeloXAutoMixSettings, evidence: MixEvidence, source: String, target: String, after: Long): MeloXAutoMixPlan? {
         if (settings.seamless) {
             val result=seamQueue.decision(settings,source,target,evidence.out,evidence.next,evidence.outLines,evidence.nextLines,after)
-            val message="Seamless pair=${mixId(source)}->${mixId(target)} after=$after ${result?.diagnostic ?: "fallback=standard"}"
+            val message="Seamless pair=${mixId(source)}->${mixId(target)} after=$after spectra=${evidence.out.localSpectrum.size}/${evidence.next.localSpectrum.size} ${result?.diagnostic ?: "fallback=standard"}"
             AutoMixHistory.record(message)
             Log.i(TAG,message)
             if (result!=null) return result.plan

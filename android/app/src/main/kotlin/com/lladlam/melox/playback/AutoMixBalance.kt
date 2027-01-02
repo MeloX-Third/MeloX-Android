@@ -79,3 +79,8 @@ internal fun mixLyricsMayLead(oldSinging: Boolean, freshSinging: Boolean, untilL
     if (freshSinging || (untilFirst != null && untilFirst in 0L..200L)) return true
     return untilLast > 6000L && (untilFirst == null || untilFirst < untilLast)
 }
+
+// Only advance independently when the cached incoming words are about to be audible.
+internal fun seamLyricsReady(oldSinging: Boolean, untilLast: Long?, untilFirst: Long?, gain: Float) =
+    !oldSinging && (untilLast == null || untilLast <= 0L) && untilFirst != null &&
+        untilFirst <= 220L && gain >= .10f

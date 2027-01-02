@@ -21,7 +21,9 @@ internal class SeamQueue {
                  cues: List<SeamCue>?=null): SeamDecision? {
         val key=Key(source,target,settings,stamp(a),stamp(b),outLines.hashCode(),inLines.hashCode())
         synchronized(plans) { plans[key] }?.takeIf { it.plan.outgoingStartMs>=after }?.let { return it.copy(diagnostic="cache=hit ${it.diagnostic}") }
-        val result=SeamPlanner.choose(settings,a,b,outLines,inLines,after,cues) ?: return null
+        val extra=if (outLines.isEmpty() && inLines.isEmpty()) emptyList() else
+            SeamSearch.vocalCues(a.seamMap(),b.seamMap(),after,outLines,inLines)
+        val result=SeamPlanner.choose(settings,a,b,outLines,inLines,after,cues,extra) ?: return null
         synchronized(plans) { plans[key]=result }
         return result
     }

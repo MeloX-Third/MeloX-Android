@@ -3,7 +3,7 @@ package com.lladlam.melox.playback
 import kotlin.math.*
 
 internal data class SeamCue(val start: Long, val entry: Long, val span: Long, val score: Double,
-    val pulse: Double, val ratio: Double, val phrase: Boolean, val color: Double, val harmony: Double)
+    val pulse: Double, val ratio: Double, val phrase: Boolean, val color: Double, val harmony: Double, val harmonicSlices: Int=0)
 
 /** Compare five matched slices along each overlap. No PCM, player access or network calls. */
 internal object SeamSearch {
@@ -55,7 +55,34 @@ internal object SeamSearch {
             (.53+harmonicWeight+rhythmWeight+evidence)
         val score=base-.04*(5-shared)-.06*(1-span/8000.0).coerceAtLeast(0.0)
         if (!score.isFinite()) return null
-        return SeamCue(x.ms,y.ms,span,score,pulse,ratio(x.bpm,y.bpm),x.anchor>=2 && y.anchor>=2,tone,h)
+        return SeamCue(x.ms,y.ms,span,score,pulse,ratio(x.bpm,y.bpm),x.anchor>=2 && y.anchor>=2,tone,h,harmonyN)
+    }
+
+    // Build fresh candidates around breaths, rather than rounding a safe cut to a beat.
+    fun vocalCues(a: SeamMap, b: SeamMap, after: Long, outLines: List<LongRange>,
+                  inLines: List<LongRange>): List<SeamCue> {
+        if (min(a.duration,b.duration)<12000 || a.points.isEmpty() || b.points.isEmpty()) return emptyList()
+        val first=max(after,earliest(a.duration))
+        val last=a.duration-MeloXAutoMixPlanner.HANDOFF_GUARD_MS
+        if (last-first<1500) return emptyList()
+        fun breaths(lines: List<LongRange>, range: LongRange) = lines.asSequence()
+            .filter { it.last>=range.first-800 && it.first<=range.last+800 }
+            .flatMap { sequenceOf(it.last+350,it.first-500) }
+            .filter { it in range && SeamPlanner.cutAllowed(it,lines) }.distinct()
+        val ends=(sequenceOf(last)+breaths(outLines,first+1500..last)).filter { SeamPlanner.cutAllowed(it,outLines) }
+            .distinct().sortedDescending().take(7).toList()
+        val entries=(sequenceOf(0L)+breaths(inLines,0L..latestEntry(b.duration))+
+            b.anchors(true).asSequence().map { it.ms }.filter { SeamPlanner.cutAllowed(it,inLines) })
+            .distinct().take(10).map { b.at(it).copy(ms=it,anchor=if(b.at(it).ms==it) b.at(it).anchor else 0) }.toList()
+        val choices=ArrayList<SeamCue>()
+        for (end in ends) for (length in longArrayOf(16000,12000,8000,5500,3200)) {
+            val start=max(first,end-length)
+            if (end-start<1500) continue
+            val x=a.at(start).let { it.copy(ms=start,anchor=if(it.ms==start) it.anchor else 0) }
+            for (y in entries) if(y.ms+end-start<=b.duration/2) match(a,b,x,y,end-start)?.let { choices.add(it) }
+        }
+        val ranked=choices.sortedByDescending { it.score }
+        return (ranked.take(3)+ranked.distinctBy { it.entry }+ranked.distinctBy { it.start+it.span }).distinct().take(12)
     }
 
     fun shortlist(a: SeamMap,b: SeamMap,after: Long=0, floorMs: Long=1500L): List<SeamCue> {

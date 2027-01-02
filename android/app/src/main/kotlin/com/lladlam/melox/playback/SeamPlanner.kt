@@ -38,7 +38,7 @@ internal object SeamPlanner {
 
     fun choose(settings: MeloXAutoMixSettings, out: MeloXAutoMixTrackAnalysis, next: MeloXAutoMixTrackAnalysis,
                outLines: List<LongRange>, inLines: List<LongRange>, after: Long=0,
-               cues: List<SeamCue>?=null): SeamDecision? {
+               cues: List<SeamCue>?=null, extra: List<SeamCue> = emptyList()): SeamDecision? {
         if (!settings.seamless || out.frames.isEmpty() || next.frames.isEmpty()) return null
         val ranked=cues ?: SeamSearch.shortlist(out.seamMap(),next.seamMap(),after)
         val continuity=MixContinuity(out,next)
@@ -46,7 +46,7 @@ internal object SeamPlanner {
         val last=out.durationMs-MeloXAutoMixPlanner.HANDOFF_GUARD_MS
         var winner: SeamDecision?=null
         var tested=0; var rejected=0
-        for (cue in ranked.take(16)) {
+        for (cue in (ranked.take(16)+extra).distinct()) {
             val entry=cue.entry
             if (entry !in 0..SeamSearch.latestEntry(next.durationMs) || !cutAllowed(entry,inLines)) continue
             val incoming=inLines.filter { it.first>=entry }
@@ -107,10 +107,10 @@ internal object SeamPlanner {
                         usedSmartAnalysis=true,profile=profile,analysisMode="seamless",strategy=option.strategy,
                         estimatedOverlapMs=q.overlap)
                     winner=SeamDecision(plan,score,"start=$start end=$end entry=$entry duration=$span strategy=${option.strategy} "+
-                        "driftMs=$drift color=${cue.color} harmony=${cue.harmony} swap=$swap exposedMs=${risk.exposedMs} $q")
+                        "driftMs=$drift color=${cue.color} harmony=${cue.harmony} harmonicSlices=${cue.harmonicSlices}/5 pulse=${cue.pulse} ratio=${cue.ratio} swap=$swap exposedMs=${risk.exposedMs} $q")
                 }
             }
         }
-        return winner?.let { it.copy(diagnostic="cues=${ranked.size} tested=$tested veto=$rejected score=${it.quality} ${it.diagnostic}") }
+        return winner?.let { it.copy(diagnostic="cues=${ranked.size} breaths=${extra.size} tested=$tested veto=$rejected score=${it.quality} ${it.diagnostic}") }
     }
 }
