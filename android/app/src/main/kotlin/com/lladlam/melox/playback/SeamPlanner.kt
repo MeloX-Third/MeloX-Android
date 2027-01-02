@@ -1,0 +1,116 @@
+package com.lladlam.melox.playback
+
+import kotlin.math.*
+
+internal data class SeamDecision(val plan: MeloXAutoMixPlan, val quality: Double, val diagnostic: String)
+
+internal object SeamPlanner {
+    // A word gap inside a sung line is not a safe cut. Leave a small breath on both sides.
+    internal fun cutAllowed(ms: Long, lines: List<LongRange>): Boolean {
+        if (ms==0L) return true
+        val before=lines.lastOrNull { it.first<=ms }
+        val after=lines.firstOrNull { it.first>ms }
+        return (before==null || ms-before.last>=200) && (after==null || after.first-ms>=160) &&
+            (before==null || after==null || after.first-before.last>=650)
+    }
+
+    private fun error(grid: LongArray, at: Long): Long {
+        val i=grid.binarySearch(at)
+        if(i>=0) return 0
+        return min(grid.getOrNull(-i-1)?.minus(at) ?: 500L, grid.getOrNull(-i-2)?.let { at-it } ?: 500L)
+    }
+
+    private fun phase(out: MeloXAutoMixTrackAnalysis, next: MeloXAutoMixTrackAnalysis,
+                      start: Long, entry: Long, span: Long, oldRate: Float, newRate: Float): Double? {
+        val grid=next.beatTimesMs
+        var index=grid.binarySearch(entry).let { if(it<0) -it-1 else it }
+        var sum=0.0; var count=0
+        val until=entry+MeloXAutoMixEnvelope.contentDuration(span,newRate,1f)
+        while(index<grid.size && grid[index]<until) {
+            val time=grid[index++]
+            val progress=MeloXAutoMixEnvelope.progress(time-entry,span,newRate,1f)
+            if (progress !in 0.15..0.85) continue
+            val x=start+MeloXAutoMixEnvelope.contentDuration(span,1f,oldRate,progress).roundToLong()
+            sum+=min(180L,error(out.beatTimesMs,x)); count++
+        }
+        return if(count>=3) sum/count else null
+    }
+
+    fun choose(settings: MeloXAutoMixSettings, out: MeloXAutoMixTrackAnalysis, next: MeloXAutoMixTrackAnalysis,
+               outLines: List<LongRange>, inLines: List<LongRange>, after: Long=0,
+               cues: List<SeamCue>?=null): SeamDecision? {
+        if (!settings.seamless || out.frames.isEmpty() || next.frames.isEmpty()) return null
+        val ranked=cues ?: SeamSearch.shortlist(out.seamMap(),next.seamMap(),after)
+        val continuity=MixContinuity(out,next)
+        val earliest=max(after,SeamSearch.earliest(out.durationMs))
+        val last=out.durationMs-MeloXAutoMixPlanner.HANDOFF_GUARD_MS
+        var winner: SeamDecision?=null
+        var tested=0; var rejected=0
+        for (cue in ranked.take(16)) {
+            val entry=cue.entry
+            if (entry !in 0..SeamSearch.latestEntry(next.durationMs) || !cutAllowed(entry,inLines)) continue
+            val incoming=inLines.filter { it.first>=entry }
+            val reliable=min(out.confidence,next.confidence)>=settings.minimumConfidence && cue.pulse>.30
+            val cap=min(.03,settings.maxTempoAdjustment)
+            val correction=if (settings.tempoMatching && reliable && abs(cue.ratio-1)<=cap*1.4)
+                (cue.ratio-1).coerceIn(-cap,cap) else 0.0
+            for (shift in listOf(0.0,correction).distinct()) {
+                val oldRate=(1-shift).toFloat(); val newRate=(1+shift).toFloat()
+                val span=min(cue.span,((last-cue.start)/((1.0+oldRate)/2)).toLong())
+                if (span !in 1500L..32000L || entry+span*(1+newRate)*.5>next.durationMs-500) continue
+                val offsets=if(reliable) -120L..120L step 20 else -40L..40L step 20
+                val choice=offsets.mapNotNull { delta ->
+                    val start=cue.start+delta
+                    val end=start+MeloXAutoMixEnvelope.contentDuration(span,1f,oldRate).toLong()
+                    if(start<earliest || end>last || !cutAllowed(end,outLines)) return@mapNotNull null
+                    val drift=if(reliable) phase(out,next,start,entry,span,oldRate,newRate) else null
+                    Triple(start,end,drift)
+                }.minByOrNull { (start,_,drift) -> (drift ?: 0.0)+abs(start-cue.start)*.015 } ?: continue
+                val (start,end,drift)=choice
+                if (cue.pulse>.60 && drift!=null && drift>65) continue
+                val outgoing=outLines.filter { it.last<=end }
+                val voices=MixVoices(out,next,outgoing,incoming,settings.fadeCurve)
+                fun clock(delta: Long, from: Float,to: Float): Long = when {
+                    delta<0 -> -1
+                    delta>MeloXAutoMixEnvelope.contentDuration(span,from,to) -> span+1
+                    else -> (span*MeloXAutoMixEnvelope.progress(delta,span,from,to)).roundToLong()
+                }
+                val first=incoming.firstOrNull()?.let { clock(it.first-entry,newRate,1f) }
+                val tail=outgoing.lastOrNull()?.let { clock(it.last-start,1f,oldRate) }
+                val x=start+MeloXAutoMixEnvelope.contentDuration(span,1f,oldRate,.5).toLong()
+                val y=entry+MeloXAutoMixEnvelope.contentDuration(span,newRate,1f,.5).toLong()
+                val base=AutoMixProfile.forPair(out,next,x,y,first!=null && first<=3000)
+                fun energy(t: MeloXAutoMixTrackAnalysis,ms: Long)=t.frameAt(ms)?.energy?.toDouble() ?: 0.0
+                val drop=energy(out,start)-energy(out,end)
+                val rise=energy(next,entry+span)-energy(next,entry)
+                val off=(drift?.div(125.0) ?: 1.0).coerceIn(0.0,1.0)
+                val beat=if (reliable && drift!=null && drift<=30) cue.pulse else 0.0
+                val options=mixChoices(base,span,tail,first,drop,rise,beat,off,off,cue.phrase)
+                for (option in options) {
+                    tested++
+                    val anchor=out.downbeatTimesMs.filter { it in start+span*3/10..start+span*7/10 }.minByOrNull { abs(it-x) }
+                    val swap=if (beat>.38 && anchor!=null && base.bass>.30)
+                        clock(anchor-start,1f,oldRate).toDouble()/span else null
+                    val profile=option.profile.protected().copy(bassSwap=swap,highCenter=.32)
+                    val risk=voices.risk(start,entry,span,oldRate,newRate,profile)
+                    val edge=voices.edges(start,entry,span,oldRate,newRate,profile)
+                    val q=continuity.evaluate(start,entry,span,oldRate,newRate,profile,settings.fadeCurve)
+                    if (risk.veto(span)!=null || q.reject(span,edge,risk.supportedMs>120)!=null ||
+                        q.hole>400 || q.dip>7 || q.overlap<min(700L,span/4) || risk.exposedMs>600) {
+                        rejected++; continue
+                    }
+                    val score=cue.score-.32*(q.cost+edge.penalty+risk.cost+option.penalty+q.blendCost(span,risk))-
+                        .035*max(0.0,q.dip-3)-.09*cue.pulse*off-.8*abs(shift)-.05*abs(span-16000)/16000
+                    if (!score.isFinite() || score<.42 || score<=(winner?.quality ?: 0.0)) continue
+                    val plan=MeloXAutoMixPlan(span,entry,outgoingStartMs=start,
+                        outgoingEndOffsetMs=last-end,outgoingEndRate=oldRate,incomingStartRate=newRate,
+                        usedSmartAnalysis=true,profile=profile,analysisMode="seamless",strategy=option.strategy,
+                        estimatedOverlapMs=q.overlap)
+                    winner=SeamDecision(plan,score,"start=$start end=$end entry=$entry duration=$span strategy=${option.strategy} "+
+                        "driftMs=$drift color=${cue.color} harmony=${cue.harmony} swap=$swap exposedMs=${risk.exposedMs} $q")
+                }
+            }
+        }
+        return winner?.let { it.copy(diagnostic="cues=${ranked.size} tested=$tested veto=$rejected score=${it.quality} ${it.diagnostic}") }
+    }
+}

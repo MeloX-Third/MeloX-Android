@@ -18,6 +18,7 @@ data class AutoMixProfile(
     val firstMs: Long = -1,
     val lastMs: Long = -1,
     val protectWords: Boolean = false,
+    val bassSwap: Double? = null,
 ) {
     fun time(progress: Double): Double = warp(progress, center)
 
@@ -71,7 +72,11 @@ data class AutoMixProfile(
         fun focus(anchor: Long) = if (anchor < 0) 0.0 else smooth(1 - abs(ms - anchor) / 1450.0)
         val old = focus(lastMs)
         val fresh = focus(firstMs)
-        val l = smooth((warp(progress, lowCenter) - .24) / .52)
+        // Transfer bass across one short, smooth window centred on a measured downbeat.
+        val l = bassSwap?.let { anchor ->
+            val width = (620.0 / spanMs.coerceAtLeast(1)).coerceIn(.025,.22)
+            smooth((progress-anchor)/width+.5)
+        } ?: smooth((warp(progress, lowCenter) - .24) / .52)
         val m = smooth((time(progress) - .22) / .56)
         val h = smooth(warp(progress, highCenter) / (if (protectWords) .71 else .85))
         // During the outgoing word release, leave the old consonants in front of
