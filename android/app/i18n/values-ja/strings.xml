@@ -1296,10 +1296,10 @@
     <string name="settings_tempo_matching">テンポを合わせる</string>
     <string name="settings_tempo_matching_note">BPM の分析が信頼できるとき、両方のプレーヤーの速度をなめらかに合わせます。</string>
     <string name="settings_max_tempo_adjustment">テンポ変更の上限</string>
-    <string name="settings_smart_queue_intro">オンにすると、プレイリストの後ろの曲を BPM で並べ、切り替えがなめらかになります。</string>
+    <string name="settings_smart_queue_intro">AutoMix の分析で最大 4 曲先まで計画します。</string>
     <string name="settings_smart_queue_rules">照合ルール:</string>
-    <string name="settings_smart_queue_rule_closest">· BPM が最も近い曲を優先</string>
-    <string name="settings_smart_queue_rule_unique">· 照合済みの曲は再度照合しない</string>
+    <string name="settings_smart_queue_rule_closest">· イントロ、アウトロ、エネルギーとリズムを考慮</string>
+    <string name="settings_smart_queue_rule_unique">· 未再生の曲だけ並べ替え</string>
     <string name="settings_smart_queue_rule_background">· 分析はバックグラウンドで行われるので、待つ必要はありません</string>
     <string name="settings_action_enable">オンにする</string>
     <string name="settings_clear_analysis_cache">曲の分析キャッシュを消去</string>
@@ -1711,6 +1711,8 @@
     <string name="lite_vip_error">失敗しました。後でもう一度お試しください。</string>
     <string name="settings_glass_refresh_rate">ガラス背景のリフレッシュレート</string>
     <string name="player_mixing">ミックス中</string>
+    <string-array name="queue_styles"><item>自然な接続</item><item>DJ ミックス</item><item>徐々に盛り上げる</item><item>徐々に落ち着く</item><item>波のように変化</item><item>スマートシャッフル</item></string-array>
+    <string name="queue_style">キューのスタイル</string>
     <string name="queue_analyze_all">現在のキュー全体を分析（通信あり）</string>
     <string name="queue_analysis_busy">分析中です</string>
     <string name="queue_cache_required">分析キャッシュを有効にしてください</string>

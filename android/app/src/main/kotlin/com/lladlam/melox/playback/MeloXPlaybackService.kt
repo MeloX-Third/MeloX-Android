@@ -117,6 +117,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -433,9 +434,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         lyricsNotice.invalidate()
         refreshLyricsNotice()
     }
-    private var smartQueueJobGeneration = 0L
-    private var smartQueueSourceId: String? = null
-    private var smartQueueGeneration = -1L
     private var mixSettings = MeloXAutoMixSettings()
     private var cachedAutoMixSettings = MeloXAutoMixSettings()
     private var cachedAutoMixSettingsAt = 0L
@@ -723,9 +721,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             }
             MeloXAudioReactiveRuntime.select(mediaItem?.mediaId)
             mediaItem?.let(::scheduleBackgroundAnalysis)
-            // Smart Queue starts with one visible item and appends exactly one
-            // analyzed match at a time. It must also run for the initial item,
-            // not only after a Media3 automatic transition.
             mediaItem?.let { scheduleSmartQueueNext(it.mediaId) }
             val active = player
             if (mediaItem?.mediaId != systemLyricsMediaId) {
@@ -758,6 +753,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
 
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
             if (updatingSystemLyricsMetadata) return
+            if (!movingQueue && reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) queueRevision++
             if ((mixStartedAt == 0L || mixFrozen || reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) && preparedMixSourceId != null) {
                 val active = player
                 val currentId = active?.currentMediaItem?.mediaId
@@ -1396,6 +1392,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 }
                 analysisForegroundStarted = false
                 playlistAnalysisJob = null
+                queueRevision++
             }
         }
     }
@@ -1487,145 +1484,111 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         }
     }
 
+    private data class QueueRun(val generation: Long, val id: String, val index: Int, val count: Int,
+        val settings: MeloXAutoMixSettings, val revision: Long)
+    private var queueRun: QueueRun? = null
+    private var queueRevision = 0L
+    private var movingQueue = false
+    private var queueOrigin = 0
+    private var queueSeed = 0
+    private val queueSummaries = java.util.concurrent.ConcurrentHashMap<String, QueueTrack>()
+    private val queueChecked = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val fullAnalysisFlight = AnalysisFlight<String, MeloXAutoMixTrackAnalysis>()
+    private val fullAnalysisSlots = Semaphore(SMART_QUEUE_ANALYSIS_CONCURRENCY)
+
     private fun scheduleSmartQueueNext(sourceId: String) {
-        if (!MeloXPlaybackModePreferences.smartQueue(this)) return
-        if (!MeloXPlaybackModePreferences.autoMix(this)) return
-        val active = player ?: return
-        // ExoPlayer may only be queried from its application thread. Capture
-        // immutable MediaItem snapshots here on main before starting IO work.
-        val currentItem = active.currentMediaItem ?: return
-        if (currentItem.mediaId != sourceId) return
-        val snapshot = MeloXSmartQueueBuilder.snapshot()
-        if (snapshot.items.isEmpty()) return
-        if (smartQueueGeneration != snapshot.generation) {
+        if (!MeloXPlaybackModePreferences.smartQueue(this) || !MeloXPlaybackModePreferences.autoMix(this)) {
             smartQueueJob?.cancel()
-            smartQueueGeneration = snapshot.generation
-            // 分析范围（池）：只纳入「当前这首 + 后面最靠前的 N 首」，历史条目永远不会轮到
-            // 播放、不纳入。真正的下载/分析按滚动窗口进行（见 ensureSmartQueueAnalysis）——
-            // 不在开播时一次性全量拉取：换一个歌单就是几十次整曲请求，既慢又容易触发上游
-            // 风控/限流。没分析的条目留在时间线里按原顺序播（bestAnalyzedMatch 只认 analyses）。
-            val limit = currentAutoMixSettings().smartQueueAnalysisLimit
-            val targets = if (limit < 0) snapshot.futureItems else snapshot.futureItems.take(limit)
-            val analysisTargets = targets.mapTo(mutableSetOf()) { it.mediaId }
-            analysisTargets += currentItem.mediaId
-            MeloXSmartQueueBuilder.setAnalysisTargets(snapshot.generation, analysisTargets)
-            Log.i(
-                TAG,
-                "Smart Queue analysis pool: ${analysisTargets.size} track(s) " +
-                    "of ${snapshot.items.size} remaining candidates (limit=$limit)",
-            )
+            queueRun = null
+            return
         }
-        ensureSmartQueueAnalysis(active, snapshot.generation, sourceId)
-        smartQueueSourceId = sourceId
-        commitSmartQueueChain(snapshot.generation, sourceId)
-    }
-
-    /**
-     * 滚动预分析：保证播放位置往后 [SMART_QUEUE_ANALYSIS_WINDOW] 首以内、尚未分析过的候选
-     * 得到分析，随播放推进逐首补齐。已分析过的曲目命中持久缓存、不会重复下载，因此
-     * 换歌单/开播只花窗口内几次请求，而不是按「分析上限」一次性全量请求。
-     */
-    private fun ensureSmartQueueAnalysis(active: ExoPlayer, generation: Long, sourceId: String) {
-        // A running job only blocks the same queue generation. After a
-        // generation change the old job has just been cancelled; waiting for
-        // its cancellation to settle here would leave the new queue without
-        // analysis until the next track transition.
-        if (smartQueueJob?.isActive == true && smartQueueJobGeneration == generation) return
-        val current = active.currentMediaItemIndex
-        if (current !in 0 until active.mediaItemCount) return
-        val end = minOf(current + SMART_QUEUE_ANALYSIS_WINDOW, active.mediaItemCount - 1)
-        val window = (current..end)
-            .map(active::getMediaItemAt)
-            .distinctBy(MediaItem::mediaId)
-            .filter { currentAutoMixSettings().analyzeStreaming || autoMixLocalSource(it) }
-            .filter { MeloXSmartQueueBuilder.needsAnalysis(generation, it.mediaId) }
-        if (window.isEmpty()) return
-        smartQueueJobGeneration = generation
-        smartQueueJob = serviceScope.launch(Dispatchers.IO) {
-            val limiter = Semaphore(SMART_QUEUE_ANALYSIS_CONCURRENCY)
-            coroutineScope {
-                window.forEach { item ->
-                    launch {
-                        limiter.withPermit {
-                            runCatching { analyzeSmartQueueItem(item) }
-                                .onSuccess { analysis ->
-                                    MeloXSmartQueueBuilder.recordAnalysis(generation, item.mediaId, analysis)
-                                    Log.i(
-                                        TAG,
-                                        "Smart Queue analysis ready: ${item.mediaId}, " +
-                                            "bpm=${"%.1f".format(analysis.bpm)}, " +
-                                            "confidence=${"%.3f".format(analysis.confidence)}",
-                                    )
-                                    withContext(Dispatchers.Main.immediate) {
-                                        commitSmartQueueChain(generation, sourceId)
-                                    }
-                                }
-                                .onFailure {
-                                    if (it is kotlinx.coroutines.CancellationException) throw it
-                                    MeloXSmartQueueBuilder.recordFailure(generation, item.mediaId)
-                                    Log.w(TAG, "Smart Queue analysis failed: ${item.mediaId}", it)
-                                }
-                        }
-                    }
-                }
-            }
-            withContext(Dispatchers.Main.immediate) {
-                commitSmartQueueChain(generation, sourceId)
-            }
-        }
-    }
-
-    private fun commitSmartQueueChain(expectedGeneration: Long, initialSourceId: String) {
         val active = player ?: return
-        if (!MeloXPlaybackModePreferences.smartQueue(this) || !MeloXPlaybackModePreferences.autoMix(this)) return
-        if (MeloXSmartQueueBuilder.snapshot().generation != expectedGeneration) return
-        if (active.mediaItemCount == 0 || mixStartedAt > 0L) return
-
-        // 整首歌单**已经**在时间线里（playQueue 全量 setMediaItems），这里只做重排：
-        // 每次都把匹配搬进「上一首之后」，而不是往末尾堆——堆末尾的话播放仍按原顺序
-        // 走，智能队列等于没生效。不再 addMediaItem：那会把候选扣在池外，队列面板
-        // （按 mediaItemCount 建）看着就是空的。
-        // 断点续排：`tailMediaId()` 是消费顺序的最后一首，从它的当前位置继续延伸；
-        // 若用户手动跳到链之后，就丢弃旧链尾，从当前播放项重新起链。
-        val current = active.currentMediaItemIndex.coerceIn(0, active.mediaItemCount - 1)
-        val tailId = MeloXSmartQueueBuilder.tailMediaId()
-        val tailPosition = tailId?.let { id ->
-            (0 until active.mediaItemCount).indexOfFirst { active.getMediaItemAt(it).mediaId == id }
-        }?.takeIf { it >= 0 } ?: current
-        val chainStart = tailPosition.coerceAtLeast(current)
-        var sourceId = active.getMediaItemAt(chainStart).mediaId
-        var insertAt = chainStart + 1
-
-        while (insertAt <= active.mediaItemCount - 1) {
-            val match = MeloXSmartQueueBuilder.bestAnalyzedMatch(expectedGeneration, sourceId) ?: break
-            val consumed = MeloXSmartQueueBuilder.consume(expectedGeneration, match.item.mediaId) ?: break
-            // 当前播放项在 begin() 时就已计入 consumedIds，候选里不会出现 ⇒ from != current。
-            val from = (0 until active.mediaItemCount).indexOfFirst {
-                active.getMediaItemAt(it).mediaId == consumed.mediaId
-            }
-            if (from < 0 || from == insertAt) break
-            active.moveMediaItem(from, insertAt)
-            // 混音目标 deck 是 prepareIncoming 整份拷贝的，镜像同一次搬移，交接后顺序一致。
-            val incoming = incomingPlayer
-            if (preparedMixSourceId != null && incoming != null) {
-                runCatching {
-                    val at = (0 until incoming.mediaItemCount).indexOfFirst {
-                        incoming.getMediaItemAt(it).mediaId == consumed.mediaId
-                    }
-                    if (at >= 0 && insertAt <= incoming.mediaItemCount - 1 && at != insertAt) {
-                        incoming.moveMediaItem(at, insertAt)
-                    }
+        val index = active.currentMediaItemIndex
+        if (index < 0 || index+1 >= active.mediaItemCount || active.currentMediaItem?.mediaId != sourceId ||
+            hasPreparedMix() || movingQueue) return
+        val settings = currentAutoMixSettings()
+        val generation = MeloXSmartQueueBuilder.generation()
+        val request = QueueRun(generation,sourceId,index,active.mediaItemCount,settings,queueRevision)
+        val old = queueRun
+        if (request == old) return
+        smartQueueJob?.cancel()
+        queueRun = request
+        val items = (index until request.count).map(active::getMediaItemAt)
+        if (old?.generation != generation || old.settings.smartQueueAnalysisLimit != settings.smartQueueAnalysisLimit ||
+            old.count != request.count || old.revision != queueRevision) {
+            queueOrigin = index
+            queueSeed = kotlin.random.Random.nextInt()
+            val targets = items.take(if (settings.smartQueueAnalysisLimit < 0) items.size else settings.smartQueueAnalysisLimit+1)
+                .mapTo(hashSetOf()) { it.mediaId }
+            MeloXSmartQueueBuilder.setAnalysisTargets(generation, targets)
+            queueChecked.clear()
+            queueSummaries.clear()
+        }
+        val seed = queueSeed
+        val offset = index-queueOrigin
+        val window = items.take(SMART_QUEUE_ANALYSIS_WINDOW+1).distinctBy { it.mediaId }
+            .filter { MeloXSmartQueueBuilder.needsAnalysis(generation,it.mediaId) && (settings.analyzeStreaming || autoMixLocalSource(it)) }
+        val candidates = items.distinctBy { it.mediaId }
+        smartQueueJob = serviceScope.launch(Dispatchers.IO) {
+            // Keep full frame arrays out of the queue cache. Only publish completed batches on main.
+            val summaries = HashMap(queueSummaries)
+            val checked = HashSet(queueChecked)
+            suspend fun publish() {
+                val tracks = candidates.mapNotNull { item ->
+                    val track = summaries[item.mediaId] ?: return@mapNotNull null
+                    val bounds = MeloXProviderLyricsLoader.mixDocument(track.id)?.mixBounds()
+                    track.copy(artist=item.mediaMetadata.artist?.toString().orEmpty(),
+                        intro=bounds?.let { maxOf(0L,it.first-track.start) },
+                        outro=bounds?.let { maxOf(0L,track.end-it.second) })
+                }
+                val path = if (tracks.firstOrNull()?.id == sourceId) withContext(Dispatchers.Default) {
+                    SmartQueuePlanner.plan(tracks.first(),tracks.drop(1),settings,offset,seed)
+                } else emptyList()
+                withContext(Dispatchers.Main.immediate) {
+                    if (queueRun != request || generation != MeloXSmartQueueBuilder.generation() || player !== active ||
+                        queueRevision != request.revision || active.currentMediaItemIndex != index || active.mediaItemCount != request.count ||
+                        active.currentMediaItem?.mediaId != sourceId || hasPreparedMix() || currentAutoMixSettings() != settings ||
+                        !MeloXPlaybackModePreferences.smartQueue(this@MeloXPlaybackService) ||
+                        !MeloXPlaybackModePreferences.autoMix(this@MeloXPlaybackService)) return@withContext
+                    queueSummaries.putAll(summaries)
+                    queueChecked.addAll(checked)
+                    movingQueue = true
+                    try {
+                        path.forEachIndexed { n,id ->
+                            val to = index+n+1
+                            val from = (to until request.count).firstOrNull { active.getMediaItemAt(it).mediaId == id } ?: return@forEachIndexed
+                            if (from != to) active.moveMediaItem(from,to)
+                        }
+                    } finally { movingQueue = false }
+                    Log.i(TAG,"Smart Queue ${settings.queueStyle}: cached=${tracks.size} planned=${path.size}")
                 }
             }
-            Log.i(
-                TAG,
-                "Smart Queue reordered ${match.reason} match: ${consumed.mediaId}, " +
-                    "source=$sourceId bpm=${"%.1f".format(match.analysis.bpm)}, " +
-                    "tempoDistance=${"%.1f".format(match.tempoDistance)}, " +
-                    "confidence=${"%.3f".format(match.analysis.confidence)}",
-            )
-            sourceId = consumed.mediaId
-            insertAt++
+            // The cap applies to new audio fetches only. Scan existing full-track cache across the playlist.
+            suspend fun scan(batch: List<MediaItem>) {
+                for (item in batch) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (!checked.add(item.mediaId) || item.mediaId in summaries) continue
+                    autoMixAnalyzer.persistentFullAnalysis(item.analysisSongId())?.let { summaries[item.mediaId] = it.queueTrack(item.mediaId) }
+                }
+            }
+            scan(candidates.take(SMART_QUEUE_ANALYSIS_WINDOW+1))
+            val load = window.filter { it.mediaId !in summaries }.map { item -> async {
+                try {
+                    val analysis = analyzeSmartQueueItem(item)
+                    MeloXSmartQueueBuilder.recordAnalysis(generation,item.mediaId,analysis)
+                    analysis.queueTrack(item.mediaId)
+                }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    MeloXSmartQueueBuilder.recordFailure(generation,item.mediaId)
+                    Log.w(TAG,"Smart queue analysis failed",e)
+                    null
+                }
+            } }
+            scan(candidates.drop(SMART_QUEUE_ANALYSIS_WINDOW+1))
+            if (load.any { !it.isCompleted } && summaries.size > 1) publish()
+            load.awaitAll().filterNotNull().forEach { summaries[it.id] = it }
+            publish()
         }
     }
 
@@ -1642,7 +1605,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
      * 整曲分析（0..MAX 窗口）：已持久化的结果直接复用——不下载、不解码；缺失时才按
      * 标准音质落盘分析一次。已分析过的曲目重复播放/换歌单不会再产生下载请求。
      */
-    private suspend fun analyzeFullTrack(item: MediaItem, songId: Long): MeloXAutoMixTrackAnalysis {
+    private suspend fun analyzeFullTrack(item: MediaItem, songId: Long): MeloXAutoMixTrackAnalysis =
+        fullAnalysisFlight.run(item.mediaId) {
+            fullAnalysisSlots.withPermit { loadFullTrack(item, songId) }
+        }
+
+    private suspend fun loadFullTrack(item: MediaItem, songId: Long): MeloXAutoMixTrackAnalysis {
         autoMixAnalyzer.persistentFullAnalysis(songId)?.let { return it }
         val directUri = autoMixLocalUri(item)
         if (directUri != null) return autoMixAnalyzer.analyze(songId, directUri, 0L, Long.MAX_VALUE)
@@ -4221,7 +4189,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         const val SMART_QUEUE_ANALYSIS_CONCURRENCY = 2
 
         /** 滚动预分析窗口：只保证播放位置往后这么多首以内的候选有分析结果。 */
-        const val SMART_QUEUE_ANALYSIS_WINDOW = 6
+        const val SMART_QUEUE_ANALYSIS_WINDOW = 10
         const val ANALYSIS_FALLBACK_GUARD_MS = 1_200L
         const val ANALYSIS_WINDOW_MS = 30_000L
         const val ACTIVE_MONITOR_INTERVAL_MS = 250L

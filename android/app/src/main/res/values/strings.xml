@@ -1473,10 +1473,10 @@
     <string name="settings_tempo_matching">Tempo matching</string>
     <string name="settings_tempo_matching_note">When BPM analysis is reliable, smoothly match the speed of both players.</string>
     <string name="settings_max_tempo_adjustment">Maximum tempo change</string>
-    <string name="settings_smart_queue_intro">When on, songs later in a playlist are ordered by BPM so transitions feel smoother.</string>
+    <string name="settings_smart_queue_intro">Plan up to four upcoming songs using AutoMix analysis.</string>
     <string name="settings_smart_queue_rules">Matching rules:</string>
-    <string name="settings_smart_queue_rule_closest">· Prefer the song with the closest BPM</string>
-    <string name="settings_smart_queue_rule_unique">· A matched song is not matched again</string>
+    <string name="settings_smart_queue_rule_closest">· Prefer compatible intros, outros, energy and rhythm</string>
+    <string name="settings_smart_queue_rule_unique">· Only upcoming tracks are reordered</string>
     <string name="settings_smart_queue_rule_background">· Analysis runs in the background, so you do not have to wait</string>
     <string name="settings_action_enable">Turn on</string>
     <string name="settings_clear_analysis_cache">Clear song analysis cache</string>
@@ -2014,6 +2014,8 @@
     <string name="lite_vip_error">Could not complete the request. Try again later.</string>
     <string name="settings_glass_refresh_rate">Glass background refresh rate</string>
     <string name="player_mixing">Mixing</string>
+    <string-array name="queue_styles"><item>Natural transitions</item><item>Continuous DJ</item><item>Build energy</item><item>Wind down</item><item>Energy waves</item><item>Smart shuffle</item></string-array>
+    <string name="queue_style">Queue style</string>
     <string name="queue_analyze_all">Analyze entire current queue (may use data)</string>
     <string name="queue_analysis_busy">Analysis already in progress</string>
     <string name="queue_cache_required">Enable persistent analysis caching first</string>

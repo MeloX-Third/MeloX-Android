@@ -1391,10 +1391,10 @@
     <string name="settings_tempo_matching">速度匹配</string>
     <string name="settings_tempo_matching_note">有可靠 BPM 分析时平滑调整两台播放器速度。</string>
     <string name="settings_max_tempo_adjustment">最大速度调整</string>
-    <string name="settings_smart_queue_intro">开启后，播放歌单时会根据 BPM（节拍速度）自动排列后续歌曲，让过渡更流畅自然。</string>
+    <string name="settings_smart_queue_intro">复用 AutoMix 分析，向后规划最多四首歌曲。</string>
     <string name="settings_smart_queue_rules">匹配规则：</string>
-    <string name="settings_smart_queue_rule_closest">· 优先选择 BPM 最接近的歌曲</string>
-    <string name="settings_smart_queue_rule_unique">· 已匹配过的歌曲不会重复匹配</string>
+    <string name="settings_smart_queue_rule_closest">· 综合匹配前奏、尾奏、能量和节奏</string>
+    <string name="settings_smart_queue_rule_unique">· 只调整待播放的歌曲</string>
     <string name="settings_smart_queue_rule_background">· 歌曲分析在后台自动完成，无需等待</string>
     <string name="settings_action_enable">开启</string>
     <string name="settings_clear_analysis_cache">清空歌曲分析缓存</string>
@@ -1890,6 +1890,8 @@
     <string name="lite_vip_error">操作失败，请稍后重试</string>
     <string name="settings_glass_refresh_rate">玻璃背景刷新率</string>
     <string name="player_mixing">混音</string>
+    <string-array name="queue_styles"><item>自然衔接</item><item>DJ 连续混音</item><item>渐进升温</item><item>渐进舒缓</item><item>波浪起伏</item><item>智能随机</item></string-array>
+    <string name="queue_style">智能队列风格</string>
     <string name="queue_analyze_all">全量分析当前队列（可能消耗流量）</string>
     <string name="queue_analysis_busy">歌曲分析正在进行</string>
     <string name="queue_cache_required">请先开启音频分析持久缓存</string>

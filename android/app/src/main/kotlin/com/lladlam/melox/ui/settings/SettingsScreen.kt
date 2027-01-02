@@ -192,6 +192,7 @@ import com.lladlam.melox.playback.MeloXEqualizerController
 import com.lladlam.melox.playback.MeloXPlaybackModePreferences
 import com.lladlam.melox.playback.MeloXAudioAnalysisPreferences
 import com.lladlam.melox.playback.PlaylistAnalysisRequest
+import com.lladlam.melox.playback.QueueStyle
 import com.lladlam.melox.playback.MeloXPlaybackService
 import com.lladlam.melox.playback.MeloXMediaCache
 import com.lladlam.melox.playback.MeloXListenTogetherCoordinator
@@ -2352,6 +2353,12 @@ private fun AutoMixSettings(context: android.content.Context) {
             items = listOf(MeloXAutoMixMode.Smart to stringResource(R.string.settings_automix_smart), MeloXAutoMixMode.Fixed to stringResource(R.string.settings_automix_fixed)),
             onSelected = { MeloXPlaybackModePreferences.setAutoMixString(context, "automix_mode", it.name); refresh() },
             grouped = true,
+        )
+        val styles = androidx.compose.ui.res.stringArrayResource(R.array.queue_styles)
+        MeloXSettingsDropdown(
+            title = stringResource(R.string.queue_style), selected = settings.queueStyle,
+            items = QueueStyle.entries.map { it to styles[it.ordinal] }, grouped = true,
+            onSelected = { MeloXPlaybackModePreferences.setAutoMixString(context, "automix_queue_style", it.name); refresh() },
         )
         SettingsActionButton(stringResource(R.string.queue_analyze_all)) { PlaylistAnalysisRequest.start(context) }
         if (settings.mode == MeloXAutoMixMode.Smart) {
