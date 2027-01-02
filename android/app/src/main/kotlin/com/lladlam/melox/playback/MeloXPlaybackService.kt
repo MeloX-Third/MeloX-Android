@@ -3079,16 +3079,18 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     if (base.localSpectrum.isNotEmpty() || PlaylistAnalysisRequest.busy ||
                         !MeloXAudioAnalysisPreferences.persistentEnabled(this@MeloXPlaybackService)) return base
                     val id=item.mediaId
-                    val local=autoMixLocalUri(item)!=null
-                    val allowed=local || (settings.analyzeStreaming &&
+                    val local=autoMixLocalUri(item)
+                    val network=settings.analyzeStreaming &&
                         MeloXSmartQueueBuilder.needsAnalysis(generation,id) &&
-                        MeloXNetworkAvailability.isOnline(this@MeloXPlaybackService))
-                    if (!allowed) {
+                        MeloXNetworkAvailability.isOnline(this@MeloXPlaybackService)
+                    if (local==null && !network) {
                         AutoMixHistory.record("Seamless spectrum id=${mixId(id)} skip=policy")
                         return base
                     }
                     return try {
-                        val upgraded=analyzeSmartQueueItem(item,true)
+                        val upgraded=if (local!=null) fullAnalysisSlots.withPermit {
+                            autoMixAnalyzer.analyze(item.analysisSongId(),local,requireSpectrum=true,expectedMs=base.durationMs)
+                        } else analyzeSmartQueueItem(item,true)
                         if (kotlin.math.abs(upgraded.durationMs-base.durationMs)>800L) return base
                         MeloXSmartQueueBuilder.recordAnalysis(generation,id,upgraded)
                         AutoMixHistory.record("Seamless spectrum id=${mixId(id)} rows=${upgraded.localSpectrum.size}")
@@ -3105,12 +3107,17 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                     generation==MeloXSmartQueueBuilder.generation() && active.currentMediaItem?.mediaId==sourceId &&
                     active.currentMediaItemIndex+1 < active.mediaItemCount && active.getMediaItemAt(active.currentMediaItemIndex+1).mediaId==targetId
                 if (current() && headroom>4000 && (initial.out.localSpectrum.isEmpty() || initial.next.localSpectrum.isEmpty())) {
-                    val upgraded=kotlinx.coroutines.withTimeoutOrNull(minOf(45000L,headroom)) {
+                    val upgraded=try { kotlinx.coroutines.withTimeoutOrNull(minOf(45000L,headroom)) {
                         withContext(Dispatchers.IO) {
                             val left=async { upgrade(outgoingItem,initial.out) }
                             val right=async { upgrade(incomingItem,initial.next) }
                             left.await() to right.await()
                         }
+                    }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        AutoMixHistory.record("Seamless spectrum unavailable=${e.javaClass.simpleName}")
+                        null
                     }
                     val previous=mixEvidence
                     if (upgraded!=null && previous!=null && current() && mixRefresh?.isActive!=true &&
