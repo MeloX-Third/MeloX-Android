@@ -11,6 +11,8 @@ class SpectrumUpgradeTest {
         floatArrayOf(.1f),0,8)
 
     @Test fun skipsOnlyUnusedMiddle() {
+        assertEquals(13*MeloXBeatNet.SAMPLE_RATE,SpectrumUpgrade.firstChunk(179000))
+        assertEquals(MeloXBeatNet.SAMPLES,SpectrumUpgrade.firstChunk(192000))
         assertEquals(listOf(0L until 24000L),SpectrumUpgrade.ranges(24000))
         assertEquals(listOf(0L until 123999L),SpectrumUpgrade.ranges(123999))
         assertEquals(listOf(0L until 63000L,180000L until 240570L),SpectrumUpgrade.ranges(240570))

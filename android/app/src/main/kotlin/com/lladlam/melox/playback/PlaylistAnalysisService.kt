@@ -63,11 +63,16 @@ class PlaylistAnalysisService : Service() {
         worker = scope.launch {
             var result = "歌曲分析完成"
             val started = SystemClock.elapsedRealtime()
+            var lastStats=started
             val monitor = launch {
                 while (isActive) {
                     val budget=measureBudget()
                     limits=throttle.adjust(budget,SystemClock.elapsedRealtime(),full.get()+upgrades.get())
-                    if (limits!=budget) Log.d(TAG,"Throughput backoff $limits")
+                    val now=SystemClock.elapsedRealtime()
+                    if (now-lastStats>=15000L) {
+                        lastStats=now
+                        Log.i(TAG,"Analysis stats limits=$limits hits=${hits.get()} upgrades=${upgrades.get()} full=${full.get()} busyMs=${busyMs.get()} elapsedMs=${now-started}")
+                    }
                     delay(3000)
                 }
             }
@@ -138,8 +143,7 @@ class PlaylistAnalysisService : Service() {
                 busyMs.addAndGet(SystemClock.elapsedRealtime()-start)
                 if (source.upgrade) upgrades.incrementAndGet() else full.incrementAndGet()
             } finally { MeloXAudioAnalysisLoad.end() }
-        }, networkDuringDecode = { it.uri==null
-        }) { _, error, cached ->
+        }, networkDuringDecode = { it.uri==null }) { _, error, cached ->
             if (cached) hits.incrementAndGet()
             if (error != null) Log.w(TAG,"Item failed: ${error.javaClass.simpleName}")
             MeloXAudioAnalysisRuntime.advance(error != null)
@@ -175,7 +179,7 @@ class PlaylistAnalysisService : Service() {
         val count=full.get()+upgrades.get()
         val elapsed=(SystemClock.elapsedRealtime()-startedAt).coerceAtLeast(1L)
         val remaining=(progress.total-progress.completed).coerceAtLeast(0)
-        val eta=if (count>=3 && result==null) " · 预计剩余约 ${((elapsed*remaining/progress.completed.coerceAtLeast(1)+59999)/60000).coerceAtLeast(1)} 分钟" else ""
+        val eta=if (count>=3 && result==null && remaining>0) " · 预计剩余约 ${((elapsed*remaining/progress.completed.coerceAtLeast(1)+59999)/60000).coerceAtLeast(1)} 分钟" else ""
         val stats="增量 ${upgrades.get()} · 整曲 ${full.get()} · 并发上限 网络 ${limits.downloads} / 计算 ${limits.decoders}"
         val average=if (count>0) "平均任务耗时 ${busyMs.get()/count} ms$eta" else ""
         return NotificationCompat.Builder(this,CHANNEL)

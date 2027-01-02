@@ -149,10 +149,11 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                         }).also {
                             check(!requireSpectrum || it.localSpectrum.isNotEmpty())
                             check(expectedMs==null || kotlin.math.abs(expectedMs-it.durationMs)<=800L)
-                            putCached(key, it)
+                            currentCoroutineContext().ensureActive()
                             if (MeloXAudioAnalysisPreferences.persistentEnabled(context)) {
                                 persistentStore.put(persistentKey, it)
                             }
+                            putCached(key, it)
                         }
                     }
                     MeloXAutoMixDiagnostics.completed(songId, result.bpm, cacheSize())
@@ -214,8 +215,10 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
     private suspend fun upgrade(uri: Uri, base: MeloXAutoMixTrackAnalysis, manual: Boolean, rangeSource: (() -> android.media.MediaDataSource)?): MeloXAutoMixTrackAnalysis {
         val parts=SpectrumUpgrade.ranges(base.durationMs).map { range ->
             val span=range.last+1-range.first
-            val decoded=decode(uri,range.first,span,manual,base.durationMs,rangeSource)
-            range.first to decoded.finishSpectrum(span)
+            // Pre-roll one second so the first tail FFT has real samples on both sides.
+            val prefix=if (range.first>0L) 1000L else 0L
+            val decoded=decode(uri,range.first-prefix,span+prefix,manual,base.durationMs,rangeSource)
+            range.first to decoded.finishSpectrum(span+prefix).drop((prefix/1000).toInt())
         }
         return SpectrumUpgrade.merge(base,parts)
     }
@@ -389,6 +392,8 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         private var sourcePhase = 0
         private var totalSamples = 0L
         private var segmentStartMs = timelineOffsetMs
+        // Match the original 32-second zero-padding boundaries even after a seek.
+        private var segmentLimit = if (spectrumOnly) SpectrumUpgrade.firstChunk(timelineOffsetMs) else samples.size
 
         fun consume(buffer: ByteBuffer, sampleRate: Int, channelCount: Int, pcmEncoding: Int, ptsUs: Long) {
             val channels = channelCount.coerceAtLeast(1)
@@ -438,12 +443,13 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         private fun append(sample: Float) {
             samples[count++] = sample
             totalSamples++
-            if (count == samples.size) processSegment()
+            if (count == segmentLimit) processSegment()
         }
 
         private fun processSegment() {
             if (spectrumOnly) spectra.addAll(MeloXBeatNet.spectrumOnly(samples,count))
             else segments += MeloXBeatNet.analyze(samples, count, segmentStartMs, predict)
+            segmentLimit=samples.size
             segmentStartMs = timelineOffsetMs + totalSamples * 1000 / MeloXBeatNet.SAMPLE_RATE
             count = 0
         }

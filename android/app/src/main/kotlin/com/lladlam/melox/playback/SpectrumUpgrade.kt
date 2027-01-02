@@ -4,6 +4,7 @@ package com.lladlam.melox.playback
 internal object SpectrumUpgrade {
     const val VERSION=1
     const val COMPLETE=3
+    fun firstChunk(startMs: Long)=(32-(startMs/1000%32).toInt())*MeloXBeatNet.SAMPLE_RATE
     fun ranges(duration: Long): List<LongRange> {
         require(duration in 1..86_400_000L)
         val tail=(duration/1000-60)*1000
