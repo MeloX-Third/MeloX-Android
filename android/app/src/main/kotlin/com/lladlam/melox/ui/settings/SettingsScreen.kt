@@ -180,6 +180,7 @@ import com.lladlam.melox.core.update.MeloXForcedUpdate
 import com.lladlam.melox.core.update.MeloXRelease
 import com.lladlam.melox.core.update.MeloXDevCommit
 import com.lladlam.melox.core.update.MeloXUpdateClient
+import com.lladlam.melox.core.update.hasApkIntegrity
 import com.lladlam.melox.playback.PlaybackCommands
 import com.lladlam.melox.playback.MeloXAutoMixFadeCurve
 import com.lladlam.melox.playback.MeloXAutoMixDiagnostics
@@ -4870,6 +4871,7 @@ private fun AboutSettings(context: android.content.Context) {
     // ★ 2026-11-30：网易云设备标识一旦被风控拉黑就会一直是它，留一个手动重置入口。
     var showResetDeviceId by remember { mutableStateOf(false) }
     var release by remember { mutableStateOf<MeloXRelease?>(null) }
+    var fetchingUpdate by remember { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf<String?>(null) }
     var versionTapCount by remember { mutableIntStateOf(0) }
     var lastVersionTapAt by remember { mutableStateOf(0L) }
@@ -5147,11 +5149,33 @@ private fun AboutSettings(context: android.content.Context) {
             }
             Spacer(Modifier.height(10.dp))
         }
-        SettingsActionButton(if (available.apkUrl != null) "下载 ${available.version} APK" else "打开 ${available.version} 发布页") {
+        val verifiedDownload = available.apkUrl != null && available.hasApkIntegrity()
+        SettingsActionButton(when {
+            fetchingUpdate -> "正在下载并校验安装包…"
+            verifiedDownload -> "下载 ${available.version} APK"
+            else -> "打开 ${available.version} 发布页"
+        }) {
+            if (fetchingUpdate) return@SettingsActionButton
+            if (!verifiedDownload) {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(available.pageUrl))) }
+                    .onFailure { updateStatus = "无法打开发行页" }
+                return@SettingsActionButton
+            }
+            fetchingUpdate = true
             scope.launch {
-                val target = runCatching { updateClient.downloadUrl(available) }.getOrNull() ?: available.pageUrl
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target))) }
-                    .onFailure { updateStatus = it.message ?: "无法打开下载链接" }
+                try {
+                    updateStatus = "正在下载并校验安装包…"
+                    val apk = updateClient.downloadVerifiedApk(context, available)
+                    updateStatus = when {
+                        apk == null -> "下载或校验失败，未启动安装。请检查网络与可用空间后重试。"
+                        com.lladlam.melox.core.update.MeloXApkDelta.launchInstaller(context, apk) -> "安装包校验通过，已打开系统安装器"
+                        else -> "安装包校验通过，无法打开安装器，请检查安装权限。"
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    updateStatus = "下载失败，未启动安装，请稍后重试。"
+                } finally { fetchingUpdate = false }
             }
         }
         if (available.notes.isNotBlank()) {

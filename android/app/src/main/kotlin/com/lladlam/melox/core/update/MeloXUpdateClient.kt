@@ -10,6 +10,7 @@ import com.lladlam.melox.core.network.readBoundedBytes
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
 import okhttp3.OkHttpClient
@@ -158,14 +159,45 @@ class MeloXUpdateClient(
         null
     }
 
-    suspend fun downloadUrl(release: MeloXRelease): String? = withContext(Dispatchers.IO) {
-        val original = release.apkUrl ?: return@withContext null
-        // 自家桶的地址不需要（也不能）套 ghfast 之类的 GitHub 路由。
-        if (!original.startsWith(ReleaseDownloadPrefix)) return@withContext original
-        val router = requireNotNull(routing) { "Context is required for update requests" }
-        val source = router.candidates().firstOrNull() ?: return@withContext original
-        router.routedUrl(source, original)
-    }
+    suspend fun downloadVerifiedApk(context: Context, release: MeloXRelease): java.io.File? =
+        withContext(Dispatchers.IO) {
+            val original = release.apkUrl ?: return@withContext null
+            if (!release.hasApkIntegrity() || ApkUrlPrefixes.none { original.startsWith(it) }) return@withContext null
+            val hash = requireNotNull(release.apkSha256)
+            val dir = java.io.File(context.filesDir, "melox_downloads")
+            val cached = java.io.File(dir, "update-${hash.lowercase()}.apk")
+            if (cached.length() == release.apkBytes && runCatching {
+                    MeloXApkDelta.sha256(cached).equals(hash, true)
+                }.getOrDefault(false)) return@withContext cached
+            fun fetch(url: String, client: OkHttpClient): java.io.File? {
+                ensureActive()
+                return try {
+                    val request = Request.Builder().url(url).header("Accept-Encoding", "identity")
+                        .header("User-Agent", "MeloX-Android").cacheControl(CacheControl.FORCE_NETWORK).build()
+                    client.newBuilder().cache(null).connectTimeout(12, TimeUnit.SECONDS)
+                        .readTimeout(30, TimeUnit.SECONDS).callTimeout(180, TimeUnit.SECONDS).build()
+                        .newCall(request).execute().use { response ->
+                            val length = response.body.contentLength()
+                            if (response.code != 200 || !response.request.url.isHttps ||
+                                (length >= 0 && length != release.apkBytes)) return null
+                            verifiedApkFile(dir, release.apkBytes, hash, response.body.byteStream()) { ensureActive() }
+                        }
+                } catch (_: IOException) { null }
+            }
+            if (!original.startsWith(ReleaseDownloadPrefix)) fetch(original, httpClient)?.let { return@withContext it }
+            // Alternate routes must supply the very same signed artifact, not a new digest.
+            val name = release.apkName ?: return@withContext null
+            if (!name.matches(Regex("[A-Za-z0-9_.-]+[.]apk")) || !VERSION_PATTERN.matches(release.version)) return@withContext null
+            val github = if (original.startsWith(ReleaseDownloadPrefix)) original
+                else "$ReleaseDownloadPrefix${release.version}/$name"
+            val tried = mutableSetOf<String>()
+            val router = routing
+            if (router != null) for (source in router.candidates()) {
+                val url = router.routedUrl(source, github)
+                if (tried.add(url)) fetch(url, router.client(source))?.let { return@withContext it }
+            }
+            if (tried.add(github)) fetch(github, httpClient) else null
+        }
 
     /**
      * Rolling development-build APK, routed through the same mirror selection as

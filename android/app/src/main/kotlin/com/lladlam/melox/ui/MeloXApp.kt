@@ -292,7 +292,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
@@ -3287,28 +3286,16 @@ private fun MeloXAppDialog(
     }
 }
 
-/**
- * Resolve the preferred GitHub route, then open it with an explicit
- * NEW_TASK. The old code swallowed ActivityNotFoundException, which looked
- * exactly like "the button does nothing" on some OEM launchers.
- */
 private suspend fun openUpdateTarget(context: android.content.Context, release: MeloXRelease) {
-    val target = withTimeoutOrNull(10_000) {
-        runCatching { MeloXUpdateClient(context).downloadUrl(release) }.getOrNull()
-    } ?: release.apkUrl ?: release.pageUrl
-    fun launch(url: String): Boolean = runCatching {
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-        true
-    }.getOrDefault(false)
-    var launched = launch(target)
-    if (!launched && target != release.pageUrl) {
-        launched = launch(release.pageUrl)
-    }
-    if (!launched) {
-        Toast.makeText(context, "无法打开下载链接，请在浏览器访问 ${release.pageUrl}", Toast.LENGTH_LONG).show()
+    val apk = try {
+        MeloXUpdateClient(context).downloadVerifiedApk(context, release)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) { null }
+    if (apk != null && com.lladlam.melox.core.update.MeloXApkDelta.launchInstaller(context, apk)) return
+    Toast.makeText(context, "未能校验或安装更新，请从正式发布页下载。", Toast.LENGTH_LONG).show()
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.pageUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
