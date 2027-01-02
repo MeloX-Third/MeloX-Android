@@ -194,12 +194,17 @@
             android:foregroundServiceType="mediaProjection" />
 
         <service
-            android:name=".playback.MeloXPlaybackService"
-            android:exported="true"
-            android:foregroundServiceType="mediaPlayback|specialUse">
+            android:name=".playback.PlaylistAnalysisService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs user-requested full-track audio analysis in the background." />
+        </service>
+        <service
+            android:name=".playback.MeloXPlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
                 <action android:name="android.media.browse.MediaBrowserService" />

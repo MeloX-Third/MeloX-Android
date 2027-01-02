@@ -3,35 +3,32 @@ package com.lladlam.melox.playback
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
 import com.lladlam.melox.R
+import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.model.SearchSong
 
-/** Same-process handoff: never put a potentially thousand-song list into Binder. */
+/** Main-thread handoff to the private same-process foreground service. */
 internal object PlaylistAnalysisRequest {
-    const val ACTION = "com.lladlam.melox.ANALYZE_SNAPSHOT"
-    private var pending: List<SearchSong>? = null
+    private var pending: (() -> List<MediaItem>)? = null
+    var busy = false
+        private set
 
     fun start(context: Context, songs: List<SearchSong>? = null) {
-        if (pending != null || MeloXAudioAnalysisRuntime.progress.value.running) {
-            Toast.makeText(context, R.string.queue_analysis_busy, Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (!MeloXAudioAnalysisPreferences.persistentEnabled(context)) {
-            Toast.makeText(context, R.string.queue_cache_required, Toast.LENGTH_LONG).show()
-            return
-        }
-        pending = songs?.toList()
-        // Called from a visible activity. The service promotes itself if playback is idle.
+        fun message(id: Int) = Toast.makeText(context,id,Toast.LENGTH_LONG).show()
+        if (busy) return message(R.string.queue_analysis_busy)
+        if (!MeloXAudioAnalysisPreferences.persistentEnabled(context)) return message(R.string.queue_cache_required)
+        val snapshot = songs?.toList()
+        val queue = if (snapshot == null) MeloXPlaybackService.analysisQueue() else emptyList()
+        if (snapshot.isNullOrEmpty() && queue.isEmpty()) return message(R.string.queue_analysis_error)
+        pending = { snapshot?.map { PlaybackCommands.mediaItemFor(it,MusicQuality.Standard) } ?: queue }
+        busy = true
         runCatching {
-            context.startService(Intent(context, MeloXPlaybackService::class.java).apply {
-                action = ACTION
-                putExtra("current_queue", songs == null)
-            })
-        }.onFailure {
-            pending = null
-            Toast.makeText(context, R.string.queue_analysis_error, Toast.LENGTH_SHORT).show()
-        }
+            ContextCompat.startForegroundService(context,Intent(context,PlaylistAnalysisService::class.java))
+        }.onFailure { finish(); message(R.string.queue_analysis_error) }
     }
 
-    fun take(): List<SearchSong>? = pending.also { pending = null }
+    fun take() = pending.also { pending = null }
+    fun finish() { pending = null; busy = false }
 }

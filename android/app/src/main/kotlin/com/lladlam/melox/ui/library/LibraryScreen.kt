@@ -223,7 +223,7 @@ import com.lladlam.melox.core.music.provider.PlaylistSubscribeCapability
 import com.lladlam.melox.core.music.provider.PlaylistSyncCapability
 import com.lladlam.melox.core.music.provider.PlaylistRemoveMemberCapability
 import com.lladlam.melox.core.music.provider.PlaylistReorderCapability
-import com.lladlam.melox.playback.MeloXPlaybackService
+import com.lladlam.melox.playback.PlaylistAnalysisRequest
 import com.lladlam.melox.core.music.provider.UserLibraryCapability
 import com.lladlam.melox.core.music.provider.LibrarySessionCapability
 import com.lladlam.melox.core.music.provider.LibrarySessionReadScope
@@ -4561,22 +4561,7 @@ private fun MeloXPlaylistDetailScreen(
                 onDismiss = { showPlaylistActions = false },
                 onRefresh = { if (onRefreshProvidedSongs != null) onRefreshProvidedSongs() else scope.launch { refreshPlaylist() } },
                 onBatchDownload = { showBatchDownload = true },
-                onAnalyzePlaylist = {
-                    ContextCompat.startForegroundService(
-                        context,
-                        Intent(context, MeloXPlaybackService::class.java).apply {
-                            action = MeloXPlaybackService.ACTION_ANALYZE_PLAYLIST
-                            putExtra(
-                                MeloXPlaybackService.EXTRA_ANALYSIS_SOURCE,
-                                MusicSource.Netease.storageValue,
-                            )
-                            putExtra(
-                                MeloXPlaybackService.EXTRA_ANALYSIS_PLAYLIST_ID,
-                                displayed.id.toString(),
-                            )
-                        },
-                    )
-                },
+                onAnalyzePlaylist = { PlaylistAnalysisRequest.start(context, songs) },
                 sortMode = sortMode,
                 onSortModeChanged = {
                     sortMode = it

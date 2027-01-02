@@ -424,8 +424,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     private var mixLastSpeedUpdateAt = 0L
     private var cancellingMix = false
     private val autoMixStateLock = Any()
-    private var playlistAnalysisJob: Job? = null
-    private var analysisForegroundStarted = false
     private var backgroundAnalysisJob: Job? = null
     private var backgroundAnalysisScheduledId: String? = null
     private var smartQueueJob: Job? = null
@@ -1169,174 +1167,12 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             ACTION_TOGGLE_PLAYBACK -> player?.let { player ->
                 if (player.isPlaying) player.pause() else player.play()
             }
-            PlaylistAnalysisRequest.ACTION -> {
-                val queued = intent.getBooleanExtra("current_queue", false)
-                val songs = if (queued) null else PlaylistAnalysisRequest.take()
-                val snapshot = if (queued) player?.let { active ->
-                    List(active.mediaItemCount) { active.getMediaItemAt(it) }
-                } else null
-                if (songs.isNullOrEmpty() && snapshot.isNullOrEmpty()) {
-                    android.widget.Toast.makeText(this, R.string.queue_analysis_error, android.widget.Toast.LENGTH_SHORT).show()
-                } else startPlaylistAnalysis {
-                    snapshot ?: songs.orEmpty().map { PlaybackCommands.mediaItemFor(it, MusicQuality.Standard) }
-                }
-            }
-            ACTION_ANALYZE_PLAYLIST -> {
-                val source = intent.getStringExtra(EXTRA_ANALYSIS_SOURCE)?.let(com.lladlam.melox.core.music.model.SourceId::parse)?.builtIn
-                val playlistId = intent.getStringExtra(EXTRA_ANALYSIS_PLAYLIST_ID)
-                if (source != null && !playlistId.isNullOrBlank()) startPlaylistAnalysis(source, playlistId)
-            }
         }
         return super.onStartCommand(intent, flags, startId)
     }
 
-    private fun startPlaylistAnalysis(source: MusicSource, playlistId: String) = startPlaylistAnalysis {
-        if (source == MusicSource.Netease) {
-            val cookie = { NeteaseSessionStore.readCookie(this@MeloXPlaybackService) }
-            NeteaseLibraryClient(cookieProvider = cookie)
-                .playlistDetailBlocking(playlistId.toLong()).songs
-                .map { song -> PlaybackCommands.mediaItemFor(song, MusicQuality.Standard) }
-        } else {
-            val provider = MeloXMusicProviders.create(this@MeloXPlaybackService).require(source)
-            val summary = MusicPlaylistSummary(MusicResourceId(source, playlistId), "")
-            val capability = provider as? PlaylistCapability
-                ?: error("${source.displayName} 当前没有歌单详情能力")
-            capability.playlistDetail(summary, page = 1, pageSize = 500).tracks.map { track ->
-                ProviderPlaybackCommands.mediaItemFor(
-                    track = track,
-                    neteaseQuality = MusicQuality.Standard,
-                    qualityTier = AudioQualityTier.Standard,
-                )
-            }
-        }
-    }
-
-    private fun startPlaylistAnalysis(load: suspend () -> List<MediaItem>) {
-        if (playlistAnalysisJob != null) return
-        MeloXAudioAnalysisRuntime.start(0)
-        // Media3 retains the foreground slot across buffering and short pauses.
-        // Starting with a different notification ID would replace its media card.
-        if (!isPlaybackOngoing()) {
-            val notification = buildPlaylistAnalysisNotification()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    ANALYSIS_NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-                )
-            } else {
-                startForeground(ANALYSIS_NOTIFICATION_ID, notification)
-            }
-            analysisForegroundStarted = true
-        }
-        val wake = getSystemService(PowerManager::class.java)?.newWakeLock(
-            PowerManager.PARTIAL_WAKE_LOCK, "MeloX:PlaylistAnalysis",
-        )?.apply { setReferenceCounted(false) }
-        val job = serviceScope.launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            try {
-                // Only explicit user batches keep CPU awake. Bound stalls and release on all exit paths.
-                wake?.acquire(15 * 60_000L)
-                postPlaylistAnalysisNotification()
-                val items = load().distinctBy { it.mediaId }
-                MeloXAudioAnalysisRuntime.start(items.size)
-                postPlaylistAnalysisNotification()
-                val lastUpdate = java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtime())
-                val started = SystemClock.elapsedRealtime()
-                runAnalysisBatch(items, process = { item ->
-                    // loadFullTrack checks the durable cache before resolving any audio.
-                    analyzeSmartQueueItem(item)
-                }) { _, error ->
-                    if (error != null) Log.w(TAG, "Playlist item failed: ${error.javaClass.simpleName}")
-                    MeloXAudioAnalysisRuntime.advance(error != null)
-                    val now = SystemClock.elapsedRealtime()
-                    val previous = lastUpdate.get()
-                    if (now - previous >= 750 && lastUpdate.compareAndSet(previous, now)) {
-                        wake?.acquire(15 * 60_000L)
-                        val progress = MeloXAudioAnalysisRuntime.progress.value
-                        Log.i(TAG, "Playlist analysis: ${progress.completed}/${items.size} failed=${progress.failed} elapsedMs=${now-started}")
-                        postPlaylistAnalysisNotification()
-                    }
-                }
-                postPlaylistAnalysisNotification(completed = true)
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                Log.e(TAG, "Playlist audio analysis failed", failure)
-                postPlaylistAnalysisNotification(failed = true)
-            } finally {
-                runCatching { if (wake?.isHeld == true) wake.release() }
-            }
-        }
-        playlistAnalysisJob = job
-        job.invokeOnCompletion {
-            serviceScope.launch(Dispatchers.Main.immediate) {
-                if (playlistAnalysisJob !== job) return@launch
-                MeloXAudioAnalysisRuntime.stop()
-                if (analysisForegroundStarted && !isPlaybackOngoing()) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        stopForeground(Service.STOP_FOREGROUND_DETACH)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        stopForeground(false)
-                    }
-                }
-                analysisForegroundStarted = false
-                playlistAnalysisJob = null
-                queueRevision++
-            }
-        }
-        job.start()
-    }
-
-    private fun postPlaylistAnalysisNotification(
-        completed: Boolean = false,
-        failed: Boolean = false,
-    ) {
-        getSystemService(NotificationManager::class.java).notify(
-            ANALYSIS_NOTIFICATION_ID,
-            buildPlaylistAnalysisNotification(completed, failed),
-        )
-    }
-
-    private fun buildPlaylistAnalysisNotification(
-        completed: Boolean = false,
-        failed: Boolean = false,
-    ): android.app.Notification {
-        val progress = MeloXAudioAnalysisRuntime.progress.value
-        val title = when {
-            failed -> "歌曲分析失败"
-            completed -> "歌曲分析完成"
-            else -> "正在提前分析歌曲"
-        }
-        val detail = if (completed || failed) {
-            "已完成 ${progress.completed}/${progress.total} 首${if (progress.failed > 0) "，失败 ${progress.failed} 首" else ""}"
-        } else {
-            if (progress.total == 0) "正在读取歌曲列表…" else "已处理 ${progress.completed}/${progress.total} 首 · 失败 ${progress.failed} 首"
-        }
-        val intent = PendingIntent.getActivity(
-            this,
-            ANALYSIS_NOTIFICATION_ID,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        return NotificationCompat.Builder(this, ANALYSIS_NOTIFICATION_CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_popup_sync)
-                .setContentTitle(title)
-                .setContentText(detail)
-                .setContentIntent(intent)
-                .setOnlyAlertOnce(true)
-                .setSilent(true)
-                .setOngoing(!completed && !failed)
-                .setAutoCancel(completed || failed)
-                .setProgress(
-                    progress.total.coerceAtLeast(1),
-                    progress.completed.coerceIn(0, progress.total.coerceAtLeast(1)),
-                    progress.total == 0 && !failed && !completed,
-                )
-                .build()
-    }
-
     private fun scheduleBackgroundAnalysis(item: MediaItem) {
+        if (PlaylistAnalysisRequest.busy) return
         if (!MeloXPlaybackModePreferences.autoMix(this) && !MeloXPlaybackModePreferences.smartQueue(this)) return
         if (!MeloXAudioAnalysisPreferences.persistentEnabled(this)) return
         if (!currentAutoMixSettings().analyzeStreaming && !autoMixLocalSource(item)) return
@@ -1402,6 +1238,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         val request = QueueRun(generation,sourceId,index,active.mediaItemCount,settings,queueRevision)
         val old = queueRun
         if (request == old) return
+        if (PlaylistAnalysisRequest.busy) { smartQueueJob?.cancel(); queueRun = null; return }
         smartQueueJob?.cancel()
         queueRun = request
         val items = (index until request.count).map(active::getMediaItemAt)
@@ -2792,17 +2629,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                 enableVibration(false)
             },
         )
-        manager.createNotificationChannel(
-            NotificationChannel(
-                ANALYSIS_NOTIFICATION_CHANNEL,
-                "歌曲分析",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = "显示歌单歌曲的音频分析进度"
-                setSound(null, null)
-                enableVibration(false)
-            },
-        )
     }
 
     private fun postLyricsNotification(line: String, nextLine: String, metadata: MediaMetadata) {
@@ -3639,7 +3465,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             if (isXiaomiDevice) MiuiStatusBarLyricBridge.clear(this)
             getSystemService(NotificationManager::class.java).cancel(LYRICS_NOTIFICATION_ID)
         }
-        if (playlistAnalysisJob != null) MeloXAudioAnalysisRuntime.stop()
         serviceScope.cancel()
         cleanup("AutoMix") { cancelPreparedMix() }
         cleanup("ColorOS lyrics") { colorOsLyricsPublisher?.release() }
@@ -4011,6 +3836,13 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
     }
 
     companion object {
+        internal fun analysisQueue(): List<MediaItem> = playbackOwner.current?.player?.let { active ->
+            List(active.mediaItemCount) { active.getMediaItemAt(it) }
+        }.orEmpty()
+
+        internal fun analysisPlaybackActive() = playbackOwner.current?.isPlaybackActive() == true
+        internal fun analysisBatchFinished() { playbackOwner.current?.let { it.queueRevision++ } }
+
         private val playbackOwner = PlaybackServiceOwner(MeloXPlaybackService::releasePlayback)
         internal data class PromotedSnapshot(
             val item: MediaItem, val index: Int, val position: Long, val duration: Long,
@@ -4044,12 +3876,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
             return DeckClock(deck.currentPosition.coerceAtLeast(0L), deck.duration, deck.isPlaying)
         }
 
-        const val ACTION_ANALYZE_PLAYLIST = "com.lladlam.melox.action.ANALYZE_PLAYLIST"
         const val ACTION_PREVIOUS = "com.lladlam.melox.action.PREVIOUS"
         const val ACTION_NEXT = "com.lladlam.melox.action.NEXT"
         const val ACTION_TOGGLE_PLAYBACK = "com.lladlam.melox.action.TOGGLE_PLAYBACK"
-        const val EXTRA_ANALYSIS_SOURCE = "analysis_source"
-        const val EXTRA_ANALYSIS_PLAYLIST_ID = "analysis_playlist_id"
         const val TAG = "MeloXPlayback"
         // Well-known custom action ids used by system music controllers.
         // android.media.action.FAVORITE is the AOSP convention; com.google
@@ -4097,8 +3926,6 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         const val SYSTEM_ORIGINAL_ARTIST_KEY = "melox.system.original_artist"
         const val LYRICS_NOTIFICATION_CHANNEL = "melox_lyrics"
         const val LYRICS_NOTIFICATION_ID = 1702
-        const val ANALYSIS_NOTIFICATION_CHANNEL = "melox_analysis"
-        const val ANALYSIS_NOTIFICATION_ID = 1004
         const val STALL_WATCHDOG_INTERVAL_MS = 2_000L
         const val STALL_BUFFERING_TIMEOUT_MS = 12_000L
         const val STALL_FROZEN_PLAYING_TIMEOUT_MS = 6_000L
