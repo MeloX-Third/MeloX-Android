@@ -14,7 +14,7 @@ internal class MeloXBeatNet {
 
     internal data class Segment(
         val frames: List<MeloXAutoMixFrame>, val beats: LongArray, val downbeats: LongArray,
-        val bpm: Double, val confidence: Double, val chroma: DoubleArray,
+        val bpm: Double, val confidence: Double, val chroma: DoubleArray, val spectra: List<FloatArray>,
     )
 
     companion object {
@@ -53,6 +53,7 @@ internal class MeloXBeatNet {
 
         fun analyze(samples: FloatArray, count: Int, offset: Long, predict: (FloatArray) -> FloatArray): Segment {
             val chroma = DoubleArray(12)
+            val local = Array(32) { SeamSpectrum() }
             val features = FloatArray(FRAME_COUNT * 272)
             val energy = FloatArray(FRAME_COUNT)
             val flux = FloatArray(FRAME_COUNT)
@@ -78,8 +79,11 @@ internal class MeloXBeatNet {
                     val mag = magnitudes[bin]
                     if (mag <= magnitudes[bin-1] || mag <= magnitudes[bin+1]) continue
                     val note = (69 + 12 * kotlin.math.log2(bin * SAMPLE_RATE / (FFT_SIZE * 440.0))).roundToInt()
-                    chroma[note % 12] += sqrt(mag.toDouble())
+                    val peak = sqrt(mag.toDouble())
+                    chroma[note % 12] += peak
+                    local[frame/50].peak(note % 12,peak)
                 }
+                if (frame % 5 == 0 && frame * HOP < count) local[frame/50].add(magnitudes)
                 val base = frame * 272
                 for ((i, band) in bands.withIndex()) {
                     var magnitude = 0f
@@ -112,7 +116,7 @@ internal class MeloXBeatNet {
             return Segment(List(validFrames) {
                 MeloXAutoMixFrame(offset + it * 20L, normalizedEnergy[it], ratios[0][it], ratios[1][it],
                     ratios[2][it], novelty[it], beat[it], 20 * log10(energy[it].coerceAtLeast(1e-6f)))
-            }, times(timing.beats), times(timing.downbeats), timing.bpm, timing.confidence, chroma)
+            }, times(timing.beats), times(timing.downbeats), timing.bpm, timing.confidence, chroma, local.take((validFrames+49)/50).map { it.finish() })
         }
 
         private fun normalize(values: FloatArray): FloatArray {
