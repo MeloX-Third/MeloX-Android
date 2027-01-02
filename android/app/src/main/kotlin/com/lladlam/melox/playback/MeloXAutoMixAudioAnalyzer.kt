@@ -104,10 +104,10 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
             eldest: MutableMap.MutableEntry<String, MeloXAutoMixTrackAnalysis>?,
         ): Boolean = size > MAX_CACHE_ENTRIES
     }
-    private val inFlight = AnalysisFlight<String, MeloXAutoMixTrackAnalysis>()
+
     // Allow the outgoing and incoming analysis to progress together while
     // preventing unrelated visual analysis from spawning an unbounded decoder set.
-    private val decodePermits = Semaphore(2)
+
 
     private val beatNet = MeloXBeatNet()
 
@@ -116,6 +116,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         uri: Uri,
         windowStartMs: Long = 0L,
         windowDurationMs: Long = Long.MAX_VALUE,
+        manual: Boolean = false,
     ): MeloXAutoMixTrackAnalysis =
         withContext(Dispatchers.IO) {
             val key = "$songId|$uri|$windowStartMs|$windowDurationMs"
@@ -134,7 +135,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                 MeloXAutoMixDiagnostics.started(songId)
                 try {
                     val result = decodePermits.withPermit {
-                        cached(key) ?: decode(uri, windowStartMs, windowDurationMs).also {
+                        cached(key) ?: decode(uri, windowStartMs, windowDurationMs, manual).also {
                             putCached(key, it)
                             if (MeloXAudioAnalysisPreferences.persistentEnabled(context)) {
                                 persistentStore.put(persistentKey, it)
@@ -193,10 +194,11 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
         uri: Uri,
         requestedStartMs: Long,
         requestedDurationMs: Long,
+        manual: Boolean,
     ): MeloXAutoMixTrackAnalysis {
         val threadId = Process.myTid()
         val previousPriority = Process.getThreadPriority(threadId)
-        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+        runCatching { Process.setThreadPriority(if (manual) Process.THREAD_PRIORITY_DEFAULT else Process.THREAD_PRIORITY_BACKGROUND) }
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         var decodedBuffers = 0
@@ -314,7 +316,7 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
                         outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                         decoder.releaseOutputBuffer(outputIndex, false)
                         decodedBuffers += 1
-                        if (decodedBuffers % 12 == 0) Thread.yield()
+                        if (!manual && decodedBuffers % 12 == 0) Thread.yield()
                     }
                 }
             }
@@ -421,6 +423,8 @@ class MeloXAutoMixAudioAnalyzer(private val context: Context) {
     }
 
     companion object {
+        private val inFlight = AnalysisFlight<String, MeloXAutoMixTrackAnalysis>()
+        private val decodePermits = Semaphore(3)
         private const val CODEC_TIMEOUT_US = 10_000L
         private const val MIN_ANALYSIS_FRAMES = 32
         private const val MAX_CACHE_ENTRIES = 1
