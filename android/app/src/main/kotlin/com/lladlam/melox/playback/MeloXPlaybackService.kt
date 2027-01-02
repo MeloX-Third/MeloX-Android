@@ -2786,6 +2786,10 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
         systemLyricsOriginalMetadata = item.mediaMetadata
         systemLyricsJob = serviceScope.launch {
             val metadata = item.mediaMetadata
+            // ExoPlayer getters are confined to the application looper, even for a fallback.
+            val duration = normalizedQueueDurationMs(metadata.durationMs).takeIf { it > 0L }
+                ?: normalizedQueueDurationMs(metadata.extras?.getLong(PlaybackTrackIdentity.DurationMsExtra)).takeIf { it > 0L }
+                ?: normalizedQueueDurationMs(player?.duration)
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
                     MeloXProviderLyricsLoader.load(
@@ -2795,9 +2799,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
                         artist = metadata.artist?.toString().orEmpty(),
                         album = metadata.albumTitle?.toString().orEmpty(),
                         artworkUrl = metadata.artworkUri?.toString(),
-                        durationMs = metadata.durationMs?.takeIf { it > 0L }
-                            ?: player?.duration?.takeIf { it != C.TIME_UNSET && it > 0L }
-                            ?: 0L,
+                        durationMs = duration,
                         // System/floating surfaces only need line text, so keep
                         // the fast document and skip background AutoSync jobs.
                         onUpgrade = null,
