@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 🔴🔴🔴 2026-12-10 最终版（用户：「坑坑洼洼 / 毛刺锯齿太多」）
-     源：drawable-nodpi/ic_launcher_adaptive_foreground.png 288x288 红方块，放大 3x（viewport 864）。
+     源：drawable-nodpi/ic_launcher_foreground.webp 288x288 红方块，放大 3x（viewport 864）。
      大弧 = **最小二乘拟合的正圆**（ro=307.25 ri=251.36 stroke=55.89，326.0°→620.2°）
             + 圆头端帽 —— 不用描摹，边缘零波纹。
      音符 + 短弧 = 源掩膜先做高斯预平滑(σ=4@864)再 vtracer 拟合（corner=65/length=12/splice=60），
